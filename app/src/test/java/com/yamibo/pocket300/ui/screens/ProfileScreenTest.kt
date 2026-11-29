@@ -1,0 +1,64 @@
+package com.yamibo.pocket300.ui.screens
+
+import com.yamibo.pocket300.api.YamiboProfileField
+import com.yamibo.pocket300.ui.LoadState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class ProfileScreenTest {
+    @Test
+    fun partitionsUserGroupHighlightMetricsAndRemainingDetails() {
+        val partitioned = partitionProfileFields(
+            listOf(
+                YamiboProfileField("用户组", "百合控"),
+                YamiboProfileField("注册时间", "2020-01-01"),
+                YamiboProfileField("积分", "1280"),
+                YamiboProfileField("主题", "12"),
+                YamiboProfileField("回帖", "345"),
+                YamiboProfileField("对象", "88"),
+                YamiboProfileField("最后访问", "2026-11-29"),
+            ),
+        )
+
+        assertEquals("百合控", partitioned.userGroup)
+        assertEquals(
+            listOf(
+                YamiboProfileField("积分", "1280"),
+                YamiboProfileField("对象", "88"),
+                YamiboProfileField("主题", "12"),
+                YamiboProfileField("回帖", "345"),
+            ),
+            partitioned.highlights,
+        )
+        assertEquals(
+            listOf(
+                YamiboProfileField("注册时间", "2020-01-01"),
+                YamiboProfileField("最后访问", "2026-11-29"),
+            ),
+            partitioned.details,
+        )
+    }
+
+    @Test
+    fun handlesEmptyOrNonHighlightFieldsGracefully() {
+        val partitioned = partitionProfileFields(
+            listOf(YamiboProfileField("注册时间", "2020-01-01")),
+        )
+
+        assertNull(partitioned.userGroup)
+        assertEquals(emptyList<YamiboProfileField>(), partitioned.highlights)
+        assertEquals(listOf(YamiboProfileField("注册时间", "2020-01-01")), partitioned.details)
+    }
+
+    @Test
+    fun preservesLoadedDataWhenRefreshFails() {
+        val loaded = LoadState.Ready("cached")
+        val failed = LoadState.Failed("network error")
+        val updated = LoadState.Ready("fresh")
+
+        assertEquals(loaded, mergeProfileRefresh(loaded, failed))
+        assertEquals(updated, mergeProfileRefresh(loaded, updated))
+        assertEquals(failed, mergeProfileRefresh(LoadState.Loading, failed))
+    }
+}
