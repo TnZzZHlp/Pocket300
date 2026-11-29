@@ -83,4 +83,37 @@ class PostHtmlRendererTest {
             ),
         )
     }
+
+    @Test
+    fun stripsStyleScriptNoscriptAndCommentsFromPostHtml() {
+        val raw = """
+            <p>正文内容</p>
+            <!-- hidden comment -->
+            <style type="text/css">
+            .a_pr { display: none; }
+            body { color: #333; }
+            </style>
+            <script>alert('x')</script>
+            <noscript>fallback</noscript>
+            <style>.unclosed { font-size: 12px;
+        """.trimIndent()
+
+        assertEquals("<p>正文内容</p>", sanitizePostHtml(raw).trim())
+    }
+
+    @Test
+    fun decodesSingleAndDoubleEscapedHtmlEntities() {
+        assertEquals(
+            "“你好” & '世界' — 测试… <tag>",
+            decodePostHtmlEntities("&ldquo;你好&rdquo; &amp;amp; &#39;世界&#x27; &amp;mdash; 测试&hellip; &lt;tag&gt;"),
+        )
+        assertEquals(
+            "空格 与 缩进\u3000结束",
+            decodePostHtmlEntities("空格&nbsp;与&amp;nbsp;缩进&emsp;结束"),
+        )
+        assertEquals(
+            "https://bbs.yamibo.com/forum.php?mod=redirect&goto=findpost&pid=1",
+            decodePostHtmlEntities("https://bbs.yamibo.com/forum.php?mod=redirect&amp;goto=findpost&amp;pid=1"),
+        )
+    }
 }
