@@ -44,6 +44,7 @@ import com.yamibo.pocket300.BuildConfig
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.ui.AppColorTheme
 import com.yamibo.pocket300.ui.ReaderPreferencesStore
+import com.yamibo.pocket300.ui.rememberReaderFontFamily
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.theme.PocketSpacing
 import com.yamibo.pocket300.ui.theme.pocketCardBorder
@@ -135,6 +136,7 @@ internal fun SettingsScreen(
                             style = MaterialTheme.typography.titleMedium,
                         )
                         ReaderTheme(preferences.tone) {
+                            val previewFontFamily = rememberReaderFontFamily(preferences.font, preferences.fontWeight)
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = MaterialTheme.shapes.medium,
@@ -150,6 +152,8 @@ internal fun SettingsScreen(
                                     modifier = Modifier.padding(14.dp),
                                     fontSize = preferences.fontSizeSp.sp,
                                     lineHeight = (preferences.fontSizeSp * preferences.lineHeightMultiplier).sp,
+                                    fontFamily = previewFontFamily,
+                                    fontWeight = preferences.fontWeight.composeWeight,
                                 )
                             }
                         }

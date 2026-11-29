@@ -46,6 +46,7 @@ import com.yamibo.pocket300.R
 import com.yamibo.pocket300.data.ReaderProgressStore
 import com.yamibo.pocket300.ui.PostHtml
 import com.yamibo.pocket300.ui.ReaderPreferences
+import com.yamibo.pocket300.ui.rememberReaderFontFamily
 import com.yamibo.pocket300.ui.components.PostAuthorAvatar
 import com.yamibo.pocket300.ui.reader.TextReaderTapAction
 import com.yamibo.pocket300.ui.reader.textReaderTapAction
@@ -71,6 +72,7 @@ internal fun ReaderTextContent(
     val scope = rememberCoroutineScope()
     val toggleControls by rememberUpdatedState(onToggleControls)
     val bars = WindowInsets.systemBarsIgnoringVisibility.asPaddingValues()
+    val readerFontFamily = rememberReaderFontFamily(preferences.font, preferences.fontWeight)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -93,14 +95,15 @@ internal fun ReaderTextContent(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 720.dp)
+                .widthIn(max = preferences.contentWidth.maxWidthDp.dp)
                 .fillMaxWidth()
-                .padding(horizontal = preferences.horizontalPaddingDp.dp, vertical = 28.dp),
+                .padding(horizontal = preferences.contentWidth.horizontalPaddingDp.dp, vertical = 28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             Text(
                 content.thread.subject,
                 style = MaterialTheme.typography.headlineMedium,
+                fontFamily = readerFontFamily,
                 fontWeight = FontWeight.Bold,
             )
             Row(
@@ -186,6 +189,8 @@ internal fun ReaderTextContent(
                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                         fontSize = preferences.fontSizeSp.sp,
                         lineHeight = (preferences.fontSizeSp * preferences.lineHeightMultiplier).sp,
+                        fontFamily = readerFontFamily,
+                        fontWeight = preferences.fontWeight.composeWeight,
                     ),
                     localImageUrls = content.localImageUrls,
                     allowRemoteImages = content.source != ReaderContentSource.DOWNLOAD,

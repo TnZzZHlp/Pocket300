@@ -1,16 +1,69 @@
 package com.yamibo.pocket300.ui
 
 import android.content.Context
+import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.edit
 import com.yamibo.pocket300.logging.AppLogger
 
 internal enum class ReaderTone { SYSTEM, PAPER, MINT, NIGHT, OLED }
 internal enum class ReaderMode { TEXT, IMAGES }
 
+internal enum class ReaderFont(
+    val fileName: String?,
+    val downloadUrls: List<String>,
+) {
+    SYSTEM_SERIF(fileName = null, downloadUrls = emptyList()),
+    SYSTEM_SANS(fileName = null, downloadUrls = emptyList()),
+    LXGW_WENKAI(
+        fileName = "lxgw_wenkai_regular.ttf",
+        downloadUrls = listOf(
+            "https://cdn.jsdelivr.net/gh/lxgw/LxgwWenKai@v1.520/fonts/TTF/LXGWWenKai-Regular.ttf",
+            "https://github.com/lxgw/LxgwWenKai/releases/latest/download/LXGWWenKai-Regular.ttf",
+        ),
+    ),
+    SOURCE_HAN_SERIF(
+        fileName = "source_han_serif_sc_regular.otf",
+        downloadUrls = listOf(
+            "https://github.com/adobe-fonts/source-han-serif/raw/release/OTF/SimplifiedChinese/SourceHanSerifSC-Regular.otf",
+            "https://github.com/notofonts/noto-cjk/raw/main/Serif/OTF/SimplifiedChinese/NotoSerifCJKsc-Regular.otf",
+        ),
+    ),
+    SOURCE_HAN_SANS(
+        fileName = "source_han_sans_sc_regular.otf",
+        downloadUrls = listOf(
+            "https://cdn.jsdelivr.net/gh/adobe-fonts/source-han-sans@release/OTF/SimplifiedChinese/SourceHanSansSC-Regular.otf",
+            "https://github.com/adobe-fonts/source-han-sans/raw/release/OTF/SimplifiedChinese/SourceHanSansSC-Regular.otf",
+        ),
+    ),
+    ;
+
+    val isDownloadable: Boolean get() = fileName != null
+}
+
+internal enum class ReaderFontWeight(val composeWeight: FontWeight) {
+    LIGHT(FontWeight.Light),
+    REGULAR(FontWeight.Normal),
+    MEDIUM(FontWeight.Medium),
+    SEMIBOLD(FontWeight.SemiBold),
+}
+
+internal enum class ReaderContentWidth(
+    val maxWidthDp: Int,
+    val horizontalPaddingDp: Float,
+) {
+    NARROW(maxWidthDp = 580, horizontalPaddingDp = 30f),
+    COMFORTABLE(maxWidthDp = 720, horizontalPaddingDp = 22f),
+    WIDE(maxWidthDp = 860, horizontalPaddingDp = 16f),
+    FULL(maxWidthDp = 1200, horizontalPaddingDp = 12f),
+}
+
 internal data class ReaderPreferences(
     val fontSizeSp: Float = 18f,
     val lineHeightMultiplier: Float = 1.65f,
     val tone: ReaderTone = ReaderTone.SYSTEM,
+    val font: ReaderFont = ReaderFont.SYSTEM_SANS,
+    val fontWeight: ReaderFontWeight = ReaderFontWeight.REGULAR,
+    val contentWidth: ReaderContentWidth = ReaderContentWidth.COMFORTABLE,
     val horizontalPaddingDp: Float = 22f,
     val paragraphSpacingDp: Float = 16f,
     val tapNavigation: Boolean = false,
@@ -19,7 +72,7 @@ internal data class ReaderPreferences(
 ) {
     fun normalized() = copy(
         fontSizeSp = fontSizeSp.coerceInOrDefault(14f..26f, 18f),
-        lineHeightMultiplier = lineHeightMultiplier.coerceInOrDefault(1.35f..2f, 1.65f),
+        lineHeightMultiplier = lineHeightMultiplier.coerceInOrDefault(1.35f..2.2f, 1.65f),
         horizontalPaddingDp = horizontalPaddingDp.coerceInOrDefault(12f..36f, 22f),
         paragraphSpacingDp = paragraphSpacingDp.coerceInOrDefault(4f..32f, 16f),
     )
@@ -39,12 +92,10 @@ internal class ReaderPreferencesStore(context: Context) {
         tapNavigation = preferences.getBoolean("tap_navigation", false),
         keepScreenOn = preferences.getBoolean("keep_screen_on", false),
         opOnly = preferences.getBoolean("op_only", false),
-        tone = runCatching {
-            ReaderTone.valueOf(preferences.getString("tone", ReaderTone.SYSTEM.name).orEmpty())
-        }.getOrElse { error ->
-            AppLogger.warn(TAG, error) { "Invalid saved reader tone; using the system tone" }
-            ReaderTone.SYSTEM
-        },
+        tone = enumPreference("tone", ReaderTone.SYSTEM),
+        font = enumPreference("font", ReaderFont.SYSTEM_SANS),
+        fontWeight = enumPreference("font_weight", ReaderFontWeight.REGULAR),
+        contentWidth = enumPreference("content_width", ReaderContentWidth.COMFORTABLE),
     ).normalized()
 
     fun save(value: ReaderPreferences) {
@@ -52,6 +103,9 @@ internal class ReaderPreferencesStore(context: Context) {
             putFloat("font_size_sp", value.fontSizeSp)
             putFloat("line_height_multiplier", value.lineHeightMultiplier)
             putString("tone", value.tone.name)
+            putString("font", value.font.name)
+            putString("font_weight", value.fontWeight.name)
+            putString("content_width", value.contentWidth.name)
             putFloat("horizontal_padding_dp", value.horizontalPaddingDp)
             putFloat("paragraph_spacing_dp", value.paragraphSpacingDp)
             putBoolean("tap_navigation", value.tapNavigation)
@@ -60,15 +114,17 @@ internal class ReaderPreferencesStore(context: Context) {
         }
     }
 
-    fun loadMode(): ReaderMode = runCatching {
-        ReaderMode.valueOf(preferences.getString("mode", ReaderMode.TEXT.name).orEmpty())
-    }.getOrElse { error ->
-        AppLogger.warn(TAG, error) { "Invalid saved reader mode; using text mode" }
-        ReaderMode.TEXT
-    }
+    fun loadMode(): ReaderMode = enumPreference("mode", ReaderMode.TEXT)
 
     fun saveMode(value: ReaderMode) {
         preferences.edit { putString("mode", value.name) }
+    }
+
+    private inline fun <reified T : Enum<T>> enumPreference(key: String, fallback: T): T = runCatching {
+        enumValueOf<T>(preferences.getString(key, fallback.name).orEmpty())
+    }.getOrElse { error ->
+        AppLogger.warn(TAG, error) { "Invalid saved $key value; using ${fallback.name}" }
+        fallback
     }
 
     private companion object {
