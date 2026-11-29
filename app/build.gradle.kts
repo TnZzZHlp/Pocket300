@@ -72,7 +72,7 @@ android {
             signingConfigs.findByName("release")?.let { signingConfig = it }
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
             signingConfig = signingConfigs.findByName("release")
         }
     }
