@@ -3,6 +3,8 @@ package com.yamibo.pocket300.ui.screens
 import com.yamibo.pocket300.api.YamiboPost
 import com.yamibo.pocket300.api.YamiboPostAuthor
 import com.yamibo.pocket300.api.YamiboThreadDetails
+import com.yamibo.pocket300.api.YamiboThreadPostsPage
+import com.yamibo.pocket300.api.YamiboThreadPostsPagination
 import com.yamibo.pocket300.data.download.DownloadedThread
 import com.yamibo.pocket300.data.download.ThreadDownloadImage
 import com.yamibo.pocket300.data.download.ThreadDownloadManifest
@@ -437,6 +439,50 @@ class ReaderScreenTest {
     }
 
     @Test
+    fun opOnlyNavigationUsesCurrentFloorAsAnchorEvenWhenItIsNotByTheOp() {
+        val content = readerContent()
+        val authorId = content.thread.author.id
+        val previous = content.post.copy(id = 1)
+        val reply = content.post.copy(id = 2, author = content.post.author.copy(id = 99))
+        val anotherReply = reply.copy(id = 3)
+        val next = content.post.copy(id = 4)
+        val posts = listOf(previous, reply, anotherReply, next)
+
+        assertEquals(
+            AdjacentFloorTarget.PostInMemory(previous, page = 2),
+            resolveAdjacentReaderFloor(posts, reply.id, 2, true, forward = false, originalPosterId = authorId),
+        )
+        assertEquals(
+            AdjacentFloorTarget.PostInMemory(next, page = 2),
+            resolveAdjacentReaderFloor(posts, reply.id, 2, true, forward = true, originalPosterId = authorId),
+        )
+    }
+
+    @Test
+    fun opOnlyNavigationSkipsNetworkPagesWithoutMatchingFloors() = runBlocking {
+        val content = readerContent()
+        val reply = content.post.copy(id = 2, author = content.post.author.copy(id = 99))
+        val visitedPages = mutableListOf<Int>()
+
+        val result = findAdjacentReaderFloor(
+            AdjacentFloorTarget.PageBoundary(targetPage = 2, selectFirst = true),
+            originalPosterId = content.thread.author.id,
+        ) { page ->
+            visitedPages += page
+            YamiboThreadPostsPage(
+                canComment = false,
+                pagination = YamiboThreadPostsPagination(page < 3, page, 10, 3, 30),
+                poll = null,
+                posts = if (page == 2) listOf(reply) else listOf(reply, content.post),
+                thread = content.thread,
+            )
+        }
+
+        assertEquals(listOf(2, 3), visitedPages)
+        assertEquals(content.post, result?.second)
+    }
+
+    @Test
     fun resolvesInitialReaderImageIndexFromNormalizedOrLocalUrl() {
         val images = listOf(
             "https://bbs.yamibo.com/data/attachment/forum/a.jpg",
@@ -462,6 +508,15 @@ class ReaderScreenTest {
             0,
             resolveInitialReaderImageIndex(images, null, localMap),
         )
+    }
+
+    @Test
+    fun imageOpenedFromThreadOverridesSavedIndex() {
+        val first = "https://bbs.yamibo.com/first.jpg"
+        val second = "https://bbs.yamibo.com/second.jpg"
+        val images = listOf(first, second)
+        assertEquals(0, resolveInitialReaderImageIndex(images, first, emptyMap(), fallbackIndex = 1))
+        assertEquals(1, resolveInitialReaderImageIndex(images, null, emptyMap(), fallbackIndex = 9))
     }
 
     private fun readerContent(

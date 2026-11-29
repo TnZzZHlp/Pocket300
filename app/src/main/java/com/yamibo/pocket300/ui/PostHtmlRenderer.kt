@@ -43,6 +43,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -85,14 +87,16 @@ internal fun PostHtml(
     localImageUrls: Map<String, String> = emptyMap(),
     allowRemoteImages: Boolean = true,
     onImageClick: ((String) -> Unit)? = null,
+    paragraphSpacing: Dp? = null,
+    selectable: Boolean = true,
 ) {
     val parts = remember(html, attachmentUrls) { postHtmlParts(html, attachmentUrls) }
     val renderParts = remember(parts) { groupPostHtmlParts(parts) }
     val imageCount = remember(renderParts) {
         renderParts.count { it is PostRenderPart.Image }
     }
-    SelectionContainer {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val body: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(paragraphSpacing ?: 8.dp)) {
             var imageNumber = 0
             renderParts.forEach { part ->
                 if (part is PostRenderPart.Image) imageNumber++
@@ -110,6 +114,7 @@ internal fun PostHtml(
                             },
                             localImageUrls = localImageUrls,
                             allowRemoteImages = allowRemoteImages,
+                            paragraphSpacing = paragraphSpacing,
                         )
                         is PostRenderPart.Image -> {
                             val url = resolvePostImageSource(
@@ -204,6 +209,7 @@ internal fun PostHtml(
             }
         }
     }
+    if (selectable) SelectionContainer(content = body) else body()
 }
 
 @Composable
@@ -269,6 +275,7 @@ private fun PostInlineHtml(
     style: TextStyle,
     localImageUrls: Map<String, String>,
     allowRemoteImages: Boolean,
+    paragraphSpacing: Dp?,
 ) {
     val linkStyle = SpanStyle(
         color = MaterialTheme.colorScheme.primary,
@@ -326,7 +333,27 @@ private fun PostInlineHtml(
             }
         }
     }
-    Text(text = text, inlineContent = inlineContent, style = style)
+    if (paragraphSpacing == null || '\n' !in text.text) {
+        Text(text = text, inlineContent = inlineContent, style = style)
+    } else {
+        val paragraphs = remember(text) { text.readerParagraphs() }
+        Column(verticalArrangement = Arrangement.spacedBy(paragraphSpacing)) {
+            paragraphs.forEach { paragraph ->
+                Text(text = paragraph, inlineContent = inlineContent, style = style)
+            }
+        }
+    }
+}
+
+private val postLineBreaks = Regex("\\n+")
+
+internal fun AnnotatedString.readerParagraphs(): List<AnnotatedString> = buildList {
+    var start = 0
+    postLineBreaks.findAll(text).forEach { separator ->
+        if (start < separator.range.first) add(subSequence(start, separator.range.first))
+        start = separator.range.last + 1
+    }
+    if (start < length) add(subSequence(start, length))
 }
 
 @Composable

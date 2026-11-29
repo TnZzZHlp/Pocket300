@@ -4,6 +4,10 @@ import kotlin.math.roundToInt
 
 private const val NAVIGATION_ZONE_FRACTION = 1f / 3f
 
+internal class ImageReaderPageRequest(val page: Int)
+
+internal fun imageReaderPageKey(index: Int, url: String): String = "$index-$url"
+
 internal enum class ImageReaderTapAction {
     PREVIOUS,
     TOGGLE_CONTROLS,
@@ -19,7 +23,9 @@ internal fun imageReaderTapAction(
     mode: ImageReaderMode,
     tapNavigation: Boolean,
 ): ImageReaderTapAction {
-    if (width <= 0f || height <= 0f || x < 0f || y < 0f || x > width || y > height) {
+    if (!width.isFinite() || !height.isFinite() || width <= 0f || height <= 0f ||
+        x !in 0f..width || y !in 0f..height
+    ) {
         return ImageReaderTapAction.NONE
     }
     if (!tapNavigation) return ImageReaderTapAction.TOGGLE_CONTROLS

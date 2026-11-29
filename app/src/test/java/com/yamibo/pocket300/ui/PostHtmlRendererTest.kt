@@ -1,9 +1,28 @@
 package com.yamibo.pocket300.ui
 
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.buildAnnotatedString
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PostHtmlRendererTest {
+    @Test
+    fun splitsReaderParagraphsWithoutLosingLinks() {
+        val link = LinkAnnotation.Url("https://bbs.yamibo.com/")
+        val text = buildAnnotatedString {
+            append("First\n\n")
+            pushLink(link)
+            append("Linked")
+            pop()
+            append("\nLast")
+        }
+
+        val paragraphs = text.readerParagraphs()
+
+        assertEquals(listOf("First", "Linked", "Last"), paragraphs.map { it.text })
+        assertEquals(link, paragraphs[1].getLinkAnnotations(0, paragraphs[1].length).single().item)
+    }
+
     @Test
     fun resolvesDownloadedImageByNormalizedRemoteUrl() {
         val remote = "https://bbs.yamibo.com/data/attachment/forum/example.jpg"

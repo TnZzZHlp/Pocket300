@@ -1,6 +1,7 @@
 package com.yamibo.pocket300.ui.reader
 
 import android.content.Context
+import androidx.compose.ui.graphics.Color
 import androidx.core.content.edit
 import com.yamibo.pocket300.logging.AppLogger
 
@@ -16,10 +17,14 @@ internal enum class ImageReaderScaleType {
     FIT_WIDTH,
 }
 
-internal enum class ImageReaderBackground {
-    BLACK,
-    GRAY,
-    WHITE,
+internal enum class ImageReaderBackground(val color: Color, val isDark: Boolean) {
+    BLACK(Color.Black, true),
+    GRAY(Color(0xFF202124), true),
+    WHITE(Color.White, false),
+
+    ;
+
+    val contentColor: Color get() = if (isDark) Color.White else Color.Black
 }
 
 internal data class ImageReaderPreferences(

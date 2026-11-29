@@ -1,40 +1,30 @@
 package com.yamibo.pocket300.ui.screens
 
+import android.view.WindowManager
 import android.widget.Toast
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Image
@@ -46,10 +36,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,6 +48,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +56,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -74,43 +64,42 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.GetThreadPostsInput
 import com.yamibo.pocket300.api.YamiboPost
 import com.yamibo.pocket300.api.YamiboThreadDetails
+import com.yamibo.pocket300.api.YamiboThreadPostsPage
 import com.yamibo.pocket300.data.CustomListDatabase
+import com.yamibo.pocket300.data.ReaderProgressStore
 import com.yamibo.pocket300.data.ReadingHistoryDatabase
 import com.yamibo.pocket300.data.download.DownloadedThread
 import com.yamibo.pocket300.data.download.ThreadDownloadKey
-import com.yamibo.pocket300.data.download.ThreadDownloadPhase
 import com.yamibo.pocket300.data.download.ThreadDownloadManager
+import com.yamibo.pocket300.data.download.ThreadDownloadPhase
 import com.yamibo.pocket300.data.download.ThreadDownloadRequest
 import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.LoadState
-import com.yamibo.pocket300.ui.PostHtml
 import com.yamibo.pocket300.ui.PostLinkTarget
+import com.yamibo.pocket300.ui.ReaderMode
 import com.yamibo.pocket300.ui.ReaderPreferences
 import com.yamibo.pocket300.ui.ReaderPreferencesStore
-import com.yamibo.pocket300.ui.ReaderMode
 import com.yamibo.pocket300.ui.api
-import com.yamibo.pocket300.ui.components.PostAuthorAvatar
 import com.yamibo.pocket300.ui.load
 import com.yamibo.pocket300.ui.normalizePostImageUrl
 import com.yamibo.pocket300.ui.postImageUrls
 import com.yamibo.pocket300.ui.reader.ImageReader
 import com.yamibo.pocket300.ui.reader.ImageReaderBottomBar
+import com.yamibo.pocket300.ui.reader.ImageReaderChrome
+import com.yamibo.pocket300.ui.reader.ImageReaderPageRequest
 import com.yamibo.pocket300.ui.reader.ImageReaderPreferences
 import com.yamibo.pocket300.ui.reader.ImageReaderPreferencesStore
 import com.yamibo.pocket300.ui.reader.ImageReaderSettingsSheet
-import com.yamibo.pocket300.ui.reader.ImageReaderScaleType
 import com.yamibo.pocket300.ui.resolvePostImageSource
 import com.yamibo.pocket300.ui.resolvePostLink
 import kotlinx.coroutines.CancellationException
@@ -137,47 +126,16 @@ internal fun resolveInitialReaderImageIndex(
     clickedUrl: String?,
     localImageUrls: Map<String, String>,
     allowRemoteImages: Boolean = true,
+    fallbackIndex: Int = 0,
 ): Int {
-    if (clickedUrl.isNullOrBlank() || readerImages.isEmpty()) return 0
+    if (readerImages.isEmpty()) return 0
+    val fallback = fallbackIndex.coerceIn(readerImages.indices)
+    if (clickedUrl.isNullOrBlank()) return fallback
     val resolved = resolvePostImageSource(clickedUrl, localImageUrls, allowRemoteImages)
         ?: normalizePostImageUrl(clickedUrl)
     return readerImages.indexOf(resolved).takeIf { it >= 0 }
         ?: readerImages.indexOf(normalizePostImageUrl(clickedUrl)).takeIf { it >= 0 }
-        ?: 0
-}
-
-internal sealed interface AdjacentFloorTarget {
-    data class PostInMemory(val post: YamiboPost, val page: Int) : AdjacentFloorTarget
-    data class PageBoundary(val targetPage: Int, val selectFirst: Boolean) : AdjacentFloorTarget
-}
-
-internal fun resolveAdjacentReaderFloor(
-    posts: List<YamiboPost>,
-    currentPostId: Int,
-    currentPage: Int,
-    hasNextPage: Boolean,
-    forward: Boolean,
-): AdjacentFloorTarget? {
-    if (posts.isEmpty()) return null
-    val currentIndex = posts.indexOfFirst { it.id == currentPostId }
-    if (currentIndex < 0) return null
-    return if (forward) {
-        if (currentIndex + 1 < posts.size) {
-            AdjacentFloorTarget.PostInMemory(posts[currentIndex + 1], currentPage)
-        } else if (hasNextPage) {
-            AdjacentFloorTarget.PageBoundary(targetPage = currentPage + 1, selectFirst = true)
-        } else {
-            null
-        }
-    } else {
-        if (currentIndex - 1 >= 0) {
-            AdjacentFloorTarget.PostInMemory(posts[currentIndex - 1], currentPage)
-        } else if (currentPage > 1) {
-            AdjacentFloorTarget.PageBoundary(targetPage = currentPage - 1, selectFirst = false)
-        } else {
-            null
-        }
-    }
+        ?: fallback
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -201,18 +159,18 @@ internal fun ReaderScreen(
     val downloadStatus = downloadStatuses[downloadKey]
     val preferencesStore = remember(context) { ReaderPreferencesStore(context) }
     val imagePreferencesStore = remember(context) { ImageReaderPreferencesStore(context) }
+    val progressStore = remember(context) { ReaderProgressStore(context) }
     var preferences by remember { mutableStateOf(preferencesStore.load()) }
     var imagePreferences by remember { mutableStateOf(imagePreferencesStore.load()) }
     var activePostId by remember(threadId, postId) { mutableIntStateOf(postId) }
     var activePage by remember(threadId, postId, initialPage) {
         mutableIntStateOf(initialPage.coerceAtLeast(1))
     }
-    var activeInitialContent by remember(threadId, postId, initialContent) {
-        mutableStateOf(initialContent)
+    val openingContent = initialContent?.takeIf { it.thread.id == threadId && it.post.id == postId }
+    var activeInitialContent by remember(threadId, postId, openingContent) {
+        mutableStateOf(openingContent)
     }
-    var cachedPagePosts by remember(threadId) { mutableStateOf<List<YamiboPost>>(emptyList()) }
-    var cachedPageNumber by remember(threadId) { mutableIntStateOf(initialPage.coerceAtLeast(1)) }
-    var cachedHasNextPage by remember(threadId) { mutableStateOf(false) }
+    var cachedPage by remember(threadId) { mutableStateOf<YamiboThreadPostsPage?>(null) }
     var switchingFloor by remember(threadId) { mutableStateOf(false) }
     var reload by remember(threadId, postId) { mutableIntStateOf(0) }
     var lastHandledReload by remember(threadId, postId) { mutableIntStateOf(-1) }
@@ -232,37 +190,22 @@ internal fun ReaderScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var settingsVisible by remember { mutableStateOf(false) }
     var imageSettingsVisible by remember { mutableStateOf(false) }
+    var floorContentsVisible by remember { mutableStateOf(false) }
     var deleteDownloadVisible by remember { mutableStateOf(false) }
     var autoDeleteAttempted by remember(threadId) { mutableStateOf(false) }
     var imageReadingCompleted by remember(threadId, activePostId) { mutableStateOf(false) }
     var readerMode by remember(threadId, postId) {
-        mutableStateOf(initialContent?.initialMode ?: preferencesStore.loadMode())
+        mutableStateOf(openingContent?.initialMode ?: preferencesStore.loadMode())
     }
-    val initialResolvedImageIndex = remember(initialContent, threadId, postId) {
-        val content = initialContent?.takeUnless {
-            needsReaderContentLoad(it.thread.id, it.post.id, threadId, postId)
-        } ?: return@remember 0
-        val attachments = content.post.attachments.filter { it.isImage }.map { it.url }
-        val allowRemote = content.source != ReaderContentSource.DOWNLOAD
-        val images = resolveReaderImageUrls(
-            remoteImageUrls = postImageUrls(content.post.html, attachments),
-            localImageUrls = content.localImageUrls,
-            allowRemoteImages = allowRemote,
-        )
-        resolveInitialReaderImageIndex(
-            readerImages = images,
-            clickedUrl = content.initialImageUrl,
-            localImageUrls = content.localImageUrls,
-            allowRemoteImages = allowRemote,
-        )
-    }
-    var imageIndex by remember(threadId, activePostId) {
-        mutableIntStateOf(if (activePostId == postId) initialResolvedImageIndex else 0)
-    }
-    val scrollState = rememberScrollState()
+    var selectedImageIndex by remember(threadId, activePostId) { mutableStateOf<Int?>(null) }
+    var imagePageRequest by remember(threadId, activePostId) { mutableStateOf<ImageReaderPageRequest?>(null) }
+    val savedImageIndex = remember(threadId, activePostId) { progressStore.load(threadId, activePostId).imageIndex }
+    val scrollState = key(threadId, activePostId) { rememberScrollState() }
     val coroutineScope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val view = LocalView.current
+    val window = LocalActivity.current?.window
+    val insetsController = remember(window, view) { window?.let { WindowCompat.getInsetsController(it, view) } }
     val postNotFoundMessage = stringResource(R.string.reader_post_not_found)
     val offlineUnavailableMessage = stringResource(R.string.downloads_content_unavailable_message)
     val offlineUnavailableTitle = stringResource(R.string.downloads_content_unavailable)
@@ -271,8 +214,15 @@ internal fun ReaderScreen(
     val deleteFailedMessage = stringResource(R.string.downloads_delete_failed)
     val autoDeleteSucceededMessage = stringResource(R.string.reader_download_auto_deleted)
 
-    LaunchedEffect(view, controlsVisible) {
-        val controller = ViewCompat.getWindowInsetsController(view) ?: return@LaunchedEffect
+    DisposableEffect(window, preferences.keepScreenOn) {
+        val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        val added = window != null && preferences.keepScreenOn && window.attributes.flags and flag == 0
+        if (added) window.addFlags(flag)
+        onDispose { if (added) window.clearFlags(flag) }
+    }
+
+    LaunchedEffect(insetsController, controlsVisible) {
+        val controller = insetsController ?: return@LaunchedEffect
         if (controlsVisible) {
             controller.show(WindowInsetsCompat.Type.systemBars())
         } else {
@@ -281,10 +231,13 @@ internal fun ReaderScreen(
             controller.hide(WindowInsetsCompat.Type.systemBars())
         }
     }
-    DisposableEffect(view) {
+    DisposableEffect(insetsController) {
+        val previousBehavior = insetsController?.systemBarsBehavior
         onDispose {
-            ViewCompat.getWindowInsetsController(view)
-                ?.show(WindowInsetsCompat.Type.systemBars())
+            if (previousBehavior != null) {
+                insetsController.systemBarsBehavior = previousBehavior
+                insetsController.show(WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
 
@@ -298,7 +251,7 @@ internal fun ReaderScreen(
             is LoadState.Failed, LoadState.Loading -> Unit
         }
     }
-    LaunchedEffect(threadId, activePostId, initialContent, offlineOnly, reload) {
+    LaunchedEffect(threadId, activePostId, openingContent, offlineOnly, reload) {
         loadReaderContentLocalFirst(
             threadId = threadId,
             postId = activePostId,
@@ -312,16 +265,12 @@ internal fun ReaderScreen(
                     ?.toReaderContent(activePostId)
             },
             loadNetwork = {
-                val cachedPost = cachedPagePosts.firstOrNull { it.id == activePostId }
-                val cachedThread = activeInitialContent?.thread?.takeIf { it.id == threadId }
-                    ?: (state as? LoadState.Ready)?.value?.thread?.takeIf { it.id == threadId }
-                if (
-                    reload == lastHandledReload &&
-                    cachedPageNumber == activePage &&
-                    cachedPost != null &&
-                    cachedThread != null
-                ) {
-                    ReaderContent(thread = cachedThread, post = cachedPost)
+                val pageInMemory = cachedPage?.takeIf {
+                    reload == lastHandledReload && it.pagination.page == activePage
+                }
+                val cachedPost = pageInMemory?.posts?.firstOrNull { it.id == activePostId }
+                if (pageInMemory != null && cachedPost != null) {
+                    ReaderContent(thread = pageInMemory.thread, post = cachedPost)
                 } else {
                     var page = api.posts.getThreadPosts(
                         GetThreadPostsInput(threadId, activePage),
@@ -334,9 +283,7 @@ internal fun ReaderScreen(
                         post = page.posts.firstOrNull { it.id == activePostId }
                     }
                     lastHandledReload = reload
-                    cachedPageNumber = page.pagination.page
-                    cachedPagePosts = page.posts
-                    cachedHasNextPage = page.pagination.hasNextPage
+                    cachedPage = page
                     activePage = page.pagination.page
                     ReaderContent(
                         thread = page.thread,
@@ -361,7 +308,6 @@ internal fun ReaderScreen(
     }
     LaunchedEffect(readyContent?.thread?.id, readyContent?.post?.id) {
         val current = readyContent ?: return@LaunchedEffect
-        scrollState.scrollTo(0)
         withContext(Dispatchers.IO) {
             historyDatabase.record(current.thread, current.post.number)
         }
@@ -414,85 +360,59 @@ internal fun ReaderScreen(
         }
     }
 
-    val navigationPosts: List<YamiboPost>?
-    val navigationPage: Int
-    val navigationHasNext: Boolean
-    if (readyContent?.source == ReaderContentSource.DOWNLOAD && completedDownload != null) {
-        navigationPosts = completedDownload!!.snapshot.posts
-        navigationPage = 1
-        navigationHasNext = false
-    } else if (readyContent != null && cachedPagePosts.any { it.id == readyContent.post.id }) {
-        navigationPosts = cachedPagePosts
-        navigationPage = activePage
-        navigationHasNext = cachedHasNextPage
-    } else {
-        navigationPosts = null
-        navigationPage = activePage
-        navigationHasNext = false
+    val downloadedPosts = readyContent?.takeIf { it.source == ReaderContentSource.DOWNLOAD }?.let {
+        completedDownload?.snapshot?.posts ?: listOf(it.post)
     }
-    val previousFloorTarget = if (readyContent != null && navigationPosts != null) {
-        resolveAdjacentReaderFloor(
-            posts = navigationPosts,
-            currentPostId = readyContent.post.id,
-            currentPage = navigationPage,
-            hasNextPage = navigationHasNext,
-            forward = false,
-        )
-    } else {
-        null
+    val navigationPage = cachedPage?.takeIf { page ->
+        page.pagination.page == activePage && page.posts.any { it.id == activePostId }
     }
-    val nextFloorTarget = if (readyContent != null && navigationPosts != null) {
-        resolveAdjacentReaderFloor(
-            posts = navigationPosts,
-            currentPostId = readyContent.post.id,
-            currentPage = navigationPage,
-            hasNextPage = navigationHasNext,
-            forward = true,
+    val navigationPosts = downloadedPosts ?: navigationPage?.posts.orEmpty()
+    val originalPosterId = readyContent?.thread?.author?.id
+    val authorFilter = originalPosterId.takeIf { preferences.opOnly }
+
+    fun resolveFloor(forward: Boolean): AdjacentFloorTarget? = resolveAdjacentReaderFloor(
+        posts = navigationPosts,
+        currentPostId = activePostId,
+        currentPage = if (downloadedPosts != null) 1 else activePage,
+        hasNextPage = downloadedPosts == null && navigationPage?.pagination?.hasNextPage == true,
+        forward = forward,
+        originalPosterId = authorFilter,
+    )
+
+    suspend fun fetchFloorPage(page: Int) = api.posts.getThreadPosts(GetThreadPostsInput(threadId, page))
+
+    fun openFloor(post: YamiboPost, page: YamiboThreadPostsPage?) {
+        val current = readyContent ?: return
+        if (post.id == activePostId) return
+        if (page != null) {
+            cachedPage = page
+            lastHandledReload = reload
+        }
+        activePage = page?.pagination?.page ?: 1
+        activeInitialContent = current.copy(
+            post = post,
+            thread = page?.thread ?: current.thread,
+            initialMode = null,
+            initialImageUrl = null,
         )
-    } else {
-        null
+        activePostId = post.id
     }
 
     fun navigateToFloor(target: AdjacentFloorTarget) {
-        val current = readyContent ?: return
         if (switchingFloor) return
         when (target) {
-            is AdjacentFloorTarget.PostInMemory -> {
-                val updated = current.copy(post = target.post)
-                activePage = target.page
-                activeInitialContent = updated
-                activePostId = target.post.id
-                state = LoadState.Ready(updated)
-            }
-
+            is AdjacentFloorTarget.PostInMemory -> openFloor(target.post, navigationPage.takeIf { downloadedPosts == null })
             is AdjacentFloorTarget.PageBoundary -> {
+                switchingFloor = true
                 coroutineScope.launch {
-                    switchingFloor = true
                     try {
-                        val fetched = api.posts.getThreadPosts(
-                            GetThreadPostsInput(threadId, target.targetPage),
-                        )
-                        val selectedPost = if (target.selectFirst) {
-                            fetched.posts.firstOrNull()
-                        } else {
-                            fetched.posts.lastOrNull()
-                        }
-                        if (selectedPost == null) {
+                        val adjacent = findAdjacentReaderFloor(target, authorFilter, ::fetchFloorPage)
+                        if (adjacent == null) {
                             Toast.makeText(context, postNotFoundMessage, Toast.LENGTH_SHORT).show()
-                            return@launch
+                        } else {
+                            val (page, post) = adjacent
+                            openFloor(post, page)
                         }
-                        val updated = ReaderContent(
-                            thread = fetched.thread,
-                            post = selectedPost,
-                            localImageUrls = completedDownload?.localImageUris.orEmpty(),
-                        )
-                        cachedPageNumber = fetched.pagination.page
-                        cachedPagePosts = fetched.posts
-                        cachedHasNextPage = fetched.pagination.hasNextPage
-                        activePage = fetched.pagination.page
-                        activeInitialContent = updated
-                        activePostId = selectedPost.id
-                        state = LoadState.Ready(updated)
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
@@ -509,40 +429,62 @@ internal fun ReaderScreen(
         }
     }
 
+    val previousFloorTarget = resolveFloor(forward = false)
+    val nextFloorTarget = resolveFloor(forward = true)
+    val effectiveImageMode = readerMode == ReaderMode.IMAGES && readerImages.isNotEmpty()
+    val imageIndex = if (readerImages.isEmpty()) 0 else {
+        selectedImageIndex?.coerceIn(readerImages.indices) ?: resolveInitialReaderImageIndex(
+            readerImages = readerImages,
+            clickedUrl = openingContent?.initialImageUrl.takeIf { activePostId == postId },
+            localImageUrls = readyContent?.localImageUrls.orEmpty(),
+            allowRemoteImages = readyContent?.source != ReaderContentSource.DOWNLOAD,
+            fallbackIndex = savedImageIndex,
+        )
+    }
     val updatePreferences: (ReaderPreferences) -> Unit = {
         preferences = it
         preferencesStore.save(it)
     }
     val updateImagePreferences: (ImageReaderPreferences) -> Unit = {
+        if (imagePreferences.mode != it.mode) imagePageRequest = null
         imagePreferences = it
         imagePreferencesStore.save(it)
     }
     ReaderTheme(preferences.tone) {
-        val statusBarPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-        val navigationBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val effectiveImageMode = readerMode == ReaderMode.IMAGES && readerImages.isNotEmpty()
-        val contentTopPadding by animateDpAsState(
-            targetValue = statusBarPadding + if (controlsVisible) 64.dp else 0.dp,
-            animationSpec = tween(260),
-            label = "reader-content-top-padding",
-        )
-        val contentBottomPadding by animateDpAsState(
-            targetValue = navigationBarPadding + if (controlsVisible) {
-                if (effectiveImageMode) 52.dp else 88.dp
-            } else {
-                0.dp
-            },
-            animationSpec = tween(260),
-            label = "reader-content-bottom-padding",
-        )
+        if (floorContentsVisible && readyContent != null) {
+            ImageReaderChrome(imagePreferences.background.takeIf { effectiveImageMode }) {
+                ReaderFloorContents(
+                    currentPost = readyContent.post,
+                    originalPosterId = originalPosterId,
+                    opOnly = preferences.opOnly,
+                    onOpOnlyChange = { updatePreferences(preferences.copy(opOnly = it)) },
+                    initialPage = activePage,
+                    cachedPage = navigationPage,
+                    downloadedPosts = downloadedPosts,
+                    loadPage = ::fetchFloorPage,
+                    onSelect = { post, page ->
+                        floorContentsVisible = false
+                        openFloor(post, page)
+                    },
+                    onDismiss = { floorContentsVisible = false },
+                )
+            }
+        }
         if (settingsVisible) {
             ModalBottomSheet(onDismissRequest = { settingsVisible = false }) {
                 ReaderSettingsSheet(preferences, updatePreferences)
             }
         }
         if (imageSettingsVisible) {
-            ModalBottomSheet(onDismissRequest = { imageSettingsVisible = false }) {
-                ImageReaderSettingsSheet(imagePreferences, updateImagePreferences)
+            ImageReaderChrome(imagePreferences.background) {
+                ModalBottomSheet(onDismissRequest = { imageSettingsVisible = false }) {
+                    ImageReaderSettingsSheet(
+                        preferences = imagePreferences,
+                        keepScreenOn = preferences.keepScreenOn,
+                        onKeepScreenOnChange = { updatePreferences(preferences.copy(keepScreenOn = it)) },
+                        onChange = updateImagePreferences,
+                    )
+                }
             }
         }
         if (deleteDownloadVisible) {
@@ -593,11 +535,88 @@ internal fun ReaderScreen(
                 },
             )
         }
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            topBar = {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            if (offlineOnly && state is LoadState.Failed) {
+                EmptyState(
+                    title = offlineUnavailableTitle,
+                    message = (state as LoadState.Failed).message,
+                )
+            } else {
+                LoadContent(
+                    state,
+                    PaddingValues(),
+                    onRetry = if (offlineOnly) null else ({ reload++ }),
+                ) { content ->
+                    key(content.post.id) {
+                        if (effectiveImageMode) {
+                            ImageReader(
+                                images = readerImages,
+                                threadId = threadId,
+                                currentPage = imageIndex,
+                                pageRequest = imagePageRequest,
+                                preferences = imagePreferences,
+                                controlsVisible = controlsVisible,
+                                onCurrentPageChange = {
+                                    selectedImageIndex = it
+                                    progressStore.saveImage(threadId, content.post.id, it)
+                                },
+                                onToggleControls = { controlsVisible = !controlsVisible },
+                                onImageReadingComplete = { imageReadingCompleted = true },
+                            )
+                        } else {
+                            ReaderTextContent(
+                                content = content,
+                                preferences = preferences,
+                                scrollState = scrollState,
+                                progressStore = progressStore,
+                                attachmentUrls = readerAttachmentUrls,
+                                onLink = { url ->
+                                    when (val target = resolvePostLink(url)) {
+                                        is PostLinkTarget.Forum -> onForum(target.id)
+                                        is PostLinkTarget.Thread -> onThread(target)
+                                        is PostLinkTarget.External -> uriHandler.openUri(target.url)
+                                    }
+                                },
+                                onImageClick = if (readerImages.isNotEmpty()) {
+                                    { clickedUrl ->
+                                        selectedImageIndex = resolveInitialReaderImageIndex(
+                                            readerImages = readerImages,
+                                            clickedUrl = clickedUrl,
+                                            localImageUrls = content.localImageUrls,
+                                            allowRemoteImages = content.source != ReaderContentSource.DOWNLOAD,
+                                        )
+                                        imagePageRequest = null
+                                        readerMode = ReaderMode.IMAGES
+                                    }
+                                } else {
+                                    null
+                                },
+                                onToggleControls = { controlsVisible = !controlsVisible },
+                            )
+                        }
+                    }
+                }
+            }
+            if (!effectiveImageMode && readyContent != null) {
+                AnimatedVisibility(
+                    visible = !controlsVisible,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                ) {
+                    ReaderCompactStatus(readyContent.post.number, scrollState)
+                }
+            }
+            ImageReaderChrome(imagePreferences.background.takeIf { effectiveImageMode }) {
+                val colors = MaterialTheme.colorScheme
+                ReaderSystemBarAppearance(
+                    controller = insetsController,
+                    lightStatusBar = colors.background.luminance() > 0.5f,
+                    lightNavigationBar = colors.surface.luminance() > 0.5f,
+                )
                 AnimatedVisibility(
                     visible = controlsVisible,
+                    modifier = Modifier.align(Alignment.TopCenter),
                     enter = fadeIn(tween(220)) + expandVertically(
                         animationSpec = tween(260),
                         expandFrom = Alignment.Top,
@@ -609,11 +628,9 @@ internal fun ReaderScreen(
                 ) {
                     Column(Modifier.fillMaxWidth()) {
                         TopAppBar(
-                            modifier = Modifier.pointerInput(Unit) {
+                            modifier = Modifier.pointerInput(scrollState, effectiveImageMode) {
                                 detectTapGestures(onDoubleTap = {
-                                    coroutineScope.launch {
-                                        scrollState.animateScrollTo(0)
-                                    }
+                                    if (!effectiveImageMode) coroutineScope.launch { scrollState.animateScrollTo(0) }
                                 })
                             },
                             title = {
@@ -749,6 +766,7 @@ internal fun ReaderScreen(
                                         } else {
                                             ReaderMode.TEXT
                                         }
+                                        imagePageRequest = null
                                         readerMode = updatedMode
                                         preferencesStore.saveMode(updatedMode)
                                     }) {
@@ -783,268 +801,65 @@ internal fun ReaderScreen(
                         )
                     }
                 }
-            },
-            bottomBar = {
                 AnimatedVisibility(
                     visible = controlsVisible,
-                    enter = fadeIn(tween(220)) + expandVertically(
-                        animationSpec = tween(260),
-                        expandFrom = Alignment.Bottom,
-                    ),
-                    exit = fadeOut(tween(180)) + shrinkVertically(
-                        animationSpec = tween(260),
-                        shrinkTowards = Alignment.Bottom,
-                    ),
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    enter = fadeIn(tween(220)) + expandVertically(tween(260), expandFrom = Alignment.Bottom),
+                    exit = fadeOut(tween(180)) + shrinkVertically(tween(260), shrinkTowards = Alignment.Bottom),
                 ) {
-                    Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp) {
-                        if (readerMode == ReaderMode.IMAGES && readerImages.isNotEmpty()) {
-                            ImageReaderBottomBar(
-                                currentPage = imageIndex,
-                                pageCount = readerImages.size,
-                                preferences = imagePreferences,
-                                onCurrentPageChange = { imageIndex = it },
-                                onOpenSettings = { imageSettingsVisible = true },
-                                onScaleTypeChange = { scaleType: ImageReaderScaleType ->
-                                    updateImagePreferences(imagePreferences.copy(scaleType = scaleType))
-                                },
-                            )
-                        } else {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .navigationBarsPadding(),
-                            ) {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                )
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    val progress = if (scrollState.maxValue == 0) 0f
-                                    else scrollState.value.toFloat() / scrollState.maxValue
-                                    LinearProgressIndicator(
-                                        progress = { progress.coerceIn(0f, 1f) },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        TextButton(
-                                            enabled = !switchingFloor && previousFloorTarget != null,
-                                            onClick = {
-                                                previousFloorTarget?.let(::navigateToFloor)
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.ChevronLeft,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(stringResource(R.string.reader_previous_floor))
-                                        }
-                                        if (switchingFloor) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(16.dp),
-                                                strokeWidth = 2.dp,
-                                            )
-                                        } else {
-                                            Text(
-                                                stringResource(
-                                                    R.string.reader_scroll_progress,
-                                                    (progress * 100).toInt(),
-                                                ),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        TextButton(
-                                            enabled = !switchingFloor && nextFloorTarget != null,
-                                            onClick = {
-                                                nextFloorTarget?.let(::navigateToFloor)
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                        ) {
-                                            Text(stringResource(R.string.reader_next_floor))
-                                            Spacer(Modifier.width(4.dp))
-                                            Icon(
-                                                Icons.Rounded.ChevronRight,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-        ) { scaffoldPadding ->
-            if (offlineOnly && state is LoadState.Failed) {
-                EmptyState(
-                    title = offlineUnavailableTitle,
-                    message = (state as LoadState.Failed).message,
-                    modifier = Modifier.padding(scaffoldPadding),
-                )
-            } else {
-                LoadContent(
-                    state,
-                    PaddingValues(),
-                    onRetry = if (offlineOnly) null else ({ reload++ }),
-                ) { content ->
-                    val openLink: (String) -> Unit = { url ->
-                        when (val target = resolvePostLink(url)) {
-                            is PostLinkTarget.Forum -> onForum(target.id)
-                            is PostLinkTarget.Thread -> onThread(target)
-                            is PostLinkTarget.External -> uriHandler.openUri(target.url)
-                        }
-                    }
-                    if (readerMode == ReaderMode.IMAGES && readerImages.isNotEmpty()) {
-                        ImageReader(
-                            images = readerImages,
-                            threadId = content.post.threadId,
-                            currentPage = imageIndex,
-                            preferences = imagePreferences,
-                            controlsVisible = controlsVisible,
-                            onCurrentPageChange = { imageIndex = it },
-                            onToggleControls = { controlsVisible = !controlsVisible },
-                            onImageReadingComplete = { imageReadingCompleted = true },
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .consumeWindowInsets(scaffoldPadding)
-                                .verticalScroll(scrollState)
-                                .pointerInput(Unit) {
-                                    detectTapGestures { controlsVisible = !controlsVisible }
-                                }
-                                .padding(top = contentTopPadding, bottom = contentBottomPadding),
-                            contentAlignment = Alignment.TopCenter,
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .widthIn(max = 720.dp)
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 22.dp, vertical = 28.dp),
-                                verticalArrangement = Arrangement.spacedBy(18.dp),
-                            ) {
-                                Text(
-                                    content.thread.subject,
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    PostAuthorAvatar(
-                                        author = content.post.author,
-                                        size = 36.dp,
-                                        allowRemoteImage = content.source != ReaderContentSource.DOWNLOAD,
-                                    )
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Text(
-                                                content.post.author.name,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            if (
-                                                shouldShowOriginalPosterBadge(
-                                                    content.post,
-                                                    content.thread.author.id,
-                                                )
-                                            ) {
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                ) {
-                                                    Text(
-                                                        text = stringResource(R.string.thread_author_badge_op),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        modifier = Modifier.padding(
-                                                            horizontal = 6.dp,
-                                                            vertical = 2.dp,
-                                                        ),
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        Text(
-                                            content.post.createdAtText,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    Surface(
-                                        shape = MaterialTheme.shapes.small,
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    ) {
-                                        Text(
-                                            if (content.post.isOriginalPost) {
-                                                stringResource(R.string.reader_original_post)
-                                            } else {
-                                                stringResource(R.string.reader_floor, content.post.number)
-                                            },
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(
-                                                horizontal = 10.dp,
-                                                vertical = 4.dp,
-                                            ),
-                                        )
-                                    }
-                                }
-                                HorizontalDivider()
-                                PostHtml(
-                                    html = content.post.html,
-                                    threadId = content.post.threadId,
-                                    attachmentUrls = readerAttachmentUrls,
-                                    onLink = openLink,
-                                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = preferences.fontSizeSp.sp,
-                                        lineHeight = (preferences.fontSizeSp * preferences.lineHeightMultiplier).sp,
-                                    ),
-                                    localImageUrls = content.localImageUrls,
-                                    allowRemoteImages = content.source != ReaderContentSource.DOWNLOAD,
-                                    onImageClick = if (readerImages.isNotEmpty()) {
-                                        { clickedUrl ->
-                                            imageIndex = resolveInitialReaderImageIndex(
-                                                readerImages = readerImages,
-                                                clickedUrl = clickedUrl,
-                                                localImageUrls = content.localImageUrls,
-                                                allowRemoteImages = content.source != ReaderContentSource.DOWNLOAD,
-                                            )
-                                            readerMode = ReaderMode.IMAGES
-                                        }
-                                    } else {
-                                        null
+                    Surface(
+                        color = colors.surface,
+                        contentColor = colors.onSurface,
+                        tonalElevation = if (effectiveImageMode && imagePreferences.background.isDark) 0.dp else 3.dp,
+                        modifier = Modifier.pointerInput(Unit) { detectTapGestures {} },
+                    ) {
+                        Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
+                            if (effectiveImageMode) {
+                                ImageReaderBottomBar(
+                                    currentPage = imageIndex,
+                                    pageCount = readerImageCount,
+                                    preferences = imagePreferences,
+                                    onCurrentPageChange = { page ->
+                                        selectedImageIndex = page
+                                        imagePageRequest = ImageReaderPageRequest(page)
+                                    },
+                                    onOpenSettings = { imageSettingsVisible = true },
+                                    onScaleTypeChange = { scaleType ->
+                                        updateImagePreferences(imagePreferences.copy(scaleType = scaleType))
                                     },
                                 )
+                            } else {
+                                ReaderTextProgressSlider(scrollState, Modifier.fillMaxWidth().padding(horizontal = 16.dp))
                             }
+                            ReaderFloorBar(
+                                switchingFloor = switchingFloor,
+                                onPrevious = previousFloorTarget?.let { target -> { navigateToFloor(target) } },
+                                onNext = nextFloorTarget?.let { target -> { navigateToFloor(target) } },
+                                onContents = if (readyContent == null) null else ({ floorContentsVisible = true }),
+                            )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ReaderSystemBarAppearance(
+    controller: WindowInsetsControllerCompat?,
+    lightStatusBar: Boolean,
+    lightNavigationBar: Boolean,
+) {
+    DisposableEffect(controller, lightStatusBar, lightNavigationBar) {
+        val previousStatus = controller?.isAppearanceLightStatusBars
+        val previousNavigation = controller?.isAppearanceLightNavigationBars
+        controller?.isAppearanceLightStatusBars = lightStatusBar
+        controller?.isAppearanceLightNavigationBars = lightNavigationBar
+        onDispose {
+            if (previousStatus != null) controller.isAppearanceLightStatusBars = previousStatus
+            if (previousNavigation != null) controller.isAppearanceLightNavigationBars = previousNavigation
         }
     }
 }
