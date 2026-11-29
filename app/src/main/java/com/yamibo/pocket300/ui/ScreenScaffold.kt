@@ -1,5 +1,10 @@
 package com.yamibo.pocket300.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,7 +45,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -167,6 +175,14 @@ internal fun ScreenScaffold(
     )
 }
 
+private enum class LoadContentPhase { LOADING, READY, FAILED }
+
+private fun <T> LoadState<T>.toPhase(): LoadContentPhase = when (this) {
+    LoadState.Loading -> LoadContentPhase.LOADING
+    is LoadState.Ready -> LoadContentPhase.READY
+    is LoadState.Failed -> LoadContentPhase.FAILED
+}
+
 @Composable
 internal fun <T> LoadContent(
     state: LoadState<T>,
@@ -176,16 +192,32 @@ internal fun <T> LoadContent(
     loading: @Composable () -> Unit = { Loading() },
     content: @Composable (T) -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().padding(padding)) {
-        when (state) {
-            LoadState.Loading -> if (!LocalScreenRefreshing.current) loading()
-            is LoadState.Failed -> ScrollableEmptyState(
-                title = stringResource(R.string.load_failed_title),
-                message = failureMessage,
-                icon = Icons.Rounded.ErrorOutline,
-                onRetry = onRetry,
-            )
-            is LoadState.Ready -> content(state.value)
+    var lastReady by remember { mutableStateOf<LoadState.Ready<T>?>(null) }
+    if (state is LoadState.Ready) lastReady = state
+    val latestState by rememberUpdatedState(state)
+
+    AnimatedContent(
+        targetState = state.toPhase(),
+        modifier = Modifier.fillMaxSize().padding(padding),
+        transitionSpec = {
+            fadeIn(tween(durationMillis = 220)) togetherWith fadeOut(tween(durationMillis = 180))
+        },
+        label = "load-content",
+    ) { phase ->
+        Box(Modifier.fillMaxSize()) {
+            when (phase) {
+                LoadContentPhase.LOADING -> if (!LocalScreenRefreshing.current) loading()
+                LoadContentPhase.FAILED -> ScrollableEmptyState(
+                    title = stringResource(R.string.load_failed_title),
+                    message = failureMessage,
+                    icon = Icons.Rounded.ErrorOutline,
+                    onRetry = onRetry,
+                )
+                LoadContentPhase.READY -> {
+                    val ready = (latestState as? LoadState.Ready<T>) ?: lastReady
+                    if (ready != null) content(ready.value)
+                }
+            }
         }
     }
 }
