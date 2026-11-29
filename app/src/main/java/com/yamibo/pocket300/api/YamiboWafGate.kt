@@ -13,9 +13,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 fun interface YamiboRequestGate {
-    suspend fun awaitReady()
+    suspend fun awaitReady(targetUrl: String)
 }
 
 class YamiboWafException(message: String, cause: Throwable? = null) : Exception(message, cause)
@@ -40,19 +42,24 @@ class YamiboWafGate(
     private var attachedWebView: WebView? = null
     private var activeSession: VerificationSession? = null
     private var lastVerifiedAtMillis = 0L
+    private var lastVerifiedTargetUrl: String? = null
 
     private var pollRunnable: Runnable? = null
     private var uiRevealRunnable: Runnable? = null
     private var timeoutRunnable: Runnable? = null
     private var attachTimeoutRunnable: Runnable? = null
 
-    override suspend fun awaitReady() {
+    override suspend fun awaitReady(targetUrl: String) {
+        val normalizedTargetUrl = normalizeVerificationTargetUrl(targetUrl)
         val session = synchronized(lock) {
             val now = SystemClock.uptimeMillis()
-            if (lastVerifiedAtMillis > 0L && now - lastVerifiedAtMillis < RECENT_VERIFICATION_REUSE_MILLIS) {
+            if (lastVerifiedAtMillis > 0L &&
+                lastVerifiedTargetUrl == normalizedTargetUrl &&
+                now - lastVerifiedAtMillis < RECENT_VERIFICATION_REUSE_MILLIS
+            ) {
                 return
             }
-            activeSession ?: VerificationSession().also { created ->
+            activeSession ?: VerificationSession(targetUrl = normalizedTargetUrl).also { created ->
                 activeSession = created
                 mainHandler.post { startSessionOnMainThread(created) }
             }
@@ -121,7 +128,7 @@ class YamiboWafGate(
         if (session.deferred.isCompleted) return
         session.pageCommitted = false
         session.evalInFlight = false
-        webView.loadUrl("$YAMIBO_ORIGIN/")
+        webView.loadUrl(session.targetUrl)
         AppLogger.debug(TAG) { "Reloaded Yamibo browser verification page" }
     }
 
@@ -171,13 +178,13 @@ class YamiboWafGate(
         cancelMainThreadCallbacks()
         session.startedLoading = true
         session.initialWafCookie = extractCookieValue(
-            cookieManager.getCookie(YAMIBO_ORIGIN),
+            cookieManager.getCookie(session.targetUrl),
             YAMIBO_WAF_COOKIE_NAME,
         )
         session.pageCommitted = false
         session.evalInFlight = false
 
-        webView.loadUrl("$YAMIBO_ORIGIN/")
+        webView.loadUrl(session.targetUrl)
         AppLogger.debug(TAG) { "Started on-demand Yamibo browser verification" }
 
         val reveal = Runnable {
@@ -228,7 +235,7 @@ class YamiboWafGate(
         }
         if (!isActive) return
 
-        if (hasFreshYamiboWafCookie(session.initialWafCookie, cookieManager.getCookie(YAMIBO_ORIGIN))) {
+        if (hasFreshYamiboWafCookie(session.initialWafCookie, cookieManager.getCookie(session.targetUrl))) {
             completeSession(session)
             return
         }
@@ -254,6 +261,7 @@ class YamiboWafGate(
             if (activeSession !== session || session.deferred.isCompleted) return
             activeSession = null
             lastVerifiedAtMillis = SystemClock.uptimeMillis()
+            lastVerifiedTargetUrl = session.targetUrl
             true
         }
         if (!won) return
@@ -299,6 +307,7 @@ class YamiboWafGate(
     }
 
     private class VerificationSession(
+        val targetUrl: String,
         val deferred: CompletableDeferred<Unit> = CompletableDeferred(),
         @Volatile var initialWafCookie: String? = null,
         @Volatile var pageCommitted: Boolean = false,
@@ -318,11 +327,18 @@ class YamiboWafGate(
                 try {
                     if (document.readyState === 'loading') return 'loading';
                     var text = document.documentElement ? document.documentElement.innerHTML : '';
-                    if ((text.indexOf('Powered by Discuz!') !== -1 || text.indexOf('discuz_uid') !== -1) &&
-                        text.indexOf('nox_jst') === -1) {
-                        return 'discuz_ready';
-                    }
-                    return text.indexOf('nox_jst') !== -1 ? 'challenge' : 'pending';
+                    var isChallenge = text.indexOf('nox_jst') !== -1 ||
+                        text.indexOf('__noxExpire') !== -1 ||
+                        text.indexOf('__noxImd') !== -1 ||
+                        text.indexOf('gangplank_') !== -1;
+                    if (isChallenge) return 'challenge';
+                    var isDiscuzReady = text.indexOf('Powered by Discuz!') !== -1 ||
+                        text.indexOf('discuz_uid') !== -1 ||
+                        text.indexOf('id="messagetext"') !== -1 ||
+                        text.indexOf('name="formhash"') !== -1 ||
+                        text.indexOf('signbtn') !== -1 ||
+                        text.indexOf('"Variables"') !== -1;
+                    return isDiscuzReady ? 'discuz_ready' : 'pending';
                 } catch (e) {
                     return 'error';
                 }
@@ -333,7 +349,7 @@ class YamiboWafGate(
 
 internal const val YAMIBO_WAF_COOKIE_NAME = "nox_jst_v1"
 
-private val CHALLENGE_STATUS_CODES = setOf(403, 412, 429, 503)
+private val CHALLENGE_STATUS_CODES = setOf(403, 405, 412, 429, 503)
 private val HTML_START_PREFIXES = listOf("<!DOCTYPE", "<html", "<head", "<body", "<script")
 private val DISCUZ_MARKERS = listOf(
     "Powered by Discuz!",
@@ -343,6 +359,9 @@ private val DISCUZ_MARKERS = listOf(
 )
 private val CHALLENGE_MARKERS = listOf(
     "nox_jst",
+    "__noxExpire",
+    "__noxImd",
+    "gangplank_",
     "bdwaf",
     "cf-browser-verification",
     "_cf_chl_opt",
@@ -354,6 +373,18 @@ private val CHALLENGE_MARKERS = listOf(
     "人机验证",
     "访问验证",
 )
+
+internal fun normalizeVerificationTargetUrl(targetUrl: String?): String {
+    val parsed = targetUrl?.toHttpUrlOrNull() ?: return "$YAMIBO_ORIGIN/"
+    val origin = YAMIBO_ORIGIN.toHttpUrl()
+    if (!parsed.scheme.equals(origin.scheme, ignoreCase = true) ||
+        !parsed.host.equals(origin.host, ignoreCase = true) ||
+        parsed.port != origin.port
+    ) {
+        return "$YAMIBO_ORIGIN/"
+    }
+    return parsed.toString()
+}
 
 internal fun extractCookieValue(cookieHeader: String?, cookieName: String): String? = cookieHeader
     .orEmpty()
