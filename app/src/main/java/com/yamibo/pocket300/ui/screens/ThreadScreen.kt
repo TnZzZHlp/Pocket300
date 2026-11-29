@@ -1,12 +1,18 @@
 package com.yamibo.pocket300.ui.screens
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -15,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -133,6 +140,8 @@ import com.yamibo.pocket300.data.download.ThreadDownloadRequest
 import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.LocalReadingHistory
+import com.yamibo.pocket300.ui.RESUME_PROMPT_MIN_FLOOR
+import com.yamibo.pocket300.ui.resolveResumePromptFloor
 import com.yamibo.pocket300.ui.PostHtml
 import com.yamibo.pocket300.ui.PostLinkTarget
 import com.yamibo.pocket300.ui.ReaderMode
@@ -231,6 +240,17 @@ internal fun ThreadScreen(
     var lastVisibleFloor by rememberSaveable(threadId) {
         mutableIntStateOf(initialFloor.coerceAtLeast(1))
     }
+    val resumeCandidateFloor = rememberSaveable(threadId, initialFloor, initialPostId) {
+        resolveResumePromptFloor(
+            initialFloor = initialFloor,
+            initialPostId = initialPostId,
+            lastReadFloor = readingHistory[threadId]?.lastReadFloor,
+        ) ?: 0
+    }
+    var resumePromptDismissed by rememberSaveable(threadId, initialFloor, initialPostId) {
+        mutableStateOf(false)
+    }
+    val resumePromptActive = resumeCandidateFloor >= RESUME_PROMPT_MIN_FLOOR && !resumePromptDismissed
     var jumpDialogVisible by rememberSaveable(threadId) { mutableStateOf(false) }
     var highlightedPostId by remember { mutableIntStateOf(0) }
     var highlightNextJump by rememberSaveable(threadId, initialFloor, initialPostId) {
@@ -482,8 +502,17 @@ internal fun ThreadScreen(
             highlightedPostId = 0
         }
     }
-    LaunchedEffect(loadedThread?.id, loadedThread?.subject) {
-        if (trackReadingProgress) {
+    LaunchedEffect(loadedContent != null, resumePromptActive) {
+        if (loadedContent != null && resumePromptActive) {
+            delay(5000.milliseconds)
+            resumePromptDismissed = true
+        }
+    }
+    LaunchedEffect(jumpDialogVisible) {
+        if (jumpDialogVisible) resumePromptDismissed = true
+    }
+    LaunchedEffect(loadedThread?.id, loadedThread?.subject, restoredFloor, resumePromptActive) {
+        if (trackReadingProgress && restoredFloor && !resumePromptActive) {
             loadedThread?.let { thread ->
                 historyDatabase.record(
                     thread,
@@ -697,23 +726,24 @@ internal fun ThreadScreen(
             }
         },
     ) { padding ->
-        LoadContent(
-            state,
-            padding,
-            onRetry = if (offlineOnly) null else ({ viewModel.refresh(); reload++ }),
-            failureMessage = if (offlineOnly) offlineUnavailableMessage else "",
-            loading = { ThreadLoadingSkeleton() },
-        ) { content ->
-            val page = content.page
-            if (!offlineOnly) {
-                AutoLoadNextPage(
-                    listState = listState,
-                    hasNextPage = page.pagination.hasNextPage && !content.isLoadingMore,
-                    onLoadMore = { pageNumber = page.pagination.page + 1 },
-                )
-            }
-            val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            LazyColumn(
+        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        Box(Modifier.fillMaxSize()) {
+            LoadContent(
+                state,
+                padding,
+                onRetry = if (offlineOnly) null else ({ viewModel.refresh(); reload++ }),
+                failureMessage = if (offlineOnly) offlineUnavailableMessage else "",
+                loading = { ThreadLoadingSkeleton() },
+            ) { content ->
+                val page = content.page
+                if (!offlineOnly) {
+                    AutoLoadNextPage(
+                        listState = listState,
+                        hasNextPage = page.pagination.hasNextPage && !content.isLoadingMore,
+                        onLoadMore = { pageNumber = page.pagination.page + 1 },
+                    )
+                }
+                LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(
                     top = 4.dp,
@@ -912,6 +942,65 @@ internal fun ThreadScreen(
                             if (!offlineOnly) pageNumber = page.pagination.page + 1
                         },
                     )
+                }
+            }
+            }
+            AnimatedVisibility(
+                visible = loadedContent != null && resumePromptActive,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 16.dp, end = 16.dp, bottom = navBarBottom + 16.dp),
+                enter = fadeIn() + slideInVertically { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 },
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    shadowElevation = 4.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.thread_resume_banner_message, resumeCandidateFloor),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        TextButton(
+                            onClick = {
+                                val content = loadedContent ?: return@TextButton
+                                val pagination = content.page.pagination
+                                val totalPages = pagination.totalPages.coerceAtLeast(1)
+                                resumePromptDismissed = true
+                                targetPostId = 0
+                                targetFloor = resumeCandidateFloor
+                                highlightNextJump = true
+                                restoredFloor = false
+                                val expectedPage = targetPageForFloor(
+                                    floor = resumeCandidateFloor,
+                                    pageSize = pagination.pageSize,
+                                    totalPages = totalPages,
+                                )
+                                if (!offlineOnly &&
+                                    content.posts.none { it.number == resumeCandidateFloor } &&
+                                    expectedPage != pagination.page &&
+                                    expectedPage == pageNumber
+                                ) {
+                                    viewModel.preparePageJump()
+                                    reload++
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.thread_jump_to_last_read),
+                                color = MaterialTheme.colorScheme.inversePrimary,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
                 }
             }
         }

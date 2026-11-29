@@ -17,14 +17,12 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
@@ -51,7 +49,6 @@ import com.yamibo.pocket300.api.GetThreadPostsInput
 import com.yamibo.pocket300.data.CustomListDatabase
 import com.yamibo.pocket300.data.ThreadAuthorRepository
 import com.yamibo.pocket300.data.ReadingHistoryDatabase
-import com.yamibo.pocket300.data.ReadingHistoryEntry
 import com.yamibo.pocket300.data.download.ThreadDownloadManager
 import com.yamibo.pocket300.ui.screens.CustomListDetailScreen
 import com.yamibo.pocket300.ui.screens.CustomListEditorScreen
@@ -83,8 +80,6 @@ private val tabs = listOf(
     Tab("favorites", R.string.tab_favorites, Icons.Rounded.Favorite),
     Tab("profile", R.string.tab_profile, Icons.Rounded.AccountCircle),
 )
-
-private data class PendingThreadNavigation(val route: String, val history: ReadingHistoryEntry)
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -130,7 +125,6 @@ fun Pocket300App() {
             tabs.filter { isTabVisible(it.route, isAuthenticated, hasLocalCustomLists) }
         }
         val isTopLevel = visibleTabs.any { it.route == route }
-        var pendingThread by remember { mutableStateOf<PendingThreadNavigation?>(null) }
 
         LaunchedEffect(authStateVersion) {
             if (authStateVersion > 0) clearForumSnapshots()
@@ -159,13 +153,14 @@ fun Pocket300App() {
             }
         }
 
-        fun openThread(threadId: Int, route: String) {
-            val history = readingHistory[threadId]
-            if (history != null && history.lastReadFloor > 1) {
-                pendingThread = PendingThreadNavigation(route, history)
-            } else {
-                navController.navigate(route)
-            }
+        fun openThread(threadId: Int, route: String, autoResume: Boolean = false) {
+            navController.navigate(
+                resolveThreadNavigationRoute(
+                    route = route,
+                    lastReadFloor = readingHistory[threadId]?.lastReadFloor,
+                    autoResume = autoResume,
+                ),
+            )
         }
 
         CompositionLocalProvider(
@@ -312,7 +307,7 @@ fun Pocket300App() {
                     animatedVisibilityScope = this,
                     onBack = navController::navigateUp,
                     onThread = {
-                        openThread(it.threadId, "thread/${it.threadId}")
+                        openThread(it.threadId, "thread/${it.threadId}", autoResume = true)
                     },
                 )
             }
@@ -469,41 +464,6 @@ fun Pocket300App() {
                     onBack = navController::navigateUp,
                 )
             }
-        }
-        pendingThread?.let { pending ->
-            AlertDialog(
-                onDismissRequest = { pendingThread = null },
-                title = { Text(stringResource(R.string.thread_resume_title)) },
-                text = {
-                    Text(
-                        stringResource(
-                            R.string.thread_resume_message,
-                            pending.history.lastReadFloor,
-                        ),
-                    )
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = {
-                            pendingThread = null
-                            navController.navigate(pending.route)
-                        },
-                    ) { Text(stringResource(R.string.thread_start_from_beginning)) }
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            pendingThread = null
-                            navController.navigate(
-                                routeWithLastReadFloor(
-                                    pending.route,
-                                    pending.history.lastReadFloor,
-                                ),
-                            )
-                        },
-                    ) { Text(stringResource(R.string.thread_jump_to_last_read)) }
-                },
-            )
         }
       }
         }

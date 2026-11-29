@@ -36,6 +36,25 @@ class ReadingHistoryUiTest {
         assertEquals("thread/12?floor=1", routeWithLastReadFloor("thread/12", 0))
     }
 
+    @Test
+    fun promptsResumeOnlyWhenOpenedFromTopPastMinimumFloor() {
+        assertNull(resolveResumePromptFloor(initialFloor = 0, initialPostId = 0, lastReadFloor = null))
+        assertNull(resolveResumePromptFloor(initialFloor = 0, initialPostId = 0, lastReadFloor = 3))
+        assertEquals(4, resolveResumePromptFloor(initialFloor = 0, initialPostId = 0, lastReadFloor = 4))
+        assertNull(resolveResumePromptFloor(initialFloor = 8, initialPostId = 0, lastReadFloor = 8))
+        assertNull(resolveResumePromptFloor(initialFloor = 0, initialPostId = 99, lastReadFloor = 8))
+    }
+
+    @Test
+    fun resolvesDirectNavigationRouteWithoutBlockingUnlessAutoResumeRequested() {
+        assertEquals("thread/12", resolveThreadNavigationRoute("thread/12", lastReadFloor = 12, autoResume = false))
+        assertEquals("thread/12", resolveThreadNavigationRoute("thread/12", lastReadFloor = 3, autoResume = true))
+        assertEquals(
+            "thread/12?floor=12",
+            resolveThreadNavigationRoute("thread/12", lastReadFloor = 12, autoResume = true),
+        )
+    }
+
     private fun historyEntry(
         threadId: Int,
         lastReadFloor: Int,
