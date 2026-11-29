@@ -6,12 +6,22 @@ import com.yamibo.pocket300.api.YamiboPostAuthor
 import com.yamibo.pocket300.api.YamiboThread
 
 @Composable
-internal fun ThreadCard(thread: YamiboThread, onClick: (YamiboThread) -> Unit, modifier: Modifier = Modifier) {
-    ThreadCardSurface(onClick = { onClick(thread) }, modifier = modifier) {
+internal fun ThreadCard(
+    thread: YamiboThread,
+    onClick: (YamiboThread) -> Unit,
+    modifier: Modifier = Modifier,
+    isSticky: Boolean = false,
+) {
+    ThreadCardSurface(
+        onClick = { onClick(thread) },
+        modifier = modifier,
+        colors = threadCardColors(sticky = isSticky),
+    ) {
         ThreadCardContent(
             threadId = thread.id,
             subject = thread.subject,
             category = thread.typeName,
+            isSticky = isSticky,
             author = YamiboPostAuthor(null, thread.author.id, thread.author.name),
             dateText = thread.createdAtText,
             replyCount = thread.replyCount,

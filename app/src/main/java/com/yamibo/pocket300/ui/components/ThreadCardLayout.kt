@@ -8,15 +8,15 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Comment
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,9 +42,12 @@ import com.yamibo.pocket300.ui.rememberThreadAuthor
 import com.yamibo.pocket300.ui.theme.ThreadFeedTitleStyle
 
 @Composable
-internal fun threadCardColors(selected: Boolean = false) = CardDefaults.cardColors(
-    containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer
-    else MaterialTheme.colorScheme.surfaceContainerLow,
+internal fun threadCardColors(selected: Boolean = false, sticky: Boolean = false) = CardDefaults.cardColors(
+    containerColor = when {
+        selected -> MaterialTheme.colorScheme.secondaryContainer
+        sticky -> MaterialTheme.colorScheme.surfaceContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
+    },
 )
 
 @Composable
@@ -55,18 +58,19 @@ internal fun threadCardBorder(selected: Boolean = false): BorderStroke? =
 internal fun ThreadCardSurface(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    colors: CardColors = threadCardColors(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Card(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
         shape = RectangleShape,
-        colors = threadCardColors(),
+        colors = colors,
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             content = content,
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -82,6 +86,7 @@ internal fun ThreadCardContent(
     modifier: Modifier = Modifier,
     author: YamiboPostAuthor? = null,
     category: String? = null,
+    isSticky: Boolean = false,
     replyCount: Int? = null,
     viewCount: Int? = null,
     supporting: String? = null,
@@ -90,7 +95,7 @@ internal fun ThreadCardContent(
     headerTrailing: (@Composable () -> Unit)? = null,
 ) {
     val resolvedAuthor = rememberThreadAuthor(threadId, author, resolveMissingAuthor)
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -98,7 +103,7 @@ internal fun ThreadCardContent(
         ) {
             PostAuthorAvatar(
                 author = resolvedAuthor ?: YamiboPostAuthor(null, null, ""),
-                size = 24.dp,
+                size = 22.dp,
                 useInitials = false,
             )
             FlowRow(
@@ -124,6 +129,29 @@ internal fun ThreadCardContent(
                     )
                 }
             }
+            if (isSticky) {
+                Surface(
+                    shape = MaterialTheme.shapes.extraSmall,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Rounded.PushPin,
+                            contentDescription = null,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.thread_card_sticky),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+            }
             category?.takeIf(String::isNotBlank)?.let {
                 Surface(
                     shape = MaterialTheme.shapes.extraSmall,
@@ -132,7 +160,7 @@ internal fun ThreadCardContent(
                 ) {
                     Text(
                         text = it,
-                        modifier = Modifier.widthIn(max = 120.dp).padding(horizontal = 6.dp, vertical = 3.dp),
+                        modifier = Modifier.widthIn(max = 120.dp).padding(horizontal = 6.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -152,8 +180,8 @@ internal fun ThreadCardContent(
             Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             replyCount?.let {
@@ -170,19 +198,23 @@ internal fun ThreadCardContent(
 
 @Composable
 private fun ThreadMetric(icon: ImageVector, count: Int, description: String) {
-    Surface(
-        modifier = Modifier.clearAndSetSemantics { contentDescription = description },
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    Row(
+        modifier = Modifier
+            .clearAndSetSemantics { contentDescription = description }
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.heightIn(min = 32.dp).padding(horizontal = 11.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-            Text(count.toString(), style = MaterialTheme.typography.labelMedium)
-        }
+        Icon(
+            icon,
+            contentDescription = null,
+            modifier = Modifier.size(14.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            count.toString(),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

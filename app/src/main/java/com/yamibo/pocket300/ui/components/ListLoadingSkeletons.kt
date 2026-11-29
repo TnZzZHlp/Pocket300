@@ -43,6 +43,22 @@ internal fun ForumIndexLoadingSkeleton() {
 }
 
 @Composable
+internal fun CustomListOverviewLoadingSkeleton() {
+    ListLoadingCanvas { placeholder, _ ->
+        val card = placeholder.copy(alpha = 0.4f)
+        repeat(4) { row ->
+            val top = 12 + row * 124
+            skeletonBar(card, top, 1f, 112, radius = 12)
+            skeletonBar(placeholder, top + 16, 0.42f, 16, x = 0.05f)
+            skeletonBar(placeholder, top + 44, 0.56f, 12, x = 0.05f)
+            skeletonBar(placeholder, top + 68, 0.36f, 10, x = 0.05f)
+            skeletonBar(placeholder, top + 86, 0.28f, 10, x = 0.05f)
+            skeletonBar(placeholder, top + 24, 0.18f, 64, x = 0.77f, radius = 12)
+        }
+    }
+}
+
+@Composable
 internal fun ThreadListLoadingSkeleton(showFilters: Boolean = false) {
     ListLoadingCanvas { placeholder, divider ->
         if (showFilters) {

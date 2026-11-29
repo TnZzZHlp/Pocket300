@@ -67,6 +67,36 @@ class CustomListThreadDisplayTest {
         assertEquals(CustomListFilterCounts(unread = 0, read = 0, all = 0), customListFilterCounts(emptyList(), setOf(200)))
     }
 
+    @Test
+    fun filtersThreadsByLocalSearchQueryAcrossSubjectAuthorAndForum() {
+        val searchable = listOf(
+            thread(1, "今天").copy(subject = "百合小说连载", authorName = "小明", forumName = "文学区"),
+            thread(2, "昨天").copy(subject = "同人漫画合集", authorName = "阿花", forumName = "漫画区"),
+        )
+        assertEquals(
+            listOf(1),
+            filterAndSortCustomListThreads(
+                searchable,
+                emptySet(),
+                ThreadReadFilter.ALL,
+                ThreadPublicationOrder.NEWEST_FIRST,
+                today,
+                query = "小明 文学区",
+            ).map(CustomListThread::threadId),
+        )
+        assertEquals(
+            listOf(2),
+            filterAndSortCustomListThreads(
+                searchable,
+                emptySet(),
+                ThreadReadFilter.ALL,
+                ThreadPublicationOrder.NEWEST_FIRST,
+                today,
+                query = "漫画",
+            ).map(CustomListThread::threadId),
+        )
+    }
+
     private fun display(
         filter: ThreadReadFilter,
         order: ThreadPublicationOrder,

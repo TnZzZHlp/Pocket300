@@ -1,6 +1,7 @@
 package com.yamibo.pocket300.ui.screens
 
 import com.yamibo.pocket300.data.CustomListThread
+import com.yamibo.pocket300.ui.components.matchesLocalSearch
 import java.time.DateTimeException
 import java.time.LocalDate
 
@@ -30,13 +31,20 @@ internal fun filterAndSortCustomListThreads(
     readFilter: ThreadReadFilter,
     publicationOrder: ThreadPublicationOrder,
     today: LocalDate = LocalDate.now(),
+    query: String = "",
 ): List<CustomListThread> {
     val filtered = threads.filter { thread ->
-        when (readFilter) {
+        val matchesReadFilter = when (readFilter) {
             ThreadReadFilter.ALL -> true
             ThreadReadFilter.READ -> thread.threadId in readThreadIds
             ThreadReadFilter.UNREAD -> thread.threadId !in readThreadIds
         }
+        matchesReadFilter && matchesLocalSearch(
+            query,
+            thread.subject,
+            thread.authorName,
+            thread.forumName,
+        )
     }
     val comparator = compareBy<CustomListThread>(
         { publicationDate(it.createdAtText, today).toEpochDay() },

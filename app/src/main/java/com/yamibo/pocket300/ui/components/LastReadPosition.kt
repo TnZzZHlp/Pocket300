@@ -27,12 +27,12 @@ internal fun LastReadPosition(floor: Int, modifier: Modifier = Modifier) {
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
-            Text(stringResource(R.string.thread_feed_last_read, floor), style = MaterialTheme.typography.labelMedium)
+            Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(14.dp))
+            Text(stringResource(R.string.thread_feed_last_read, floor), style = MaterialTheme.typography.labelSmall)
         }
     }
 }

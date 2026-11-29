@@ -23,10 +23,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
@@ -79,11 +81,12 @@ import com.yamibo.pocket300.data.download.ThreadDownloadManager
 import com.yamibo.pocket300.data.download.ThreadDownloadRequest
 import com.yamibo.pocket300.logging.AppLogger
 import com.yamibo.pocket300.ui.EmptyState
-import com.yamibo.pocket300.ui.Loading
 import com.yamibo.pocket300.ui.LocalReadingHistory
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.api
+import com.yamibo.pocket300.ui.components.LocalSearchField
 import com.yamibo.pocket300.ui.components.ThreadCardContent
+import com.yamibo.pocket300.ui.components.ThreadListLoadingSkeleton
 import com.yamibo.pocket300.ui.components.threadCardBorder
 import com.yamibo.pocket300.ui.components.threadCardColors
 import com.yamibo.pocket300.ui.theme.PocketSpacing
@@ -154,11 +157,14 @@ internal fun CustomListDetailScreen(
     var publicationOrder by rememberSaveable(listId) {
         mutableStateOf(ThreadPublicationOrder.NEWEST_FIRST)
     }
+    var searchActive by rememberSaveable(listId) { mutableStateOf(false) }
+    var searchQuery by rememberSaveable(listId) { mutableStateOf("") }
     val displayedThreads = filterAndSortCustomListThreads(
         threads = threads,
         readThreadIds = histories.keys,
         readFilter = readFilter,
         publicationOrder = publicationOrder,
+        query = if (searchActive) searchQuery else "",
     )
     val displayedThreadIds = displayedThreads.map(CustomListThread::threadId)
     val selectedThreads = selectedCustomListThreadsInDisplayOrder(
@@ -398,6 +404,11 @@ internal fun CustomListDetailScreen(
         selectedThreadIds = selectedThreadIds.intersect(displayedThreadIds.toSet())
     }
 
+    BackHandler(enabled = searchActive && !selectionMode) {
+        searchActive = false
+        searchQuery = ""
+    }
+
     ScreenScaffold(
         modifier = with(sharedTransitionScope) {
             Modifier.sharedBounds(
@@ -518,57 +529,80 @@ internal fun CustomListDetailScreen(
                         )
                     }
                 }
-            } else if (canSyncAndEdit) {
-                IconButton(
-                    enabled = list != null,
-                    onClick = onEdit,
-                ) {
-                    Icon(
-                        Icons.Rounded.Edit,
-                        contentDescription = stringResource(R.string.custom_list_edit),
-                    )
-                }
-                Box {
+            } else {
+                if (threads.isNotEmpty()) {
                     IconButton(
-                        enabled = !syncing && list != null,
-                        onClick = { refreshMenuExpanded = true },
+                        onClick = {
+                            if (searchActive) {
+                                searchActive = false
+                                searchQuery = ""
+                            } else {
+                                searchActive = true
+                            }
+                        },
                     ) {
                         Icon(
-                            Icons.Rounded.MoreVert,
-                            contentDescription = stringResource(R.string.custom_list_more_actions),
+                            if (searchActive) Icons.Rounded.Close else Icons.Rounded.Search,
+                            contentDescription = stringResource(
+                                if (searchActive) R.string.search_clear else R.string.custom_list_search_threads,
+                            ),
                         )
                     }
-                    DropdownMenu(
-                        expanded = refreshMenuExpanded,
-                        onDismissRequest = { refreshMenuExpanded = false },
+                }
+                if (canSyncAndEdit) {
+                    IconButton(
+                        enabled = list != null,
+                        onClick = onEdit,
                     ) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.custom_list_select_threads)) },
-                            enabled = displayedThreads.isNotEmpty(),
-                            onClick = {
-                                refreshMenuExpanded = false
-                                selectionMode = true
-                            },
+                        Icon(
+                            Icons.Rounded.Edit,
+                            contentDescription = stringResource(R.string.custom_list_edit),
                         )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.custom_list_full_refresh)) },
-                            onClick = {
-                                refreshMenuExpanded = false
-                                scope.launch {
-                                    sync(
-                                        list ?: return@launch,
-                                        CustomListRefreshMode.FULL,
-                                    )
-                                }
-                            },
-                        )
+                    }
+                    Box {
+                        IconButton(
+                            enabled = !syncing && list != null,
+                            onClick = { refreshMenuExpanded = true },
+                        ) {
+                            Icon(
+                                Icons.Rounded.MoreVert,
+                                contentDescription = stringResource(R.string.custom_list_more_actions),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = refreshMenuExpanded,
+                            onDismissRequest = { refreshMenuExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.custom_list_select_threads)) },
+                                enabled = displayedThreads.isNotEmpty(),
+                                onClick = {
+                                    refreshMenuExpanded = false
+                                    selectionMode = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.custom_list_full_refresh)) },
+                                onClick = {
+                                    refreshMenuExpanded = false
+                                    scope.launch {
+                                        sync(
+                                            list ?: return@launch,
+                                            CustomListRefreshMode.FULL,
+                                        )
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }
         },
     ) { padding ->
         when {
-            loading -> Loading(Modifier.padding(padding))
+            loading -> Box(Modifier.fillMaxSize().padding(padding)) {
+                ThreadListLoadingSkeleton(showFilters = true)
+            }
             list == null -> EmptyState(
                 stringResource(R.string.custom_list_not_found),
                 stringResource(R.string.custom_list_not_found_message),
@@ -623,12 +657,33 @@ internal fun CustomListDetailScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                     ) {
-                        Text(
-                            message,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        )
+                        Row(
+                            modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                message,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (canSyncAndEdit && !syncing) {
+                                list?.let { target ->
+                                    TextButton(onClick = { scope.launch { sync(target) } }) {
+                                        Text(stringResource(R.string.action_retry))
+                                    }
+                                }
+                            }
+                            IconButton(onClick = { error = null }) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.action_dismiss),
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                     }
                 }
                 if (threads.isEmpty() && !syncing) {
@@ -639,6 +694,13 @@ internal fun CustomListDetailScreen(
                     )
                 } else {
                     Column(Modifier.weight(1f)) {
+                        if (searchActive) {
+                            LocalSearchField(
+                                query = searchQuery,
+                                label = stringResource(R.string.custom_list_search_threads_hint),
+                                onQueryChange = { searchQuery = it },
+                            )
+                        }
                         CustomListDisplayControls(
                             readFilter = readFilter,
                             onReadFilterChange = { readFilter = it },
@@ -647,9 +709,16 @@ internal fun CustomListDetailScreen(
                             counts = customListFilterCounts(threads, histories.keys),
                         )
                         if (displayedThreads.isEmpty() && !syncing) {
+                            val hasSearchQuery = searchActive && searchQuery.isNotBlank()
                             EmptyState(
-                                stringResource(R.string.custom_list_filter_empty_title),
-                                stringResource(R.string.custom_list_filter_empty_message),
+                                stringResource(
+                                    if (hasSearchQuery) R.string.custom_list_search_empty_title
+                                    else R.string.custom_list_filter_empty_title,
+                                ),
+                                stringResource(
+                                    if (hasSearchQuery) R.string.custom_list_search_empty_message
+                                    else R.string.custom_list_filter_empty_message,
+                                ),
                                 Modifier.weight(1f),
                             )
                         } else {
