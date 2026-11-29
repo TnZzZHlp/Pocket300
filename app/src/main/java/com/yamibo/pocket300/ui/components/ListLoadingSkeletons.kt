@@ -1,10 +1,17 @@
 package com.yamibo.pocket300.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
@@ -62,9 +69,24 @@ internal fun ThreadListLoadingSkeleton(showFilters: Boolean = false) {
 }
 
 @Composable
+internal fun rememberSkeletonPulseAlpha(): State<Float> {
+    val transition = rememberInfiniteTransition(label = "skeleton-pulse")
+    return transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "skeleton-pulse-alpha",
+    )
+}
+
+@Composable
 private fun ListLoadingCanvas(draw: DrawScope.(placeholder: Color, divider: Color) -> Unit) {
-    val placeholder = MaterialTheme.colorScheme.surfaceVariant
+    val basePlaceholder = MaterialTheme.colorScheme.surfaceVariant
     val divider = MaterialTheme.colorScheme.outlineVariant
+    val pulseAlpha = rememberSkeletonPulseAlpha()
     Canvas(
         Modifier
             .fillMaxSize()
@@ -72,6 +94,7 @@ private fun ListLoadingCanvas(draw: DrawScope.(placeholder: Color, divider: Colo
             .clipToBounds()
             .semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate },
     ) {
+        val placeholder = basePlaceholder.copy(alpha = basePlaceholder.alpha * pulseAlpha.value)
         draw(placeholder, divider)
     }
 }

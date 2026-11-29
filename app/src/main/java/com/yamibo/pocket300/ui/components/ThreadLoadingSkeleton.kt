@@ -18,8 +18,9 @@ import com.yamibo.pocket300.ui.theme.PocketSpacing
 
 @Composable
 internal fun ThreadLoadingSkeleton() {
-    val placeholder = MaterialTheme.colorScheme.surfaceVariant
+    val basePlaceholder = MaterialTheme.colorScheme.surfaceVariant
     val divider = MaterialTheme.colorScheme.outlineVariant
+    val pulseAlpha = rememberSkeletonPulseAlpha()
     Canvas(
         Modifier
             .fillMaxSize()
@@ -27,6 +28,7 @@ internal fun ThreadLoadingSkeleton() {
             .clipToBounds()
             .semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate },
     ) {
+        val placeholder = basePlaceholder.copy(alpha = basePlaceholder.alpha * pulseAlpha.value)
         fun bar(y: Int, fraction: Float, height: Int = 10, x: Int = 0) {
             val start = x.dp.toPx().coerceAtMost(size.width)
             drawRoundRect(
