@@ -99,6 +99,7 @@ class PostImageDownloaderTest {
     fun challengedImageDownloadRunsGateOnceAndRetries() = runBlocking {
         var attempts = 0
         var gateCalls = 0
+        var gateTargetUrl: String? = null
         val callFactory = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 attempts++
@@ -123,7 +124,10 @@ class PostImageDownloaderTest {
             .build()
         val downloader = OkHttpPostImageDownloader(
             cookieJar = CookieJar.NO_COOKIES,
-            requestGate = YamiboRequestGate { gateCalls++ },
+            requestGate = YamiboRequestGate { targetUrl ->
+                gateCalls++
+                gateTargetUrl = targetUrl
+            },
             callFactory = callFactory,
         )
         val destination = temporaryFolder.newFile("challenged.png")
@@ -137,6 +141,7 @@ class PostImageDownloaderTest {
         )
 
         assertEquals(1, gateCalls)
+        assertEquals("https://bbs.yamibo.com/image.png", gateTargetUrl)
         assertEquals(2, attempts)
         assertArrayEquals(TEST_PNG_BYTES, destination.readBytes())
         assertEquals(TEST_PNG_BYTES.size.toLong(), result.byteCount)

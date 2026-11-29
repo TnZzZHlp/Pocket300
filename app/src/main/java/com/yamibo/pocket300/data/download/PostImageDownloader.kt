@@ -63,7 +63,7 @@ class OkHttpPostImageDownloader(
     } catch (error: YamiboWafException) {
         val gate = requestGate ?: throw IOException(error.message, error)
         try {
-            gate.awaitReady()
+            gate.awaitReady(request.remoteUrl)
         } catch (gateError: YamiboWafException) {
             throw IOException(gateError.message, gateError)
         }
@@ -178,6 +178,6 @@ class OkHttpPostImageDownloader(
     private companion object {
         const val DEFAULT_TIMEOUT_MILLIS = 30_000L
         const val MAX_IMAGE_BYTES = 100L * 1024L * 1024L
-        val IMAGE_CHALLENGE_STATUS_CODES = setOf(403, 412, 429, 503)
+        val IMAGE_CHALLENGE_STATUS_CODES = setOf(403, 405, 412, 429, 503)
     }
 }

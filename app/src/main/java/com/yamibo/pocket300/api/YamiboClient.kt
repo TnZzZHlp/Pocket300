@@ -196,7 +196,7 @@ class YamiboClient(
             "browser_verification",
         )
         try {
-            gate.awaitReady()
+            gate.awaitReady(request.url.toString())
         } catch (error: YamiboWafException) {
             throw YamiboApiException(
                 YamiboApiErrorCode.SERVER_ERROR,
