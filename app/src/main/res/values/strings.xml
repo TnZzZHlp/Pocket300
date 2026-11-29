@@ -271,9 +271,7 @@
     <string name="thread_mark_unread">取消已读</string>
     <string name="thread_marked_read">已设为已读</string>
     <string name="thread_marked_unread">已取消已读</string>
-    <string name="thread_resume_title">继续上次阅读？</string>
-    <string name="thread_resume_message">上次看到第 %1$d 楼，是否跳转到该位置？</string>
-    <string name="thread_start_from_beginning">从头阅读</string>
+    <string name="thread_resume_banner_message">上次看到第 %1$d 楼</string>
     <string name="thread_jump_to_last_read">跳转</string>
     <string name="thread_poll_title">投票</string>
     <string name="thread_poll_single_choice">单选</string>
