@@ -393,7 +393,8 @@ private fun isSmileyImage(source: String): Boolean = normalizePostImageUrl(sourc
 
 @Suppress("DEPRECATION")
 internal fun parsePostHtml(html: String): List<PostHtmlPart> {
-    val spanned = Html.fromHtml(resolveDiscuzImageSources(html), Html.FROM_HTML_MODE_LEGACY) as Spanned
+    val sanitized = sanitizePostHtml(html)
+    val spanned = Html.fromHtml(resolveDiscuzImageSources(sanitized), Html.FROM_HTML_MODE_LEGACY) as Spanned
     val images = spanned.getSpans(0, spanned.length, ImageSpan::class.java)
         .sortedBy(spanned::getSpanStart)
     val parts = mutableListOf<PostHtmlPart>()
@@ -407,6 +408,79 @@ internal fun parsePostHtml(html: String): List<PostHtmlPart> {
     }
     addPostText(parts, spanned, cursor, spanned.length)
     return parts
+}
+
+private val nonContentHtmlBlockPatterns = listOf(
+    Regex("""<style\b[^>]*>[\s\S]*?</style>""", RegexOption.IGNORE_CASE),
+    Regex("""<script\b[^>]*>[\s\S]*?</script>""", RegexOption.IGNORE_CASE),
+    Regex("""<noscript\b[^>]*>[\s\S]*?</noscript>""", RegexOption.IGNORE_CASE),
+    Regex("""<!--[\s\S]*?-->"""),
+    Regex("""<(?:style|script|noscript)\b[^>]*>[\s\S]*$""", RegexOption.IGNORE_CASE),
+)
+
+internal fun sanitizePostHtml(html: String): String {
+    var result = html
+    nonContentHtmlBlockPatterns.forEach { pattern ->
+        result = pattern.replace(result, "")
+    }
+    return result
+}
+
+private val htmlEntityPattern = Regex("""&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([a-zA-Z][a-zA-Z0-9]{1,15}));""")
+private val namedHtmlEntities = mapOf(
+    "amp" to "&",
+    "lt" to "<",
+    "gt" to ">",
+    "quot" to "\"",
+    "apos" to "'",
+    "nbsp" to " ",
+    "ensp" to " ",
+    "emsp" to "\u3000",
+    "thinsp" to " ",
+    "mdash" to "—",
+    "ndash" to "–",
+    "hellip" to "…",
+    "ldquo" to "“",
+    "rdquo" to "”",
+    "lsquo" to "‘",
+    "rsquo" to "’",
+    "middot" to "·",
+    "bull" to "•",
+    "times" to "×",
+    "divide" to "÷",
+    "copy" to "©",
+    "reg" to "®",
+    "trade" to "™",
+    "laquo" to "«",
+    "raquo" to "»",
+    "hearts" to "♥",
+    "star" to "☆",
+)
+
+internal fun decodePostHtmlEntities(text: String): String {
+    var current = text
+    repeat(2) {
+        if ('&' !in current) return current
+        val decoded = htmlEntityPattern.replace(current) { match ->
+            val decimal = match.groupValues[1]
+            val hex = match.groupValues[2]
+            val named = match.groupValues[3]
+            when {
+                decimal.isNotEmpty() -> decodeUnicodeCodePoint(decimal.toIntOrNull()) ?: match.value
+                hex.isNotEmpty() -> decodeUnicodeCodePoint(hex.toIntOrNull(16)) ?: match.value
+                else -> namedHtmlEntities[named.lowercase()] ?: match.value
+            }
+        }
+        if (decoded == current) return current
+        current = decoded
+    }
+    return current
+}
+
+private fun decodeUnicodeCodePoint(codePoint: Int?): String? {
+    if (codePoint == null || codePoint <= 0 || !Character.isValidCodePoint(codePoint)) return null
+    if (codePoint == 0x00A0) return " "
+    return String(Character.toChars(codePoint))
 }
 
 private val imageTagPattern = Regex("""<img\b[^>]*>""", RegexOption.IGNORE_CASE)
@@ -451,13 +525,15 @@ private fun addPostText(parts: MutableList<PostHtmlPart>, spanned: Spanned, star
         }
     }.sorted()
     boundaries.zipWithNext().forEach { (from, to) ->
-        var text = spanned.subSequence(from, to).toString().replace('\uFFFC'.toString(), "")
+        var text = decodePostHtmlEntities(
+            spanned.subSequence(from, to).toString().replace('\uFFFC'.toString(), ""),
+        )
         if (from == start) text = text.trimStart()
         if (to == end) text = text.trimEnd()
         if (text.isNotEmpty()) {
             val url = spanned.getSpans(from, to, URLSpan::class.java).firstOrNull { span ->
                 spanned.getSpanStart(span) < to && spanned.getSpanEnd(span) > from
-            }?.url
+            }?.url?.let(::decodePostHtmlEntities)
             parts += PostHtmlPart.Text(text, url, isQuoted(spanned, from, to))
         }
     }
@@ -494,4 +570,6 @@ private fun String.isRemotePostImageUrl(): Boolean =
 
 @Suppress("DEPRECATION")
 internal fun plainText(html: String): String =
-    Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY).toString().trim()
+    decodePostHtmlEntities(
+        Html.fromHtml(sanitizePostHtml(html), Html.FROM_HTML_MODE_LEGACY).toString(),
+    ).trim()

@@ -45,7 +45,9 @@ import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.YamiboPost
 import com.yamibo.pocket300.api.YamiboThreadPostsPage
 import com.yamibo.pocket300.ui.LoadState
+import com.yamibo.pocket300.ui.decodePostHtmlEntities
 import com.yamibo.pocket300.ui.load
+import com.yamibo.pocket300.ui.sanitizePostHtml
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -161,8 +163,9 @@ private fun FloorContentsPagination(page: Int, totalPages: Int, onPageChange: (I
 @Composable
 private fun FloorContentsEntry(post: YamiboPost, selected: Boolean, onSelect: () -> Unit) {
     val preview = remember(post.html) {
-        Html.fromHtml(post.html.take(4000), Html.FROM_HTML_MODE_COMPACT)
-            .toString().replace(Regex("[\\s\\uFFFC]+"), " ").trim().take(120)
+        decodePostHtmlEntities(
+            Html.fromHtml(sanitizePostHtml(post.html.take(4000)), Html.FROM_HTML_MODE_COMPACT).toString(),
+        ).replace(Regex("[\\s\\uFFFC]+"), " ").trim().take(120)
     }
     Surface(
         onClick = onSelect,
