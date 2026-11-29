@@ -42,6 +42,11 @@ internal fun readerColorScheme(tone: ReaderTone, base: ColorScheme): ColorScheme
         surfaceContainerHighest = Color(0xFFD6E3D6),
         outlineVariant = Color(0xFFC8D6C8),
     )
+    ReaderTone.OLED -> readerColorScheme(ReaderTone.NIGHT, base).copy(
+        background = Color.Black,
+        surface = Color.Black,
+        surfaceContainerLow = Color(0xFF101010),
+    )
     ReaderTone.NIGHT -> DarkColors.copy(
         primary = Color(0xFFD6B98C),
         surfaceTint = Color(0xFFD6B98C),

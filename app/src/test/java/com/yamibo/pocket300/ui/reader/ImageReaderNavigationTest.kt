@@ -7,6 +7,12 @@ import org.junit.Test
 
 class ImageReaderNavigationTest {
     @Test
+    fun repeatedImageUrlsHaveDistinctPageKeys() {
+        val image = "https://bbs.yamibo.com/image.jpg"
+        assertEquals(2, listOf(imageReaderPageKey(0, image), imageReaderPageKey(1, image)).toSet().size)
+    }
+
+    @Test
     fun horizontalTapZonesFollowReadingDirection() {
         assertEquals(
             ImageReaderTapAction.PREVIOUS,

@@ -75,6 +75,7 @@ import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -1736,6 +1737,7 @@ internal fun ReaderSettingsSheet(
     Column(
         Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(start = 24.dp, end = 24.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
@@ -1831,10 +1833,61 @@ internal fun ReaderSettingsControls(
                 }
             }
         }
+        ReaderDimensionSetting(
+            title = stringResource(R.string.reader_horizontal_margin),
+            value = preferences.horizontalPaddingDp,
+            range = 12f..36f,
+            onChange = { onChange(preferences.copy(horizontalPaddingDp = it)) },
+        )
+        ReaderDimensionSetting(
+            title = stringResource(R.string.reader_paragraph_spacing),
+            value = preferences.paragraphSpacingDp,
+            range = 4f..32f,
+            onChange = { onChange(preferences.copy(paragraphSpacingDp = it)) },
+        )
+        Column {
+            ReaderSwitchSetting(
+                stringResource(R.string.reader_text_tap_navigation),
+                preferences.tapNavigation,
+            ) { onChange(preferences.copy(tapNavigation = it)) }
+            ReaderSwitchSetting(
+                stringResource(R.string.reader_keep_screen_on),
+                preferences.keepScreenOn,
+            ) { onChange(preferences.copy(keepScreenOn = it)) }
+        }
         TextButton(
             onClick = { onChange(ReaderPreferences()) },
             modifier = Modifier.align(Alignment.End),
         ) { Text(stringResource(R.string.reader_reset)) }
+    }
+}
+
+@Composable
+private fun ReaderDimensionSetting(title: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+    Column {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(title, style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.reader_dimension_value, value.roundToInt()))
+        }
+        Slider(
+            value = value,
+            onValueChange = { onChange(it.roundToInt().toFloat()) },
+            valueRange = range,
+            modifier = Modifier.semantics { contentDescription = title },
+        )
+    }
+}
+
+@Composable
+private fun ReaderSwitchSetting(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange)
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -1844,6 +1897,7 @@ private val ReaderTone.labelResource: Int
         ReaderTone.PAPER -> R.string.reader_tone_paper
         ReaderTone.MINT -> R.string.reader_tone_mint
         ReaderTone.NIGHT -> R.string.reader_tone_night
+        ReaderTone.OLED -> R.string.reader_tone_oled
     }
 
 @Composable

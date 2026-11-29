@@ -17,13 +17,20 @@ class ReaderColorsTest {
 
     @Test
     fun explicitReaderTonesDoNotDependOnTheAppLightDarkMode() {
-        for (tone in listOf(ReaderTone.PAPER, ReaderTone.MINT, ReaderTone.NIGHT)) {
+        for (tone in ReaderTone.entries - ReaderTone.SYSTEM) {
             val light = readerColorScheme(tone, LightColors)
             val dark = readerColorScheme(tone, DarkColors)
             assertEquals(light.background, dark.background)
             assertEquals(light.surfaceContainerHigh, dark.surfaceContainerHigh)
             assertEquals(light.onSurfaceVariant, dark.onSurfaceVariant)
         }
+    }
+
+    @Test
+    fun oledToneUsesPureBlackForTheReadingSurface() {
+        val colors = readerColorScheme(ReaderTone.OLED, LightColors)
+        assertEquals(Color.Black, colors.background)
+        assertEquals(Color.Black, colors.surface)
     }
 
     @Test

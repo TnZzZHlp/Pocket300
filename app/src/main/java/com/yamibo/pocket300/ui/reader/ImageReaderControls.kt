@@ -38,12 +38,30 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
+import com.yamibo.pocket300.ui.theme.DarkColors
+
+@Composable
+internal fun ImageReaderChrome(background: ImageReaderBackground?, content: @Composable () -> Unit) {
+    if (background?.isDark == true) {
+        MaterialTheme(
+            colorScheme = DarkColors.copy(
+                background = background.color,
+                surface = if (background == ImageReaderBackground.BLACK) Color(0xFF141414) else Color(0xFF292A2D),
+                onSurface = Color.White,
+            ),
+            content = content,
+        )
+    } else {
+        content()
+    }
+}
 
 @Composable
 internal fun ImageReaderBottomBar(
@@ -77,7 +95,6 @@ internal fun ImageReaderBottomBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -178,6 +195,8 @@ internal fun ImageReaderBottomBar(
 @Composable
 internal fun ImageReaderSettingsSheet(
     preferences: ImageReaderPreferences,
+    keepScreenOn: Boolean,
+    onKeepScreenOnChange: (Boolean) -> Unit,
     onChange: (ImageReaderPreferences) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -270,6 +289,12 @@ internal fun ImageReaderSettingsSheet(
             supportingText = stringResource(R.string.reader_image_show_page_number_summary),
             checked = preferences.showPageNumber,
             onCheckedChange = { onChange(preferences.copy(showPageNumber = it)) },
+        )
+        SettingsSwitchOption(
+            label = stringResource(R.string.reader_keep_screen_on),
+            supportingText = stringResource(R.string.reader_keep_screen_on_summary),
+            checked = keepScreenOn,
+            onCheckedChange = onKeepScreenOnChange,
         )
 
         Spacer(Modifier.height(12.dp))
