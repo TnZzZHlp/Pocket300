@@ -489,4 +489,26 @@
     <string name="downloads_summary_strip">共 %1$d 项 · 总计 %2$s</string>
     <string name="rating_summary_heading">累计评分</string>
     <string name="logs_search_label">搜索日志消息、标签或堆栈</string>
+    <string name="thread_card_sticky">置顶</string>
+    <string name="custom_list_sync_never">尚未同步</string>
+    <string name="custom_list_sync_just_now">刚刚同步</string>
+    <string name="custom_list_sync_minutes_ago">%1$d 分钟前同步</string>
+    <string name="custom_list_sync_hours_ago">%1$d 小时前同步</string>
+    <string name="custom_list_sync_days_ago">%1$d 天前同步</string>
+    <string name="custom_list_badge_auto_refresh">每 %1$d 小时</string>
+    <string name="custom_list_badge_auto_download">自动离线</string>
+    <string name="custom_list_sort">列表排序</string>
+    <string name="custom_list_sort_default">默认顺序</string>
+    <string name="custom_list_sort_unread">未读优先</string>
+    <string name="custom_list_sort_recent_sync">最近同步</string>
+    <string name="custom_list_sort_name">按名称</string>
+    <string name="custom_list_refresh_single">立即刷新</string>
+    <string name="custom_list_mark_all_read">全部标为已读</string>
+    <string name="custom_list_refresh_all_progress">正在刷新 (%1$d/%2$d)：%3$s</string>
+    <string name="custom_list_refresh_all_partial_failure">有 %1$d 个列表刷新失败：%2$s</string>
+    <string name="custom_list_search_threads">搜索列表内帖子</string>
+    <string name="custom_list_search_threads_hint">按标题、作者或版块筛选</string>
+    <string name="custom_list_search_empty_title">未找到匹配的帖子</string>
+    <string name="custom_list_search_empty_message">试试更换关键词或清除筛选条件</string>
+    <string name="action_dismiss">关闭</string>
 </resources>

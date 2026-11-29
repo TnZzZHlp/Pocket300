@@ -260,6 +260,7 @@ fun Pocket300App() {
                     scrollToTopTrigger = listScrollToTop,
                     canModifyAndSync = isAuthenticated,
                     onCreate = { navController.navigate("custom-list/new") },
+                    onEdit = { navController.navigate("custom-list/$it/edit") },
                     onOpen = { navController.navigate("custom-list/$it") },
                 )
             }

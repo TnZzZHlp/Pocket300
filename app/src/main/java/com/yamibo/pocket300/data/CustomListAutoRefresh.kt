@@ -37,9 +37,10 @@ internal class CustomListAutoRefreshScheduler(
         }
     }
 
-    suspend fun refreshAllLists(lists: List<CustomThreadList>) {
-        refreshLists(lists)
-    }
+    suspend fun refreshAllLists(
+        lists: List<CustomThreadList>,
+        onProgress: ((index: Int, total: Int, list: CustomThreadList) -> Unit)? = null,
+    ): List<CustomThreadList> = refreshLists(lists, onProgress)
 
     suspend fun refreshDueLists() {
         val dueLists = loadListsOrEmpty().filter { it.isAutoRefreshDue(nowMillis()) }
@@ -47,14 +48,20 @@ internal class CustomListAutoRefreshScheduler(
         refreshLists(dueLists)
     }
 
-    private suspend fun refreshLists(lists: List<CustomThreadList>) {
+    private suspend fun refreshLists(
+        lists: List<CustomThreadList>,
+        onProgress: ((index: Int, total: Int, list: CustomThreadList) -> Unit)? = null,
+    ): List<CustomThreadList> {
+        val failedLists = mutableListOf<CustomThreadList>()
         lists.forEachIndexed { index, list ->
             currentCoroutineContext().ensureActive()
+            onProgress?.invoke(index + 1, lists.size, list)
             try {
                 refresh(list)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
+                failedLists += list
                 AppLogger.warn(TAG, error) {
                     "Automatic refresh failed for custom list ${list.id}; continuing with remaining lists"
                 }
@@ -64,6 +71,7 @@ internal class CustomListAutoRefreshScheduler(
                 waitForNextRefresh(betweenListDelayMillis)
             }
         }
+        return failedLists
     }
 
     private suspend fun nextRefreshCheckDelay(): Long {

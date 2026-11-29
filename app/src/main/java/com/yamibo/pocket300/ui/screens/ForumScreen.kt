@@ -4,8 +4,10 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +49,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -93,7 +96,11 @@ internal const val STICKY_THREADS_INITIAL_EXPANDED = false
 internal fun isStickyThread(stickyLevel: Int): Boolean = stickyLevel > 0
 
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
+@OptIn(
+    ExperimentalFoundationApi::class,
+    ExperimentalMaterial3Api::class,
+    ExperimentalSharedTransitionApi::class,
+)
 @Composable
 internal fun ForumScreen(
     forumId: Int,
@@ -119,6 +126,7 @@ internal fun ForumScreen(
     var restoreCachedPage by remember(forumId) { mutableStateOf(cachedSnapshot != null) }
     var refreshingThreads by remember { mutableStateOf(false) }
     var threadLoadError by remember { mutableStateOf<String?>(null) }
+    var loadMoreError by remember { mutableStateOf<String?>(null) }
     var stickyThreadsExpanded by rememberSaveable(forumId) {
         mutableStateOf(STICKY_THREADS_INITIAL_EXPANDED)
     }
@@ -141,7 +149,10 @@ internal fun ForumScreen(
         }
         val previous = (state as? LoadState.Ready)?.value
         refreshingThreads = pageNumber == 1 && previous != null
-        threadLoadError = null
+        if (pageNumber == 1) {
+            threadLoadError = null
+        }
+        loadMoreError = null
         if (pageNumber == 1 && previous == null) {
             state = LoadState.Loading
         } else if (pageNumber > 1 && previous != null) {
@@ -171,7 +182,11 @@ internal fun ForumScreen(
                 state = result
             } else {
                 state = LoadState.Ready(previous.copy(isLoadingMore = false))
-                threadLoadError = result.message
+                if (pageNumber > 1) {
+                    loadMoreError = result.message
+                } else {
+                    threadLoadError = result.message
+                }
             }
 
             LoadState.Loading -> Unit
@@ -199,9 +214,13 @@ internal fun ForumScreen(
             loading = { ThreadListLoadingSkeleton(showFilters = true) },
         ) { content ->
             val page = content.page
+            val contentAlpha by animateFloatAsState(
+                targetValue = if (refreshingThreads) 0.6f else 1f,
+                label = "forum-refresh-alpha",
+            )
             AutoLoadNextPage(
                 listState = listState,
-                hasNextPage = page.pagination.hasNextPage && !content.isLoadingMore,
+                hasNextPage = page.pagination.hasNextPage && !content.isLoadingMore && loadMoreError == null,
                 onLoadMore = { pageNumber = page.pagination.page + 1 },
             )
             LazyColumn(
@@ -236,52 +255,57 @@ internal fun ForumScreen(
                         }
                     }
                 }
-                item(key = "thread-filters") {
-                    Column(Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            LazyRow(
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(start = 16.dp, end = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                stickyHeader(key = "thread-filters") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.background,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                item {
-                                    FilterChip(
-                                        selected = selectedTypeId == null,
-                                        onClick = { selectedTypeId = null; pageNumber = 1 },
-                                        label = { Text(stringResource(R.string.forum_filter_all)) },
-                                    )
+                                LazyRow(
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(start = 16.dp, end = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    item {
+                                        FilterChip(
+                                            selected = selectedTypeId == null,
+                                            onClick = { selectedTypeId = null; pageNumber = 1 },
+                                            label = { Text(stringResource(R.string.forum_filter_all)) },
+                                        )
+                                    }
+                                    items(page.threadTypes, key = { it.id }) { type ->
+                                        FilterChip(
+                                            selected = selectedTypeId == type.id,
+                                            onClick = { selectedTypeId = type.id; pageNumber = 1 },
+                                            label = { Text(type.name) },
+                                        )
+                                    }
                                 }
-                                items(page.threadTypes, key = { it.id }) { type ->
-                                    FilterChip(
-                                        selected = selectedTypeId == type.id,
-                                        onClick = { selectedTypeId = type.id; pageNumber = 1 },
-                                        label = { Text(type.name) },
+                                Box(Modifier.padding(end = 8.dp)) {
+                                    TextButton(onClick = { sortMenuExpanded = true }) {
+                                        Text(stringResource(forumSortLabel(sort)), style = MaterialTheme.typography.labelMedium)
+                                        Icon(Icons.Rounded.ExpandMore, contentDescription = stringResource(R.string.forum_sort), modifier = Modifier.size(16.dp))
+                                    }
+                                    ForumSortMenu(
+                                        expanded = sortMenuExpanded,
+                                        sort = sort,
+                                        onDismiss = { sortMenuExpanded = false },
+                                        onSort = {
+                                            sort = it
+                                            pageNumber = 1
+                                            sortMenuExpanded = false
+                                        },
                                     )
                                 }
                             }
-                            Box(Modifier.padding(end = 8.dp)) {
-                                TextButton(onClick = { sortMenuExpanded = true }) {
-                                    Text(stringResource(forumSortLabel(sort)), style = MaterialTheme.typography.labelMedium)
-                                    Icon(Icons.Rounded.ExpandMore, contentDescription = stringResource(R.string.forum_sort), modifier = Modifier.size(16.dp))
-                                }
-                                ForumSortMenu(
-                                    expanded = sortMenuExpanded,
-                                    sort = sort,
-                                    onDismiss = { sortMenuExpanded = false },
-                                    onSort = {
-                                        sort = it
-                                        pageNumber = 1
-                                        sortMenuExpanded = false
-                                    },
-                                )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            AnimatedVisibility(visible = refreshingThreads) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                             }
-                        }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        AnimatedVisibility(visible = refreshingThreads) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
@@ -365,15 +389,20 @@ internal fun ForumScreen(
                                 enter = expandVertically(expandFrom = Alignment.Top),
                                 exit = shrinkVertically(shrinkTowards = Alignment.Top),
                             ) {
-                                Column {
+                                Column(Modifier.alpha(contentAlpha)) {
                                     stickyThreads.forEach { thread ->
                                         ForumThreadCard(
                                             thread = thread,
+                                            isSticky = true,
                                             onThread = onThread,
                                             sharedTransitionScope = sharedTransitionScope,
                                             animatedVisibilityScope = animatedVisibilityScope,
                                         )
                                     }
+                                    HorizontalDivider(
+                                        thickness = 2.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant,
+                                    )
                                 }
                             }
                         }
@@ -398,6 +427,8 @@ internal fun ForumScreen(
                 items(regularThreads, key = { it.id }, contentType = { "thread" }) { thread ->
                     ForumThreadCard(
                         thread = thread,
+                        isSticky = false,
+                        modifier = Modifier.alpha(contentAlpha),
                         onThread = onThread,
                         sharedTransitionScope = sharedTransitionScope,
                         animatedVisibilityScope = animatedVisibilityScope,
@@ -408,7 +439,16 @@ internal fun ForumScreen(
                         ListFooter(
                             hasNextPage = page.pagination.hasNextPage,
                             isLoadingMore = content.isLoadingMore,
-                            onLoadMore = { pageNumber = page.pagination.page + 1 },
+                            errorMessage = loadMoreError,
+                            onLoadMore = {
+                                val nextPage = page.pagination.page + 1
+                                loadMoreError = null
+                                if (pageNumber == nextPage) {
+                                    reload++
+                                } else {
+                                    pageNumber = nextPage
+                                }
+                            },
                         )
                     }
                 }
@@ -460,18 +500,23 @@ private fun ForumSortMenu(
 @Composable
 private fun ForumThreadCard(
     thread: YamiboThread,
+    isSticky: Boolean,
     onThread: (YamiboThread) -> Unit,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
+    modifier: Modifier = Modifier,
 ) {
     ThreadCard(
         thread = thread,
+        isSticky = isSticky,
         onClick = onThread,
-        modifier = with(sharedTransitionScope) {
-            Modifier.sharedBounds(
-                rememberSharedContentState("thread-${thread.id}"),
-                animatedVisibilityScope,
-            )
-        },
+        modifier = modifier.then(
+            with(sharedTransitionScope) {
+                Modifier.sharedBounds(
+                    rememberSharedContentState("thread-${thread.id}"),
+                    animatedVisibilityScope,
+                )
+            },
+        ),
     )
 }
