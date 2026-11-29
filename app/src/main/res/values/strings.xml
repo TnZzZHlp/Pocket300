@@ -182,6 +182,7 @@
     <string name="profile_daily_check_in_action">签到</string>
     <string name="profile_daily_check_in_submitting">正在签到…</string>
     <string name="profile_daily_check_in_done">今日已签到</string>
+    <string name="profile_daily_check_in_success">签到成功</string>
     <string name="profile_daily_check_in_retry">重试</string>
     <string name="home_forum_count">%1$d 个板块</string>
     <string name="home_forum_stats">%1$s 主题  ·  %2$s 帖子</string>
@@ -377,12 +378,15 @@
     <string name="profile_account_login">账号登录</string>
     <string name="profile_account_label">账号</string>
     <string name="profile_password_label">密码</string>
+    <string name="profile_show_password">显示密码</string>
+    <string name="profile_hide_password">隐藏密码</string>
     <string name="profile_security_question_label">安全提问</string>
     <string name="profile_security_answer_label">安全提问答案</string>
     <string name="profile_logging_in">正在登录…</string>
     <string name="profile_login_action">登录</string>
     <string name="profile_uid_label">UID</string>
     <string name="profile_read_access_label">阅读权限</string>
+    <string name="profile_uid_and_access">UID %1$d · 阅读权限 %2$d</string>
     <string name="profile_logging_out">正在退出…</string>
     <string name="profile_logout_action">退出登录</string>
     <string name="profile_logout_confirm_title">退出登录？</string>

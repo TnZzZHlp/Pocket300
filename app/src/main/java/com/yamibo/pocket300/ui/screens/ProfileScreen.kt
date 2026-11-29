@@ -1,6 +1,14 @@
 package com.yamibo.pocket300.ui.screens
 
+import android.widget.Toast
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,17 +27,21 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,6 +50,7 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -56,25 +69,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.yamibo.pocket300.api.resolveYamiboAvatarUrl
-import com.yamibo.pocket300.ui.rememberPostImageRequest
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.DEFAULT_SECURITY_QUESTIONS
 import com.yamibo.pocket300.api.LoginInput
 import com.yamibo.pocket300.api.SecurityQuestionOption
 import com.yamibo.pocket300.api.YamiboDailyCheckInState
 import com.yamibo.pocket300.api.YamiboDailyCheckInStatus
+import com.yamibo.pocket300.api.YamiboProfileField
 import com.yamibo.pocket300.api.YamiboSession
-import com.yamibo.pocket300.logging.AppLogger
 import com.yamibo.pocket300.api.YamiboUserProfile
+import com.yamibo.pocket300.api.resolveYamiboAvatarUrl
+import com.yamibo.pocket300.logging.AppLogger
 import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.Loading
@@ -83,13 +107,113 @@ import com.yamibo.pocket300.ui.LocalReadingHistory
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.components.SectionLabel
+import com.yamibo.pocket300.ui.components.rememberSkeletonPulseAlpha
 import com.yamibo.pocket300.ui.load
+import com.yamibo.pocket300.ui.rememberPostImageRequest
 import com.yamibo.pocket300.ui.theme.pocketCardBorder
 import com.yamibo.pocket300.ui.theme.pocketCardColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+
+internal data class PartitionedProfileFields(
+    val userGroup: String?,
+    val highlights: List<YamiboProfileField>,
+    val details: List<YamiboProfileField>,
+)
+
+private val USER_GROUP_LABELS = setOf("用户组", "管理组", "头衔")
+private val HIGHLIGHT_LABEL_PRIORITY = listOf("积分", "对象", "主题", "回帖", "帖子", "好友", "威望", "金钱")
+private const val MAX_HIGHLIGHT_METRICS = 4
+
+internal fun partitionProfileFields(fields: List<YamiboProfileField>): PartitionedProfileFields {
+    var userGroup: String? = null
+    val groupIndices = mutableSetOf<Int>()
+    fields.forEachIndexed { index, field ->
+        if (userGroup == null && field.label.trim() in USER_GROUP_LABELS && field.value.isNotBlank()) {
+            userGroup = field.value.trim()
+            groupIndices += index
+        }
+    }
+
+    val highlightEntries = mutableListOf<Pair<Int, YamiboProfileField>>()
+    val usedIndices = groupIndices.toMutableSet()
+    for (preferredLabel in HIGHLIGHT_LABEL_PRIORITY) {
+        if (highlightEntries.size >= MAX_HIGHLIGHT_METRICS) break
+        val matchIndex = fields.indexOfFirst { field ->
+            val label = field.label.trim()
+            (label == preferredLabel || label.startsWith(preferredLabel)) && field.value.isNotBlank()
+        }
+        if (matchIndex >= 0 && usedIndices.add(matchIndex)) {
+            highlightEntries += matchIndex to fields[matchIndex]
+        }
+    }
+
+    val details = fields.filterIndexed { index, _ -> index !in usedIndices }
+    return PartitionedProfileFields(
+        userGroup = userGroup,
+        highlights = highlightEntries.map { it.second },
+        details = details,
+    )
+}
+
+internal fun <T> mergeProfileRefresh(
+    previous: LoadState<T>,
+    refreshed: LoadState<T>,
+): LoadState<T> = when {
+    refreshed is LoadState.Ready -> refreshed
+    previous is LoadState.Ready && refreshed is LoadState.Failed -> previous
+    else -> refreshed
+}
+
+private object ProfileScreenCache {
+    var session: YamiboSession? = null
+    var hasLoadedSession: Boolean = false
+    var profileUid: Int? = null
+    var profile: YamiboUserProfile? = null
+    var checkInUid: Int? = null
+    var checkIn: YamiboDailyCheckInStatus? = null
+
+    fun initialSessionState(): LoadState<YamiboSession?> =
+        if (hasLoadedSession) LoadState.Ready(session) else LoadState.Loading
+
+    fun initialProfileState(uid: Int): LoadState<YamiboUserProfile> =
+        profile?.takeIf { profileUid == uid }?.let { LoadState.Ready(it) } ?: LoadState.Loading
+
+    fun initialCheckInState(uid: Int): LoadState<YamiboDailyCheckInStatus> =
+        checkIn?.takeIf { checkInUid == uid }?.let { LoadState.Ready(it) } ?: LoadState.Loading
+
+    fun saveSession(value: YamiboSession?) {
+        hasLoadedSession = true
+        if (session?.uid != value?.uid) {
+            profile = null
+            profileUid = null
+            checkIn = null
+            checkInUid = null
+        }
+        session = value
+    }
+
+    fun saveProfile(uid: Int, value: YamiboUserProfile) {
+        profileUid = uid
+        profile = value
+    }
+
+    fun saveCheckIn(uid: Int, value: YamiboDailyCheckInStatus) {
+        checkInUid = uid
+        checkIn = value
+    }
+
+    fun clear() {
+        session = null
+        hasLoadedSession = true
+        profileUid = null
+        profile = null
+        checkInUid = null
+        checkIn = null
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -100,7 +224,9 @@ internal fun ProfileScreen(
     onHistory: () -> Unit,
     onSettings: () -> Unit,
 ) {
-    var sessionState: LoadState<YamiboSession?> by remember { mutableStateOf(LoadState.Loading) }
+    var sessionState: LoadState<YamiboSession?> by remember {
+        mutableStateOf(ProfileScreenCache.initialSessionState())
+    }
     var sessionReload by remember { mutableIntStateOf(0) }
     var summaryRefreshToken by remember { mutableIntStateOf(0) }
     var isRefreshing by remember { mutableStateOf(false) }
@@ -111,7 +237,11 @@ internal fun ProfileScreen(
     val isLoggedIn = (sessionState as? LoadState.Ready)?.value != null
 
     LaunchedEffect(sessionReload) {
-        sessionState = load { api.auth.getCurrentSession() }
+        val result = load { api.auth.getCurrentSession() }
+        if (result is LoadState.Ready) {
+            ProfileScreenCache.saveSession(result.value)
+        }
+        sessionState = mergeProfileRefresh(sessionState, result)
     }
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger > 0) listState.animateScrollToItem(0)
@@ -168,6 +298,7 @@ internal fun ProfileScreen(
                     onHistory = onHistory,
                     listState = listState,
                 ) {
+                    ProfileScreenCache.saveSession(it)
                     sessionState = LoadState.Ready(it)
                     onAuthStateChanged()
                 }
@@ -183,6 +314,7 @@ internal fun ProfileScreen(
                     onHistory = onHistory,
                     onLoggedOut = {
                         isRefreshing = false
+                        ProfileScreenCache.clear()
                         sessionState = LoadState.Ready(null)
                         onAuthStateChanged()
                     },
@@ -235,6 +367,8 @@ private fun LoginPanel(
     var account by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var answer by rememberSaveable { mutableStateOf("") }
+    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    var answerVisible by rememberSaveable { mutableStateOf(false) }
     var selectedQuestion by rememberSaveable { mutableStateOf(0) }
     var questions by remember {
         mutableStateOf<List<SecurityQuestionOption>>(
@@ -244,6 +378,15 @@ private fun LoginPanel(
     var expanded by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val canSubmit = account.isNotBlank() && password.isNotBlank() && !submitting
+
+    fun triggerSubmit() {
+        if (canSubmit) {
+            submitting = true
+            error = null
+        }
+    }
+
     LaunchedEffect(Unit) {
         questions = runCatching { api.auth.getLoginSecurityQuestions() }.getOrElse { failure ->
             if (failure is CancellationException) throw failure
@@ -257,79 +400,104 @@ private fun LoginPanel(
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 24.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 560.dp),
-            ) {
-                Surface(
-                    Modifier.size(64.dp),
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            "百",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    stringResource(R.string.profile_login_heading),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    stringResource(R.string.profile_login_subtitle),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
+            ProfileLocalLibraryCard(
+                downloadCount = downloadCount,
+                historyCount = historyCount,
+                onDownloads = onDownloads,
+                onHistory = onHistory,
+            )
         }
         item {
             Card(
                 Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 560.dp),
+                    .widthIn(max = 720.dp),
                 shape = MaterialTheme.shapes.extraLarge,
                 colors = pocketCardColors(),
                 border = pocketCardBorder(),
             ) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            stringResource(R.string.profile_account_login),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Surface(
+                            Modifier.size(44.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    "百",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                stringResource(R.string.profile_login_heading),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                stringResource(R.string.profile_login_subtitle),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                     }
                     OutlinedTextField(
-                        account,
-                        { account = it },
+                        value = account,
+                        onValueChange = { account = it; error = null },
                         label = { Text(stringResource(R.string.profile_account_label)) },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
-                        password,
-                        { password = it },
+                        value = password,
+                        onValueChange = { password = it; error = null },
                         label = { Text(stringResource(R.string.profile_password_label)) },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (passwordVisible) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector = if (passwordVisible) {
+                                        Icons.Rounded.VisibilityOff
+                                    } else {
+                                        Icons.Rounded.Visibility
+                                    },
+                                    contentDescription = stringResource(
+                                        if (passwordVisible) R.string.profile_hide_password
+                                        else R.string.profile_show_password,
+                                    ),
+                                )
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = if (selectedQuestion == 0) ImeAction.Done else ImeAction.Next,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { if (selectedQuestion == 0) triggerSubmit() },
+                        ),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     ExposedDropdownMenuBox(
                         expanded = expanded,
-                        onExpandedChange = { expanded = it }) {
+                        onExpandedChange = { expanded = it },
+                    ) {
                         OutlinedTextField(
                             value = questions.firstOrNull { it.id == selectedQuestion }?.label.orEmpty(),
                             onValueChange = {},
@@ -342,7 +510,8 @@ private fun LoginPanel(
                         )
                         ExposedDropdownMenu(
                             expanded = expanded,
-                            onDismissRequest = { expanded = false }) {
+                            onDismissRequest = { expanded = false },
+                        ) {
                             questions.forEach { question ->
                                 DropdownMenuItem(
                                     text = { Text(question.label) },
@@ -357,17 +526,42 @@ private fun LoginPanel(
                     }
                     if (selectedQuestion != 0) {
                         OutlinedTextField(
-                            answer,
-                            { answer = it },
+                            value = answer,
+                            onValueChange = { answer = it; error = null },
                             label = { Text(stringResource(R.string.profile_security_answer_label)) },
-                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            visualTransformation = if (answerVisible) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = { answerVisible = !answerVisible }) {
+                                    Icon(
+                                        imageVector = if (answerVisible) {
+                                            Icons.Rounded.VisibilityOff
+                                        } else {
+                                            Icons.Rounded.Visibility
+                                        },
+                                        contentDescription = stringResource(
+                                            if (answerVisible) R.string.profile_hide_password
+                                            else R.string.profile_show_password,
+                                        ),
+                                    )
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done,
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { triggerSubmit() }),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Button(
-                        onClick = { submitting = true; error = null },
-                        enabled = account.isNotBlank() && password.isNotBlank() && !submitting,
+                        onClick = ::triggerSubmit,
+                        enabled = canSubmit,
                         contentPadding = PaddingValues(vertical = 14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -385,14 +579,6 @@ private fun LoginPanel(
                 }
             }
         }
-        item {
-            ProfileLocalLibraryCard(
-                downloadCount = downloadCount,
-                historyCount = historyCount,
-                onDownloads = onDownloads,
-                onHistory = onHistory,
-            )
-        }
     }
     if (submitting) LaunchedEffect(account, password, selectedQuestion, answer) {
         when (val result =
@@ -404,6 +590,8 @@ private fun LoginPanel(
         submitting = false
     }
 }
+
+private enum class ProfileDetailsPhase { LOADING, READY, FAILED }
 
 @Composable
 private fun ProfileSummary(
@@ -418,34 +606,66 @@ private fun ProfileSummary(
     onLoggedOut: () -> Unit,
     listState: LazyListState,
 ) {
-    var profile: LoadState<YamiboUserProfile> by remember { mutableStateOf(LoadState.Loading) }
-    var checkInReload by remember { mutableIntStateOf(0) }
-    var checkIn: LoadState<YamiboDailyCheckInStatus> by remember {
-        mutableStateOf(LoadState.Loading)
+    val context = LocalContext.current
+    var profile: LoadState<YamiboUserProfile> by remember(session.uid) {
+        mutableStateOf(ProfileScreenCache.initialProfileState(session.uid))
+    }
+    var profileReload by remember(session.uid) { mutableIntStateOf(0) }
+    var checkInReload by remember(session.uid) { mutableIntStateOf(0) }
+    var checkIn: LoadState<YamiboDailyCheckInStatus> by remember(session.uid) {
+        mutableStateOf(ProfileScreenCache.initialCheckInState(session.uid))
     }
     var checkingIn by remember { mutableStateOf(false) }
     var logoutConfirmVisible by rememberSaveable { mutableStateOf(false) }
     var loggingOut by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val logoutFailedMessage = stringResource(R.string.profile_logout_failed)
+    val checkInSuccessMessage = stringResource(R.string.profile_daily_check_in_success)
 
     LaunchedEffect(session.uid, refreshToken) {
         try {
             coroutineScope {
                 val profileDeferred = async { load { api.auth.getUserProfile(session.uid) } }
                 val checkInDeferred = async { load { api.dailyCheckIn.getStatus() } }
-                profile = profileDeferred.await()
-                checkIn = checkInDeferred.await()
+                val fetchedProfile = profileDeferred.await()
+                val fetchedCheckIn = checkInDeferred.await()
+                if (fetchedProfile is LoadState.Ready) {
+                    ProfileScreenCache.saveProfile(session.uid, fetchedProfile.value)
+                }
+                if (fetchedCheckIn is LoadState.Ready) {
+                    ProfileScreenCache.saveCheckIn(session.uid, fetchedCheckIn.value)
+                }
+                profile = mergeProfileRefresh(profile, fetchedProfile)
+                checkIn = mergeProfileRefresh(checkIn, fetchedCheckIn)
             }
         } finally {
             onRefreshFinished()
         }
     }
+    LaunchedEffect(session.uid, profileReload) {
+        if (profileReload > 0) {
+            if (profile !is LoadState.Ready) profile = LoadState.Loading
+            val fetched = load { api.auth.getUserProfile(session.uid) }
+            if (fetched is LoadState.Ready) {
+                ProfileScreenCache.saveProfile(session.uid, fetched.value)
+            }
+            profile = mergeProfileRefresh(profile, fetched)
+        }
+    }
     LaunchedEffect(session.uid, checkInReload) {
         if (checkInReload > 0) {
             checkIn = LoadState.Loading
-            checkIn = load { api.dailyCheckIn.getStatus() }
+            val fetched = load { api.dailyCheckIn.getStatus() }
+            if (fetched is LoadState.Ready) {
+                ProfileScreenCache.saveCheckIn(session.uid, fetched.value)
+            }
+            checkIn = fetched
         }
+    }
+
+    val loadedProfile = (profile as? LoadState.Ready)?.value
+    val partitioned = remember(loadedProfile?.fields) {
+        partitionProfileFields(loadedProfile?.fields.orEmpty())
     }
 
     LazyColumn(
@@ -456,13 +676,12 @@ private fun ProfileSummary(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            val loadedProfile = (profile as? LoadState.Ready)?.value
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 720.dp),
                 shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                colors = pocketCardColors(),
                 border = pocketCardBorder(),
             ) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -471,14 +690,15 @@ private fun ProfileSummary(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         Surface(
-                            Modifier.size(72.dp),
+                            Modifier.size(64.dp),
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface
+                            color = MaterialTheme.colorScheme.primaryContainer,
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
                                     session.username.take(1),
-                                    style = MaterialTheme.typography.headlineLarge
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
                                 loadedProfile?.avatarUrl?.let { avatarUrl ->
                                     AsyncImage(
@@ -494,63 +714,82 @@ private fun ProfileSummary(
                         }
                         Column(
                             Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(
-                                loadedProfile?.displayName?.takeIf { it.isNotBlank() }
-                                    ?: session.username,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    loadedProfile?.displayName?.takeIf { it.isNotBlank() }
+                                        ?: session.username,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                partitioned.userGroup?.let { group ->
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    ) {
+                                        Text(
+                                            text = group,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                            }
                             if (loadedProfile?.displayName != null && loadedProfile.displayName != session.username) {
                                 Text(
                                     session.username,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                stringResource(R.string.profile_uid_and_access, session.uid, session.readAccess),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    val heroMetrics = partitioned.highlights.ifEmpty {
+                        listOf(
+                            YamiboProfileField(
+                                stringResource(R.string.profile_uid_label),
+                                session.uid.toString(),
+                            ),
+                            YamiboProfileField(
+                                stringResource(R.string.profile_read_access_label),
+                                session.readAccess.toString(),
+                            ),
+                        )
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            heroMetrics.forEach { metric ->
+                                ProfileMetric(
+                                    label = metric.label,
+                                    value = metric.value,
+                                    modifier = Modifier.weight(1f),
                                 )
                             }
                         }
                     }
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                        shape = MaterialTheme.shapes.medium,
-                    ) {
-                        Row(Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            ProfileMetric(
-                                stringResource(R.string.profile_uid_label),
-                                session.uid.toString(),
-                                Modifier.weight(1f),
-                            )
-                            ProfileMetric(
-                                stringResource(R.string.profile_read_access_label),
-                                session.readAccess.toString(),
-                                Modifier.weight(1f),
-                            )
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { logoutConfirmVisible = true },
-                        enabled = !loggingOut,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.Logout,
-                            contentDescription = null,
-                            Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.size(8.dp))
-                        Text(
-                            stringResource(
-                                if (loggingOut) R.string.profile_logging_out
-                                else R.string.profile_logout_action,
-                            ),
-                        )
-                    }
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             }
         }
@@ -571,79 +810,149 @@ private fun ProfileSummary(
             )
         }
         item {
-            Box(Modifier.fillMaxWidth().widthIn(max = 720.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 SectionLabel(stringResource(R.string.profile_details_section))
-            }
-        }
-        when (val current = profile) {
-            LoadState.Loading -> item {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 720.dp)
-                        .height(120.dp),
-                    contentAlignment = Alignment.Center
-                ) { CircularProgressIndicator() }
-            }
-
-            is LoadState.Failed -> item {
-                Card(
-                    Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 720.dp),
-                    shape = MaterialTheme.shapes.large,
-                    colors = pocketCardColors(),
-                    border = pocketCardBorder(),
-                ) {
-                    Text(
-                        current.message,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(16.dp)
-                    )
+                val detailsPhase = when (profile) {
+                    LoadState.Loading -> ProfileDetailsPhase.LOADING
+                    is LoadState.Failed -> ProfileDetailsPhase.FAILED
+                    is LoadState.Ready -> ProfileDetailsPhase.READY
                 }
-            }
-
-            is LoadState.Ready -> if (current.value.fields.isEmpty()) {
-                item {
-                    Text(
-                        stringResource(R.string.profile_details_empty),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            } else {
-                item {
-                    Card(
-                        Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 720.dp),
-                        shape = MaterialTheme.shapes.large,
-                        colors = pocketCardColors(),
-                        border = pocketCardBorder(),
-                    ) {
-                        Column {
-                            current.value.fields.forEachIndexed { index, field ->
-                                Column(
-                                    Modifier
+                AnimatedContent(
+                    targetState = detailsPhase,
+                    transitionSpec = {
+                        fadeIn(tween(220)) togetherWith fadeOut(tween(180))
+                    },
+                    label = "profile-details",
+                ) { phase ->
+                    when (phase) {
+                        ProfileDetailsPhase.LOADING -> ProfileDetailsLoadingSkeleton()
+                        ProfileDetailsPhase.FAILED -> {
+                            val failedMessage = (profile as? LoadState.Failed)?.message.orEmpty()
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.large,
+                                colors = pocketCardColors(),
+                                border = pocketCardBorder(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 18.dp, vertical = 14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     Text(
-                                        field.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
+                                        failedMessage,
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f),
                                     )
-                                    Text(field.value, style = MaterialTheme.typography.bodyLarge)
+                                    OutlinedButton(onClick = { profileReload++ }) {
+                                        Text(stringResource(R.string.profile_daily_check_in_retry))
+                                    }
                                 }
-                                if (index < current.value.fields.lastIndex) {
-                                    HorizontalDivider(
-                                        Modifier.padding(horizontal = 18.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant
+                            }
+                        }
+
+                        ProfileDetailsPhase.READY -> {
+                            val detailFields = partitioned.details
+                            if (detailFields.isEmpty()) {
+                                if (loadedProfile?.fields.isNullOrEmpty()) {
+                                    Text(
+                                        stringResource(R.string.profile_details_empty),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodyMedium,
                                     )
+                                }
+                            } else {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = MaterialTheme.shapes.large,
+                                    colors = pocketCardColors(),
+                                    border = pocketCardBorder(),
+                                ) {
+                                    Column {
+                                        detailFields.forEachIndexed { index, field ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                            ) {
+                                                Text(
+                                                    field.label,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                Text(
+                                                    field.value,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    textAlign = TextAlign.End,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                            if (index < detailFields.lastIndex) {
+                                                HorizontalDivider(
+                                                    Modifier.padding(horizontal = 18.dp),
+                                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp)
+                    .padding(top = 4.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                error?.let {
+                    Text(
+                        it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+                OutlinedButton(
+                    onClick = { logoutConfirmVisible = true },
+                    enabled = !loggingOut,
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error,
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.45f),
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.Logout,
+                        contentDescription = null,
+                        Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    Text(
+                        stringResource(
+                            if (loggingOut) R.string.profile_logging_out
+                            else R.string.profile_logout_action,
+                        ),
+                    )
                 }
             }
         }
@@ -665,7 +974,10 @@ private fun ProfileSummary(
                         loggingOut = true
                     },
                 ) {
-                    Text(stringResource(R.string.profile_logout_action))
+                    Text(
+                        stringResource(R.string.profile_logout_action),
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             },
         )
@@ -681,8 +993,60 @@ private fun ProfileSummary(
         loggingOut = false
     }
     if (checkingIn) LaunchedEffect(Unit) {
-        checkIn = load { api.dailyCheckIn.checkIn() }
+        val result = load { api.dailyCheckIn.checkIn() }
+        if (result is LoadState.Ready) {
+            ProfileScreenCache.saveCheckIn(session.uid, result.value)
+            Toast.makeText(context, checkInSuccessMessage, Toast.LENGTH_SHORT).show()
+            profileReload++
+        }
+        checkIn = result
         checkingIn = false
+    }
+}
+
+@Composable
+private fun ProfileDetailsLoadingSkeleton() {
+    val basePlaceholder = MaterialTheme.colorScheme.surfaceVariant
+    val divider = MaterialTheme.colorScheme.outlineVariant
+    val pulseAlpha = rememberSkeletonPulseAlpha()
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = pocketCardColors(),
+        border = pocketCardBorder(),
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(176.dp)
+                .padding(horizontal = 18.dp)
+                .semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate },
+        ) {
+            val placeholder = basePlaceholder.copy(alpha = basePlaceholder.alpha * pulseAlpha.value)
+            val rowHeight = 44.dp.toPx()
+            val barHeight = 12.dp.toPx()
+            val radius = CornerRadius(4.dp.toPx())
+            repeat(4) { row ->
+                val y = row * rowHeight + (rowHeight - barHeight) / 2f
+                drawRoundRect(
+                    color = placeholder,
+                    topLeft = Offset(0f, y),
+                    size = Size(size.width * 0.24f, barHeight),
+                    cornerRadius = radius,
+                )
+                val valueWidth = size.width * (if (row % 2 == 0) 0.36f else 0.28f)
+                drawRoundRect(
+                    color = placeholder,
+                    topLeft = Offset(size.width - valueWidth, y),
+                    size = Size(valueWidth, barHeight),
+                    cornerRadius = radius,
+                )
+                if (row < 3) {
+                    val dividerY = (row + 1) * rowHeight
+                    drawLine(divider, Offset(0f, dividerY), Offset(size.width, dividerY))
+                }
+            }
+        }
     }
 }
 
@@ -859,12 +1223,24 @@ private fun ProfileLocalLibraryRow(
 
 @Composable
 private fun ProfileMetric(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(
+        modifier = modifier.padding(horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         Text(
             label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
-        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     }
 }
