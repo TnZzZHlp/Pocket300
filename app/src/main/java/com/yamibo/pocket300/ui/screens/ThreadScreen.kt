@@ -11,6 +11,7 @@ import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -34,6 +36,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -52,6 +55,7 @@ import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MonetizationOn
 import androidx.compose.material.icons.rounded.OfflinePin
@@ -68,6 +72,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -145,6 +151,11 @@ import com.yamibo.pocket300.ui.resolveResumePromptFloor
 import com.yamibo.pocket300.ui.PostHtml
 import com.yamibo.pocket300.ui.PostLinkTarget
 import com.yamibo.pocket300.ui.ReaderMode
+import com.yamibo.pocket300.ui.ReaderContentWidth
+import com.yamibo.pocket300.ui.ReaderFont
+import com.yamibo.pocket300.ui.ReaderFontDownloadState
+import com.yamibo.pocket300.ui.ReaderFontManager
+import com.yamibo.pocket300.ui.ReaderFontWeight
 import com.yamibo.pocket300.ui.ReaderPreferences
 import com.yamibo.pocket300.ui.ReaderTone
 import com.yamibo.pocket300.ui.ScreenScaffold
@@ -1835,104 +1846,184 @@ internal fun ReaderSettingsSheet(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReaderSettingsControls(
     preferences: ReaderPreferences,
     onChange: (ReaderPreferences) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val fontManager = remember(context) { ReaderFontManager.getInstance(context) }
+    val fontStates by fontManager.states.collectAsState()
+    val selectedFontState = fontStates[preferences.font]
+
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                stringResource(R.string.reader_font_size),
-                style = MaterialTheme.typography.labelLarge
+        ReaderDropdownSetting(
+            title = stringResource(R.string.reader_background),
+            selectedLabel = stringResource(preferences.tone.labelResource),
+            options = ReaderTone.entries,
+            optionLabel = { stringResource(it.labelResource) },
+            onSelect = { onChange(preferences.copy(tone = it)) },
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ReaderDropdownSetting(
+                title = stringResource(R.string.reader_font),
+                selectedLabel = stringResource(preferences.font.labelResource),
+                options = ReaderFont.entries,
+                optionLabel = { stringResource(it.labelResource) },
+                optionBadge = { font ->
+                    if (!font.isDownloadable) {
+                        null
+                    } else {
+                        when (val state = fontStates[font]) {
+                            is ReaderFontDownloadState.Downloading -> state.progress?.let { "${(it * 100).toInt()}%" } ?: "…"
+                            ReaderFontDownloadState.Downloaded -> stringResource(R.string.reader_font_status_downloaded)
+                            else -> stringResource(R.string.reader_font_status_download)
+                        }
+                    }
+                },
+                onSelect = { font ->
+                    onChange(preferences.copy(font = font))
+                    if (font.isDownloadable) fontManager.ensureDownloaded(font)
+                },
             )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedIconButton(
-                    onClick = {
-                        onChange(
-                            preferences.copy(
-                                fontSizeSp = (preferences.fontSizeSp - 1f).coerceAtLeast(
-                                    14f
-                                )
-                            )
+            when (selectedFontState) {
+                is ReaderFontDownloadState.Downloading -> {
+                    val fontName = stringResource(preferences.font.labelResource)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = selectedFontState.progress?.let {
+                                stringResource(R.string.reader_font_downloading_percent, fontName, (it * 100).toInt())
+                            } ?: stringResource(R.string.reader_font_downloading, fontName),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    },
-                    enabled = preferences.fontSizeSp > 14f,
-                ) { Icon(Icons.Rounded.Remove, stringResource(R.string.reader_font_smaller)) }
-                Text(
-                    stringResource(R.string.reader_font_size_value, preferences.fontSizeSp.toInt()),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                OutlinedIconButton(
-                    onClick = {
-                        onChange(
-                            preferences.copy(
-                                fontSizeSp = (preferences.fontSizeSp + 1f).coerceAtMost(
-                                    26f
-                                )
+                        if (selectedFontState.progress != null) {
+                            LinearProgressIndicator(
+                                progress = { selectedFontState.progress },
+                                modifier = Modifier.fillMaxWidth(),
                             )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+
+                is ReaderFontDownloadState.Failed -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.reader_font_download_failed, selectedFontState.message),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f),
                         )
-                    },
-                    enabled = preferences.fontSizeSp < 26f,
-                ) { Icon(Icons.Rounded.Add, stringResource(R.string.reader_font_larger)) }
+                        TextButton(onClick = { fontManager.ensureDownloaded(preferences.font) }) {
+                            Text(stringResource(R.string.action_retry))
+                        }
+                    }
+                }
+
+                else -> Unit
             }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        ReaderDropdownSetting(
+            title = stringResource(R.string.reader_font_weight),
+            selectedLabel = stringResource(preferences.fontWeight.labelResource),
+            options = ReaderFontWeight.entries,
+            optionLabel = { stringResource(it.labelResource) },
+            onSelect = { onChange(preferences.copy(fontWeight = it)) },
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.reader_font_size),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ReaderStepperPill(
+                    label = stringResource(R.string.reader_font_decrease_label),
+                    contentDescription = stringResource(R.string.reader_font_smaller),
+                    enabled = preferences.fontSizeSp > 14f,
+                    onClick = {
+                        onChange(
+                            preferences.copy(
+                                fontSizeSp = (preferences.fontSizeSp - 1f).coerceAtLeast(14f),
+                            ),
+                        )
+                    },
+                )
+                Text(
+                    stringResource(R.string.reader_font_size_value, preferences.fontSizeSp.toInt()),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                ReaderStepperPill(
+                    label = stringResource(R.string.reader_font_increase_label),
+                    contentDescription = stringResource(R.string.reader_font_larger),
+                    enabled = preferences.fontSizeSp < 26f,
+                    onClick = {
+                        onChange(
+                            preferences.copy(
+                                fontSizeSp = (preferences.fontSizeSp + 1f).coerceAtMost(26f),
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
                     stringResource(R.string.reader_line_height),
-                    style = MaterialTheme.typography.labelLarge
+                    style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(
-                    stringResource(
-                        R.string.reader_line_height_value,
-                        preferences.lineHeightMultiplier
-                    ),
+                    stringResource(R.string.reader_line_height_value, preferences.lineHeightMultiplier),
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Slider(
                 value = preferences.lineHeightMultiplier,
-                onValueChange = { onChange(preferences.copy(lineHeightMultiplier = it)) },
-                valueRange = 1.35f..2f,
-                steps = 5,
+                onValueChange = {
+                    val snapped = (it * 20f).roundToInt() / 20f
+                    onChange(preferences.copy(lineHeightMultiplier = snapped))
+                },
+                valueRange = 1.35f..2.2f,
             )
         }
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                stringResource(R.string.reader_background),
-                style = MaterialTheme.typography.labelLarge
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ReaderTone.entries.forEach { tone ->
-                    FilterChip(
-                        selected = preferences.tone == tone,
-                        onClick = { onChange(preferences.copy(tone = tone)) },
-                        label = { Text(stringResource(tone.labelResource)) },
-                    )
-                }
-            }
-        }
-        ReaderDimensionSetting(
-            title = stringResource(R.string.reader_horizontal_margin),
-            value = preferences.horizontalPaddingDp,
-            range = 12f..36f,
-            onChange = { onChange(preferences.copy(horizontalPaddingDp = it)) },
-        )
         ReaderDimensionSetting(
             title = stringResource(R.string.reader_paragraph_spacing),
             value = preferences.paragraphSpacingDp,
             range = 4f..32f,
             onChange = { onChange(preferences.copy(paragraphSpacingDp = it)) },
+        )
+        ReaderDropdownSetting(
+            title = stringResource(R.string.reader_content_width),
+            selectedLabel = stringResource(preferences.contentWidth.labelResource),
+            options = ReaderContentWidth.entries,
+            optionLabel = { stringResource(it.labelResource) },
+            onSelect = { width ->
+                onChange(
+                    preferences.copy(
+                        contentWidth = width,
+                        horizontalPaddingDp = width.horizontalPaddingDp,
+                    ),
+                )
+            },
         )
         Column {
             ReaderSwitchSetting(
@@ -1952,11 +2043,123 @@ internal fun ReaderSettingsControls(
 }
 
 @Composable
+private fun <T> ReaderDropdownSetting(
+    title: String,
+    selectedLabel: String,
+    options: List<T>,
+    optionLabel: @Composable (T) -> String,
+    optionBadge: (@Composable (T) -> String?)? = null,
+    onSelect: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Box {
+            Surface(
+                onClick = { expanded = true },
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .widthIn(min = 148.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = selectedLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+            ) {
+                options.forEach { option ->
+                    val label = optionLabel(option)
+                    val badge = optionBadge?.invoke(option)
+                    DropdownMenuItem(
+                        text = {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(label)
+                                if (badge != null) {
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        text = badge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelect(option)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderStepperPill(
+    label: String,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = if (enabled) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        },
+        modifier = Modifier.semantics { this.contentDescription = contentDescription },
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
 private fun ReaderDimensionSetting(title: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(title, style = MaterialTheme.typography.labelLarge)
-            Text(stringResource(R.string.reader_dimension_value, value.roundToInt()))
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                stringResource(R.string.reader_dimension_value, value.roundToInt()),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         Slider(
             value = value,
@@ -1975,7 +2178,7 @@ private fun ReaderSwitchSetting(title: String, checked: Boolean, onChange: (Bool
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title)
+        Text(title, style = MaterialTheme.typography.bodyLarge)
         Switch(checked = checked, onCheckedChange = null)
     }
 }
@@ -1987,6 +2190,31 @@ private val ReaderTone.labelResource: Int
         ReaderTone.MINT -> R.string.reader_tone_mint
         ReaderTone.NIGHT -> R.string.reader_tone_night
         ReaderTone.OLED -> R.string.reader_tone_oled
+    }
+
+private val ReaderFont.labelResource: Int
+    get() = when (this) {
+        ReaderFont.SYSTEM_SERIF -> R.string.reader_font_system_serif
+        ReaderFont.SYSTEM_SANS -> R.string.reader_font_system_sans
+        ReaderFont.LXGW_WENKAI -> R.string.reader_font_lxgw_wenkai
+        ReaderFont.SOURCE_HAN_SERIF -> R.string.reader_font_source_han_serif
+        ReaderFont.SOURCE_HAN_SANS -> R.string.reader_font_source_han_sans
+    }
+
+private val ReaderFontWeight.labelResource: Int
+    get() = when (this) {
+        ReaderFontWeight.LIGHT -> R.string.reader_font_weight_light
+        ReaderFontWeight.REGULAR -> R.string.reader_font_weight_regular
+        ReaderFontWeight.MEDIUM -> R.string.reader_font_weight_medium
+        ReaderFontWeight.SEMIBOLD -> R.string.reader_font_weight_semibold
+    }
+
+private val ReaderContentWidth.labelResource: Int
+    get() = when (this) {
+        ReaderContentWidth.NARROW -> R.string.reader_content_width_narrow
+        ReaderContentWidth.COMFORTABLE -> R.string.reader_content_width_comfortable
+        ReaderContentWidth.WIDE -> R.string.reader_content_width_wide
+        ReaderContentWidth.FULL -> R.string.reader_content_width_full
     }
 
 @Composable
