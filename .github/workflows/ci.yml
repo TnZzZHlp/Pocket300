@@ -18,10 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      RELEASE_KEYSTORE_BASE64: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.RELEASE_KEYSTORE_BASE64 || '' }}
-      RELEASE_STORE_PASSWORD: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.RELEASE_STORE_PASSWORD || '' }}
+      RELEASE_KEYSTORE_BASE64: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.RELEASE_KEYSTORE_BASE64 || '' }}
+      RELEASE_STORE_PASSWORD: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.RELEASE_STORE_PASSWORD || '' }}
       RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS || 'pocket300' }}
-      RELEASE_KEY_PASSWORD: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.RELEASE_KEY_PASSWORD || '' }}
+      RELEASE_KEY_PASSWORD: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.RELEASE_KEY_PASSWORD || '' }}
 
     steps:
       - name: Check out repository
@@ -70,7 +70,7 @@ jobs:
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
       - name: Validate signing secrets
-        if: steps.changes.outputs.code_changed == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: steps.changes.outputs.code_changed == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         shell: bash
         run: |
           for name in RELEASE_KEYSTORE_BASE64 RELEASE_STORE_PASSWORD RELEASE_KEY_PASSWORD; do

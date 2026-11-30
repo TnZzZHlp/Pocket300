@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
@@ -32,7 +34,25 @@ fun versionCodeFrom(versionName: String): Int {
     return versionCode
 }
 
-val releaseKeystorePath = providers.environmentVariable("RELEASE_KEYSTORE_PATH").orNull
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.isFile) {
+        file.inputStream().use(::load)
+    }
+}
+
+fun signingSetting(envName: String, propertyName: String): String? =
+    providers.environmentVariable(envName).orNull?.takeIf(String::isNotBlank)
+        ?: localProperties.getProperty(propertyName)?.trim()?.takeIf(String::isNotBlank)
+
+val releaseKeystorePath = signingSetting("RELEASE_KEYSTORE_PATH", "release.keystorePath")
+val releaseStorePassword = signingSetting("RELEASE_STORE_PASSWORD", "release.storePassword")
+val releaseKeyAlias = signingSetting("RELEASE_KEY_ALIAS", "release.keyAlias")
+val releaseKeyPassword = signingSetting("RELEASE_KEY_PASSWORD", "release.keyPassword")
+val hasReleaseSigning = releaseKeystorePath != null &&
+    releaseStorePassword != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPassword != null
 val appVersionName = providers.gradleProperty("versionName").orNull ?: "1.7.0"
 val appVersionCode = providers.gradleProperty("versionCode").orNull?.toInt()
     ?: versionCodeFrom(appVersionName)
@@ -56,12 +76,12 @@ android {
     }
 
     signingConfigs {
-        if (releaseKeystorePath != null) {
+        if (hasReleaseSigning) {
             create("release") {
-                storeFile = file(releaseKeystorePath)
-                storePassword = providers.environmentVariable("RELEASE_STORE_PASSWORD").get()
-                keyAlias = providers.environmentVariable("RELEASE_KEY_ALIAS").get()
-                keyPassword = providers.environmentVariable("RELEASE_KEY_PASSWORD").get()
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
             }
         }
     }
