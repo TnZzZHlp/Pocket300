@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.ui.screens
 
+import com.yamibo.pocket300.api.YamiboPollOption
 import com.yamibo.pocket300.api.YamiboPost
 import com.yamibo.pocket300.api.YamiboPostAttachment
 import com.yamibo.pocket300.api.YamiboPostRatingForm
@@ -22,6 +23,8 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 
 class ThreadScreenTest {
     @Test
@@ -239,6 +242,130 @@ class ThreadScreenTest {
             setOf(7, 9),
             togglePollOption(setOf(7, 9), optionId = 11, multiple = true, maxChoices = 2),
         )
+    }
+
+    @Test
+    fun identifiesLeadingPollOptionsOnlyWhenVotesExist() {
+        assertEquals(
+            emptySet<Int>(),
+            pollLeadingOptionIds(
+                listOf(
+                    YamiboPollOption(color = null, id = 1, percentage = 0.0, text = "A", voteCount = 0),
+                    YamiboPollOption(color = null, id = 2, percentage = 0.0, text = "B", voteCount = 0),
+                ),
+            ),
+        )
+        assertEquals(
+            setOf(2),
+            pollLeadingOptionIds(
+                listOf(
+                    YamiboPollOption(color = null, id = 1, percentage = 25.0, text = "A", voteCount = 2),
+                    YamiboPollOption(color = null, id = 2, percentage = 75.0, text = "B", voteCount = 6),
+                ),
+            ),
+        )
+        assertEquals(
+            setOf(1, 3),
+            pollLeadingOptionIds(
+                listOf(
+                    YamiboPollOption(color = null, id = 1, percentage = 40.0, text = "A", voteCount = 4),
+                    YamiboPollOption(color = null, id = 2, percentage = 20.0, text = "B", voteCount = 2),
+                    YamiboPollOption(color = null, id = 3, percentage = 40.0, text = "C", voteCount = 4),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun detectsPollExpirationAndFormatsTimestampByYear() {
+        val zone = ZoneOffset.UTC
+        val now = ZonedDateTime.of(2026, 6, 1, 12, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val sameYearFuture = ZonedDateTime.of(2026, 8, 15, 9, 30, 0, 0, zone).toInstant().toEpochMilli()
+        val nextYearFuture = ZonedDateTime.of(2027, 1, 2, 18, 5, 0, 0, zone).toInstant().toEpochMilli()
+
+        assertFalse(isPollExpired(expiresAtMillis = null, nowMillis = now))
+        assertFalse(isPollExpired(expiresAtMillis = sameYearFuture, nowMillis = now))
+        assertTrue(isPollExpired(expiresAtMillis = now, nowMillis = now))
+        assertTrue(isPollExpired(expiresAtMillis = now - 1_000L, nowMillis = now))
+
+        assertEquals("08-15 09:30", formatPollExpirationTime(sameYearFuture, now, zone))
+        assertEquals("2027-01-02 18:05", formatPollExpirationTime(nextYearFuture, now, zone))
+    }
+
+    @Test
+    fun requiresUpwardScrollThresholdBeforeExpandingReplyFab() {
+        var state = FabScrollExpansionState(expanded = true)
+
+        state = updateFabScrollExpansion(
+            state = state,
+            consumedDeltaY = -10f,
+            atTop = false,
+            expandScrollUpThresholdPx = 120f,
+            collapseScrollDownThresholdPx = 16f,
+        )
+        assertTrue(state.expanded)
+
+        state = updateFabScrollExpansion(
+            state = state,
+            consumedDeltaY = -10f,
+            atTop = false,
+            expandScrollUpThresholdPx = 120f,
+            collapseScrollDownThresholdPx = 16f,
+        )
+        assertFalse(state.expanded)
+
+        // Small upward scroll should not immediately expand the FAB
+        state = updateFabScrollExpansion(
+            state = state,
+            consumedDeltaY = 50f,
+            atTop = false,
+            expandScrollUpThresholdPx = 120f,
+            collapseScrollDownThresholdPx = 16f,
+        )
+        assertFalse(state.expanded)
+
+        // Scrolling down again resets accumulated upward distance
+        state = updateFabScrollExpansion(
+            state = state,
+            consumedDeltaY = -5f,
+            atTop = false,
+            expandScrollUpThresholdPx = 120f,
+            collapseScrollDownThresholdPx = 16f,
+        )
+        assertFalse(state.expanded)
+        assertEquals(0f, state.accumulatedScrollUpPx, 0f)
+
+        // Deliberate upward scroll reaching the threshold expands the FAB
+        state = updateFabScrollExpansion(
+            state = state,
+            consumedDeltaY = 70f,
+            atTop = false,
+            expandScrollUpThresholdPx = 120f,
+            collapseScrollDownThresholdPx = 16f,
+        )
+        assertFalse(state.expanded)
+        state = updateFabScrollExpansion(
+            state = state,
+            consumedDeltaY = 50f,
+            atTop = false,
+            expandScrollUpThresholdPx = 120f,
+            collapseScrollDownThresholdPx = 16f,
+        )
+        assertTrue(state.expanded)
+    }
+
+    @Test
+    fun expandsReplyFabImmediatelyWhenListReturnsToTop() {
+        val collapsed = FabScrollExpansionState(expanded = false, accumulatedScrollUpPx = 10f)
+        val atTopState = updateFabScrollExpansion(
+            state = collapsed,
+            consumedDeltaY = 1f,
+            atTop = true,
+            expandScrollUpThresholdPx = 120f,
+            collapseScrollDownThresholdPx = 16f,
+        )
+        assertTrue(atTopState.expanded)
+        assertEquals(0f, atTopState.accumulatedScrollUpPx, 0f)
     }
 
     @Test
