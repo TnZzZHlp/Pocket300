@@ -31,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,13 +68,18 @@ internal fun FavoritesScreen(
     scrollToTopTrigger: Int = 0,
     onThread: (YamiboFavoriteThread) -> Unit,
 ) {
-    var reload by remember { mutableStateOf(0) }
+    var reload by remember { mutableIntStateOf(0) }
+    var lastHandledAuthVersion by rememberSaveable { mutableIntStateOf(authStateVersion) }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     var searchActive by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var state: LoadState<List<YamiboFavoriteThread>> by remember { mutableStateOf(LoadState.Loading) }
+    var state: LoadState<List<YamiboFavoriteThread>> by remember {
+        mutableStateOf(
+            api.favorites.peekFavoriteThreads()?.let { LoadState.Ready(it) } ?: LoadState.Loading,
+        )
+    }
 
     fun closeSearch() {
         searchActive = false
@@ -87,14 +93,17 @@ internal fun FavoritesScreen(
     BackHandler(enabled = searchActive, onBack = ::closeSearch)
 
     LaunchedEffect(authStateVersion) {
-        if (authStateVersion > 0) reload++
+        if (authStateVersion != lastHandledAuthVersion) {
+            lastHandledAuthVersion = authStateVersion
+            reload++
+        }
     }
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger > 0) listState.animateScrollToItem(0)
     }
     LaunchedEffect(reload) {
         try {
-            state = load { api.favorites.getFavoriteThreads() }
+            state = load { api.favorites.getFavoriteThreads(forceRefresh = reload > 0) }
         } finally {
             refreshing = false
         }

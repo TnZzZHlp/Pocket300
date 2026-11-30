@@ -53,7 +53,9 @@ internal fun RatingsScreen(threadId: Int, postId: Int, onBack: () -> Unit) {
     var refreshing by remember(threadId, postId) { mutableStateOf(false) }
     LaunchedEffect(threadId, postId, reload) {
         try {
-            state = load { api.posts.getPostRatings(threadId, postId) }
+            state = load {
+                api.posts.getPostRatings(threadId, postId, forceRefresh = reload > 0)
+            }
         } finally {
             refreshing = false
         }

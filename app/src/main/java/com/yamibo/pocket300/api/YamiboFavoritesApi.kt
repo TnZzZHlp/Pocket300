@@ -15,28 +15,46 @@ data class YamiboFavoriteThread(
 )
 
 class YamiboFavoritesApi(private val client: YamiboClient) {
-    suspend fun getFavoriteThreads(page: Int = 1): List<YamiboFavoriteThread> {
+    private val favoritesCache = ApiTtlLruCache<Pair<Long, Int>, List<YamiboFavoriteThread>>(
+        maxEntries = FAVORITES_CACHE_SIZE,
+        ttlMillis = FAVORITES_CACHE_TTL_MILLIS,
+        clockMillis = client.clockMillis,
+    )
+
+    fun peekFavoriteThreads(page: Int = 1): List<YamiboFavoriteThread>? {
         require(page > 0) { "page must be a positive integer" }
-        val response = client.requestMobileApi(
-            favoriteThreadListParameters(page),
-        )
-        response.message?.let { message ->
-            val loginRequired = message.code.startsWith("to_login") ||
-                message.code.startsWith("login_before_enter_home")
-            throw YamiboApiException(
-                YamiboApiErrorCode.SERVER_ERROR,
-                if (loginRequired) "请先登录百合会" else message.message.ifBlank { "读取收藏失败" },
-                message.code,
+        return favoritesCache.peek(client.authVersion to page)
+    }
+
+    suspend fun getFavoriteThreads(
+        page: Int = 1,
+        forceRefresh: Boolean = false,
+    ): List<YamiboFavoriteThread> {
+        require(page > 0) { "page must be a positive integer" }
+        return favoritesCache.getOrFetch(
+            lockKey = page,
+            keyProvider = { client.authVersion to page },
+            forceRefresh = forceRefresh,
+        ) {
+            val response = client.requestMobileApi(
+                favoriteThreadListParameters(page),
             )
+            response.message?.let { message ->
+                val loginRequired = message.code.startsWith("to_login") ||
+                    message.code.startsWith("login_before_enter_home")
+                throw YamiboApiException(
+                    YamiboApiErrorCode.SERVER_ERROR,
+                    if (loginRequired) "请先登录百合会" else message.message.ifBlank { "读取收藏失败" },
+                    message.code,
+                )
+            }
+            parseFavoriteThreads(response.variables ?: invalidResponse("百合会未返回收藏数据"))
         }
-        return parseFavoriteThreads(response.variables ?: invalidResponse("百合会未返回收藏数据"))
     }
 
     suspend fun addThread(threadId: Int) {
         require(threadId > 0) { "threadId must be a positive integer" }
-        val session = YamiboAuthApi(client).getCurrentSession()
-            ?: throw YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "请先登录百合会", "not_authenticated")
-        if (session.formHash.isBlank()) invalidResponse("百合会未返回收藏所需的校验值")
+        val session = YamiboAuthApi(client).requireSessionWithFormHash("百合会未返回收藏所需的校验值")
         client.requestPage(
             "/home.php",
             mapOf(
@@ -48,24 +66,26 @@ class YamiboFavoritesApi(private val client: YamiboClient) {
                 "type" to "thread",
             ),
         )
+        favoritesCache.clear()
         AppLogger.info(TAG) { "Thread $threadId added to favorites" }
     }
 
     suspend fun removeThread(favoriteId: Int) {
         require(favoriteId > 0) { "favoriteId must be a positive integer" }
-        val session = YamiboAuthApi(client).getCurrentSession()
-            ?: throw YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "请先登录百合会", "not_authenticated")
-        if (session.formHash.isBlank()) invalidResponse("百合会未返回取消收藏所需的校验值")
+        val session = YamiboAuthApi(client).requireSessionWithFormHash("百合会未返回取消收藏所需的校验值")
         client.requestPage(
             "/home.php",
             removeFavoriteParameters(favoriteId),
             removeFavoriteForm(session.formHash),
         )
+        favoritesCache.clear()
         AppLogger.info(TAG) { "Favorite $favoriteId removed" }
     }
 
     private companion object {
         const val TAG = "Favorites"
+        const val FAVORITES_CACHE_SIZE = 8
+        const val FAVORITES_CACHE_TTL_MILLIS = 120_000L
     }
 }
 

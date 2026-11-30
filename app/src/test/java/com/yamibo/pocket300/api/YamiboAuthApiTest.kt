@@ -151,6 +151,77 @@ class YamiboAuthApiTest {
         assertFalse(guestClient.isAuthenticated.value)
     }
 
+    @Test
+    fun reusesCachedSessionFromMobileApiResponsesWithoutExtraLoginRequest() = runBlocking {
+        var now = 10_000L
+        var requestCount = 0
+        val client = YamiboClient(
+            cookieJar = CookieJar.NO_COOKIES,
+            clockMillis = { now },
+            callFactory = stubCallFactory { request ->
+                requestCount++
+                Response.Builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("HTTP 200")
+                    .body(
+                        """{"Version":"4","Variables":{"member_uid":"42","member_username":"alice","formhash":"hash-1"}}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            },
+        )
+        val auth = YamiboAuthApi(client)
+
+        // Any mobile API response populates the cached session.
+        client.requestMobileApi(mapOf("module" to "forumindex"))
+        assertEquals(1, requestCount)
+
+        val cached = requireNotNull(auth.getCurrentSession())
+        assertEquals(42, cached.uid)
+        assertEquals("hash-1", cached.formHash)
+        assertEquals(1, requestCount)
+
+        // Force refresh bypasses the cache.
+        auth.getCurrentSession(forceRefresh = true)
+        assertEquals(2, requestCount)
+
+        // Advancing past TTL triggers a fresh request.
+        now += 120_000L
+        auth.getCurrentSession()
+        assertEquals(3, requestCount)
+    }
+
+    @Test
+    fun cachesLoginSecurityQuestionsAfterFirstFetch() = runBlocking {
+        var requestCount = 0
+        val client = YamiboClient(
+            cookieJar = CookieJar.NO_COOKIES,
+            callFactory = stubCallFactory { request ->
+                requestCount++
+                Response.Builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("HTTP 200")
+                    .body(
+                        """<select name="questionid"><option value="0">未设置</option><option value="1">问题一</option></select>"""
+                            .toResponseBody("text/html".toMediaType()),
+                    )
+                    .build()
+            },
+        )
+        val auth = YamiboAuthApi(client)
+
+        val first = auth.getLoginSecurityQuestions()
+        val second = auth.getLoginSecurityQuestions()
+
+        assertEquals(first, second)
+        assertEquals(2, first.size)
+        assertEquals(1, requestCount)
+    }
+
     private fun stubCallFactory(handler: (Request) -> Response): OkHttpClient =
         OkHttpClient.Builder()
             .addInterceptor { chain -> handler(chain.request()) }
