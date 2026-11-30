@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
@@ -72,6 +73,11 @@ internal fun ImageReader(
     onToggleControls: () -> Unit,
     modifier: Modifier = Modifier,
     onImageReadingComplete: () -> Unit = {},
+    hasNextFloor: Boolean = false,
+    nextFloorNumber: Int? = null,
+    switchingFloor: Boolean = false,
+    floorNavigationReady: Boolean = false,
+    onLoadNextFloor: (() -> Unit)? = null,
 ) {
     if (images.isEmpty()) return
 
@@ -81,8 +87,19 @@ internal fun ImageReader(
             key(preferences.mode) {
                 if (preferences.mode == ImageReaderMode.WEBTOON) {
                     WebtoonImageReader(
-                        images, threadId, page, pageRequest, preferences.tapNavigation,
-                        onCurrentPageChange, onToggleControls, onImageReadingComplete,
+                        images = images,
+                        threadId = threadId,
+                        currentPage = page,
+                        pageRequest = pageRequest,
+                        tapNavigation = preferences.tapNavigation,
+                        onCurrentPageChange = onCurrentPageChange,
+                        onToggleControls = onToggleControls,
+                        onImageReadingComplete = onImageReadingComplete,
+                        hasNextFloor = hasNextFloor,
+                        nextFloorNumber = nextFloorNumber,
+                        switchingFloor = switchingFloor,
+                        floorNavigationReady = floorNavigationReady,
+                        onLoadNextFloor = onLoadNextFloor,
                     )
                 } else {
                     PagedImageReader(
@@ -272,11 +289,21 @@ private fun WebtoonImageReader(
     onCurrentPageChange: (Int) -> Unit,
     onToggleControls: () -> Unit,
     onImageReadingComplete: () -> Unit,
+    hasNextFloor: Boolean,
+    nextFloorNumber: Int?,
+    switchingFloor: Boolean,
+    floorNavigationReady: Boolean,
+    onLoadNextFloor: (() -> Unit)?,
 ) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = currentPage)
     val zoom = remember { ReaderZoom() }
     val scope = rememberCoroutineScope()
     val reportPage by rememberUpdatedState(onCurrentPageChange)
+    val currentLoadNextFloor by rememberUpdatedState(onLoadNextFloor)
+    val pullController = rememberReaderNextFloorPullController(
+        enabled = hasNextFloor && !switchingFloor && onLoadNextFloor != null,
+        onLoadNextFloor = { currentLoadNextFloor?.invoke() },
+    )
     var selectedPage by remember { mutableIntStateOf(currentPage) }
 
     var visiblePage by remember { mutableIntStateOf(-1) }
@@ -286,8 +313,9 @@ private fun WebtoonImageReader(
             val layout = list.layoutInfo
             val page = when {
                 !scrolling && layout.visibleItemsInfo.any { it.index == selectedPage } -> selectedPage
-                !list.canScrollForward && list.canScrollBackward -> layout.visibleItemsInfo.lastOrNull()?.index ?: -1
-                else -> mostVisibleItemIndex(layout)
+                !list.canScrollForward && list.canScrollBackward ->
+                    layout.visibleItemsInfo.lastOrNull { it.index in images.indices }?.index ?: -1
+                else -> mostVisibleItemIndex(layout, images.size)
             }
             scrolling to page
         }.collect { (scrolling, page) ->
@@ -321,7 +349,12 @@ private fun WebtoonImageReader(
         fitWidth = true,
     ) { centroid, scale, pan -> zoom.transformFitWidth(list, centroid, scale, pan) }
     Box(Modifier.fillMaxSize().clipToBounds().then(gestures)) {
-        LazyColumn(Modifier.fillMaxSize(), state = list) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(pullController.nestedScrollConnection),
+            state = list,
+        ) {
             items(count = images.size, key = { imageReaderPageKey(it, images[it]) }) { page ->
                 ReaderImage(
                     imageUrl = images[page],
@@ -333,6 +366,18 @@ private fun WebtoonImageReader(
                     notifyWhenLoaded = page == visiblePage && imageReaderAtFinalPage(page, images.size),
                     onLoaded = onImageReadingComplete,
                 )
+            }
+            if (floorNavigationReady || switchingFloor) {
+                item(key = "next_floor_footer") {
+                    ReaderNextFloorFooter(
+                        hasNextFloor = hasNextFloor,
+                        nextFloorNumber = nextFloorNumber,
+                        switchingFloor = switchingFloor,
+                        pullState = pullController.pullState,
+                        onLoadNextFloor = onLoadNextFloor,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
+                    )
+                }
             }
         }
     }
@@ -390,8 +435,11 @@ private fun ReaderImage(
     }
 }
 
-private fun mostVisibleItemIndex(layout: LazyListLayoutInfo): Int = layout.visibleItemsInfo.maxByOrNull { item ->
-    val visibleStart = maxOf(item.offset, layout.viewportStartOffset)
-    val visibleEnd = minOf(item.offset + item.size, layout.viewportEndOffset)
-    (visibleEnd - visibleStart).coerceAtLeast(0)
-}?.index ?: -1
+private fun mostVisibleItemIndex(layout: LazyListLayoutInfo, imageCount: Int): Int =
+    layout.visibleItemsInfo
+        .filter { it.index in 0 until imageCount }
+        .maxByOrNull { item ->
+            val visibleStart = maxOf(item.offset, layout.viewportStartOffset)
+            val visibleEnd = minOf(item.offset + item.size, layout.viewportEndOffset)
+            (visibleEnd - visibleStart).coerceAtLeast(0)
+        }?.index ?: -1
