@@ -53,7 +53,7 @@ val hasReleaseSigning = releaseKeystorePath != null &&
     releaseStorePassword != null &&
     releaseKeyAlias != null &&
     releaseKeyPassword != null
-val appVersionName = providers.gradleProperty("versionName").orNull ?: "1.7.0"
+val appVersionName = providers.gradleProperty("versionName").orNull ?: "1.7.1"
 val appVersionCode = providers.gradleProperty("versionCode").orNull?.toInt()
     ?: versionCodeFrom(appVersionName)
 
