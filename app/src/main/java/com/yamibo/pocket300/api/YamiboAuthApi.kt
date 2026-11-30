@@ -2,6 +2,8 @@ package com.yamibo.pocket300.api
 
 import com.yamibo.pocket300.logging.AppLogger
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.net.URI
 
 data class SecurityQuestionOption(val id: Int, val label: String)
@@ -46,6 +48,10 @@ data class YamiboUserProfile(
 class YamiboAuthApi(private val client: YamiboClient) {
     val isAuthenticated: StateFlow<Boolean> get() = client.isAuthenticated
 
+    @Volatile
+    private var cachedSecurityQuestions: List<SecurityQuestionOption>? = null
+    private val securityQuestionsMutex = Mutex()
+
     suspend fun login(input: LoginInput): YamiboSession {
         val account = input.account.trim()
         if (account.isEmpty() || input.password.isEmpty()) {
@@ -71,17 +77,27 @@ class YamiboAuthApi(private val client: YamiboClient) {
             ),
         )
         val session = parseSession(response) ?: throwResponseError(response)
-        client.updateAuthenticated(true)
+        client.updateCachedSession(session)
         AppLogger.info(TAG) { "Login completed successfully" }
         return session
     }
 
     suspend fun getLoginSecurityQuestions(): List<SecurityQuestionOption> {
-        val response = client.requestPage(
-            "/member.php",
-            mapOf("action" to "login", "mobile" to "2", "mod" to "logging"),
-        )
-        return parseSecurityQuestionsFromLoginPage(response.html).ifEmpty { DEFAULT_SECURITY_QUESTIONS }
+        cachedSecurityQuestions?.let { return it }
+        return securityQuestionsMutex.withLock {
+            cachedSecurityQuestions?.let { return@withLock it }
+            val response = client.requestPage(
+                "/member.php",
+                mapOf("action" to "login", "mobile" to "2", "mod" to "logging"),
+            )
+            val parsed = parseSecurityQuestionsFromLoginPage(response.html)
+            if (parsed.isNotEmpty()) {
+                cachedSecurityQuestions = parsed
+                parsed
+            } else {
+                DEFAULT_SECURITY_QUESTIONS
+            }
+        }
     }
 
     suspend fun getUserProfile(uid: Int): YamiboUserProfile {
@@ -99,14 +115,53 @@ class YamiboAuthApi(private val client: YamiboClient) {
         return parseUserProfilePage(response.html, response.url, uid)
     }
 
-    suspend fun getCurrentSession(): YamiboSession? = parseSession(request(mapOf("module" to "login")))
+    suspend fun getCurrentSession(forceRefresh: Boolean = false): YamiboSession? {
+        if (!forceRefresh) {
+            client.getFreshCachedSession(SESSION_CACHE_TTL_MILLIS)?.let { return it.session }
+        }
+        return client.sessionFetchMutex.withLock {
+            if (!forceRefresh) {
+                client.getFreshCachedSession(SESSION_CACHE_TTL_MILLIS)?.let { return@withLock it.session }
+            }
+            val session = parseSession(request(mapOf("module" to "login")))
+            client.updateCachedSession(session)
+            session
+        }
+    }
+
+    internal suspend fun requireSessionWithFormHash(missingFormHashMessage: String): YamiboSession {
+        var session = getCurrentSession(forceRefresh = false)
+            ?: throw YamiboApiException(
+                YamiboApiErrorCode.SERVER_ERROR,
+                "请先登录百合会",
+                "not_authenticated",
+            )
+        if (session.formHash.isBlank()) {
+            session = getCurrentSession(forceRefresh = true)
+                ?: throw YamiboApiException(
+                    YamiboApiErrorCode.SERVER_ERROR,
+                    "请先登录百合会",
+                    "not_authenticated",
+                )
+        }
+        if (session.formHash.isBlank()) invalidResponse(missingFormHashMessage)
+        return session
+    }
 
     suspend fun logout() {
-        val session = getCurrentSession()
+        var session = getCurrentSession(forceRefresh = false)
         if (session == null) {
-            client.updateAuthenticated(false)
+            client.updateCachedSession(null)
             AppLogger.debug(TAG) { "Logout skipped because no authenticated session exists" }
             return
+        }
+        if (session.formHash.isEmpty()) {
+            session = getCurrentSession(forceRefresh = true)
+            if (session == null) {
+                client.updateCachedSession(null)
+                AppLogger.debug(TAG) { "Logout skipped because no authenticated session exists" }
+                return
+            }
         }
         if (session.formHash.isEmpty()) {
             throw YamiboApiException(
@@ -115,10 +170,10 @@ class YamiboAuthApi(private val client: YamiboClient) {
             )
         }
         request(mapOf("hash" to session.formHash, "mlogout" to "1", "module" to "login"))
-        if (getCurrentSession() != null) {
+        if (getCurrentSession(forceRefresh = true) != null) {
             throw YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "退出登录失败")
         }
-        client.updateAuthenticated(false)
+        client.updateCachedSession(null)
         AppLogger.info(TAG) { "Logout completed successfully" }
     }
 
@@ -129,6 +184,7 @@ class YamiboAuthApi(private val client: YamiboClient) {
 
     private companion object {
         const val TAG = "Authentication"
+        const val SESSION_CACHE_TTL_MILLIS = 120_000L
     }
 }
 

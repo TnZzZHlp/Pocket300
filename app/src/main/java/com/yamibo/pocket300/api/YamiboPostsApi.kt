@@ -150,31 +150,73 @@ data class YamiboThreadPostsPage(
 )
 
 class YamiboPostsApi(private val client: YamiboClient) {
-    suspend fun getThreadPosts(input: GetThreadPostsInput): YamiboThreadPostsPage {
+    private data class ThreadPostsCacheKey(
+        val authVersion: Long,
+        val input: GetThreadPostsInput,
+    )
+
+    private data class PostRatingsCacheKey(
+        val authVersion: Long,
+        val threadId: Int,
+        val postId: Int,
+    )
+
+    private val threadPostsCache = ApiTtlLruCache<ThreadPostsCacheKey, YamiboThreadPostsPage>(
+        maxEntries = THREAD_POSTS_CACHE_SIZE,
+        ttlMillis = THREAD_POSTS_CACHE_TTL_MILLIS,
+        clockMillis = client.clockMillis,
+    )
+
+    private val postRatingsCache = ApiTtlLruCache<PostRatingsCacheKey, List<YamiboPostRating>>(
+        maxEntries = POST_RATINGS_CACHE_SIZE,
+        ttlMillis = POST_RATINGS_CACHE_TTL_MILLIS,
+        clockMillis = client.clockMillis,
+    )
+
+    private val postPageCache = ApiTtlLruCache<Pair<Int, Int>, Int>(
+        maxEntries = POST_PAGE_CACHE_SIZE,
+        ttlMillis = POST_PAGE_CACHE_TTL_MILLIS,
+        clockMillis = client.clockMillis,
+    )
+
+    suspend fun getThreadPosts(
+        input: GetThreadPostsInput,
+        forceRefresh: Boolean = false,
+    ): YamiboThreadPostsPage {
         require(input.threadId > 0) { "threadId must be a positive integer" }
         require(input.page > 0) { "page must be a positive integer" }
         require(input.authorId == null || input.authorId > 0) { "authorId must be a positive integer" }
-        val response = client.requestMobileApi(
-            threadPostsParameters(input),
-        )
-        val serverCode = response.message?.code?.takeIf(String::isNotBlank) ?: response.error
-        if (serverCode != null) {
-            val denied = serverCode in setOf("thread_nonexistence", "viewperm_none_nopermission", "group_nopermission")
-            throw YamiboApiException(
-                YamiboApiErrorCode.SERVER_ERROR,
-                if (denied) "主题不存在或当前账号无权访问" else {
-                    response.message?.message?.takeIf(String::isNotBlank) ?: "百合会主题服务返回了错误"
-                },
-                serverCode,
+        return threadPostsCache.getOrFetch(
+            lockKey = input,
+            keyProvider = { ThreadPostsCacheKey(client.authVersion, input) },
+            forceRefresh = forceRefresh,
+        ) {
+            val response = client.requestMobileApi(
+                threadPostsParameters(input),
             )
+            val serverCode = response.message?.code?.takeIf(String::isNotBlank) ?: response.error
+            if (serverCode != null) {
+                val denied = serverCode in setOf("thread_nonexistence", "viewperm_none_nopermission", "group_nopermission")
+                throw YamiboApiException(
+                    YamiboApiErrorCode.SERVER_ERROR,
+                    if (denied) "主题不存在或当前账号无权访问" else {
+                        response.message?.message?.takeIf(String::isNotBlank) ?: "百合会主题服务返回了错误"
+                    },
+                    serverCode,
+                )
+            }
+            withContext(Dispatchers.Default) {
+                parseThreadPosts(
+                    response.variables ?: invalidResponse("百合会未返回主题楼层数据"),
+                    input.page,
+                    input.authorId,
+                )
+            }
         }
-        return withContext(Dispatchers.Default) {
-            parseThreadPosts(
-                response.variables ?: invalidResponse("百合会未返回主题楼层数据"),
-                input.page,
-                input.authorId,
-            )
-        }
+    }
+
+    fun invalidateThreadCache(threadId: Int) {
+        threadPostsCache.invalidateWhere { it.input.threadId == threadId }
     }
 
     suspend fun replyToThread(input: ReplyToThreadInput): YamiboReplyResult {
@@ -183,19 +225,14 @@ class YamiboPostsApi(private val client: YamiboClient) {
         val message = input.message.trim()
         require(message.isNotEmpty()) { "message must not be blank" }
 
-        val session = YamiboAuthApi(client).getCurrentSession()
-            ?: throw YamiboApiException(
-                YamiboApiErrorCode.SERVER_ERROR,
-                "请先登录百合会",
-                "not_authenticated",
-            )
-        if (session.formHash.isBlank()) invalidResponse("百合会未返回回帖所需的校验值")
+        val session = YamiboAuthApi(client).requireSessionWithFormHash("百合会未返回回帖所需的校验值")
 
         val response = client.requestMobileApi(
             parameters = replyToThreadParameters(input),
             form = replyToThreadForm(session.formHash, message),
         )
         val result = parseReplyResult(response, input.threadId)
+        invalidateThreadCache(input.threadId)
         AppLogger.info(TAG) {
             "Reply submitted for thread ${input.threadId}; pendingModeration=${result.pendingModeration}"
         }
@@ -212,19 +249,14 @@ class YamiboPostsApi(private val client: YamiboClient) {
             "message must not exceed $POST_COMMENT_MAX_LENGTH characters"
         }
 
-        val session = YamiboAuthApi(client).getCurrentSession()
-            ?: throw YamiboApiException(
-                YamiboApiErrorCode.SERVER_ERROR,
-                "请先登录百合会",
-                "not_authenticated",
-            )
-        if (session.formHash.isBlank()) invalidResponse("百合会未返回点评所需的校验值")
+        val session = YamiboAuthApi(client).requireSessionWithFormHash("百合会未返回点评所需的校验值")
 
         val response = client.requestMobileApi(
             parameters = commentOnPostParameters(input),
             form = commentOnPostForm(session.formHash, message),
         )
         parseCommentResult(response, input.threadId, input.postId)
+        invalidateThreadCache(input.threadId)
         AppLogger.info(TAG) { "Comment submitted for thread ${input.threadId}, post ${input.postId}" }
     }
 
@@ -263,13 +295,7 @@ class YamiboPostsApi(private val client: YamiboClient) {
             "optionIds must not contain duplicates"
         }
 
-        val session = parseSession(client.requestMobileApi(mapOf("module" to "login")))
-            ?: throw YamiboApiException(
-                YamiboApiErrorCode.SERVER_ERROR,
-                "请先登录百合会",
-                "not_authenticated",
-            )
-        if (session.formHash.isBlank()) invalidResponse("百合会未返回投票所需的校验值")
+        val session = YamiboAuthApi(client).requireSessionWithFormHash("百合会未返回投票所需的校验值")
 
         val response = client.requestPage(
             path = "/forum.php",
@@ -277,21 +303,32 @@ class YamiboPostsApi(private val client: YamiboClient) {
             formFields = pollVoteForm(session.formHash, input.optionIds),
         )
         requireSuccessfulPollVote(response, input.threadId)
+        invalidateThreadCache(input.threadId)
     }
 
-    suspend fun getPostRatings(threadId: Int, postId: Int): List<YamiboPostRating> {
+    suspend fun getPostRatings(
+        threadId: Int,
+        postId: Int,
+        forceRefresh: Boolean = false,
+    ): List<YamiboPostRating> {
         require(threadId > 0) { "threadId must be a positive integer" }
         require(postId > 0) { "postId must be a positive integer" }
-        val response = client.requestPage(
-            path = "/forum.php",
-            parameters = mapOf(
-                "action" to "viewratings",
-                "mod" to "misc",
-                "pid" to postId.toString(),
-                "tid" to threadId.toString(),
-            ),
-        )
-        return parsePostRatings(response.html)
+        return postRatingsCache.getOrFetch(
+            lockKey = threadId to postId,
+            keyProvider = { PostRatingsCacheKey(client.authVersion, threadId, postId) },
+            forceRefresh = forceRefresh,
+        ) {
+            val response = client.requestPage(
+                path = "/forum.php",
+                parameters = mapOf(
+                    "action" to "viewratings",
+                    "mod" to "misc",
+                    "pid" to postId.toString(),
+                    "tid" to threadId.toString(),
+                ),
+            )
+            parsePostRatings(response.html)
+        }
     }
 
     suspend fun getPostRatingForm(threadId: Int, postId: Int): YamiboPostRatingForm {
@@ -321,6 +358,8 @@ class YamiboPostsApi(private val client: YamiboClient) {
             expectedThreadId = form.threadId,
             expectedPostId = form.postId,
         )
+        invalidateThreadCache(form.threadId)
+        postRatingsCache.invalidateWhere { it.threadId == form.threadId && it.postId == form.postId }
         AppLogger.info(TAG) {
             "Rating submitted for thread ${form.threadId}, post ${form.postId}"
         }
@@ -329,6 +368,8 @@ class YamiboPostsApi(private val client: YamiboClient) {
     suspend fun findPostPage(threadId: Int, postId: Int): Int? {
         require(threadId > 0) { "threadId must be a positive integer" }
         require(postId > 0) { "postId must be a positive integer" }
+        val cacheKey = threadId to postId
+        postPageCache.peek(cacheKey)?.let { return it }
         val response = client.requestPage(
             path = "/forum.php",
             parameters = mapOf(
@@ -338,11 +379,19 @@ class YamiboPostsApi(private val client: YamiboClient) {
                 "pid" to postId.toString(),
             ),
         )
-        return parsePostPageUrl(response.url, threadId)
+        return parsePostPageUrl(response.url, threadId)?.also { page ->
+            postPageCache.put(cacheKey, page)
+        }
     }
 
     private companion object {
         const val TAG = "Posts"
+        const val THREAD_POSTS_CACHE_SIZE = 32
+        const val THREAD_POSTS_CACHE_TTL_MILLIS = 45_000L
+        const val POST_RATINGS_CACHE_SIZE = 32
+        const val POST_RATINGS_CACHE_TTL_MILLIS = 60_000L
+        const val POST_PAGE_CACHE_SIZE = 64
+        const val POST_PAGE_CACHE_TTL_MILLIS = 600_000L
     }
 }
 

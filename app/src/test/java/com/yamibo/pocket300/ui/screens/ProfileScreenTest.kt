@@ -1,10 +1,17 @@
 package com.yamibo.pocket300.ui.screens
 
+import com.yamibo.pocket300.api.YamiboDailyCheckInState
+import com.yamibo.pocket300.api.YamiboDailyCheckInStatus
 import com.yamibo.pocket300.api.YamiboProfileField
+import com.yamibo.pocket300.api.YamiboSession
+import com.yamibo.pocket300.api.YamiboUserProfile
 import com.yamibo.pocket300.ui.LoadState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 
 class ProfileScreenTest {
     @Test
@@ -60,5 +67,39 @@ class ProfileScreenTest {
         assertEquals(loaded, mergeProfileRefresh(loaded, failed))
         assertEquals(updated, mergeProfileRefresh(loaded, updated))
         assertEquals(failed, mergeProfileRefresh(LoadState.Loading, failed))
+    }
+
+    @Test
+    fun expiresSessionAndProfileCacheAfterTtlAndKeepsCheckedInForSameDay() {
+        var now = 10_000L
+        var today = LocalDate.of(2026, 11, 30)
+        val store = ProfileCacheStore(
+            clockMillis = { now },
+            dayProvider = { today },
+            ttlMillis = 120_000L,
+        )
+        val session = YamiboSession("a", "h", 10, 20, 42, "alice")
+        val profile = YamiboUserProfile("a", "alice", emptyList(), "https://bbs.yamibo.com", 42)
+
+        assertFalse(store.isSessionFresh())
+        store.saveSession(session)
+        store.saveProfile(42, profile)
+        store.saveCheckIn(42, YamiboDailyCheckInStatus(YamiboDailyCheckInState.AVAILABLE))
+
+        assertTrue(store.isSessionFresh())
+        assertTrue(store.isProfileFresh(42))
+        assertTrue(store.isCheckInFresh(42))
+
+        now += 120_000L
+        assertFalse(store.isSessionFresh())
+        assertFalse(store.isProfileFresh(42))
+        assertFalse(store.isCheckInFresh(42))
+
+        store.saveCheckIn(42, YamiboDailyCheckInStatus(YamiboDailyCheckInState.CHECKED_IN))
+        now += 3_600_000L
+        assertTrue(store.isCheckInFresh(42))
+
+        today = today.plusDays(1)
+        assertFalse(store.isCheckInFresh(42))
     }
 }

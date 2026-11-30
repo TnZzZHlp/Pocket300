@@ -100,7 +100,11 @@ internal class ThreadViewModel : ViewModel() {
         }
         loadJob = viewModelScope.launch {
             try {
-                state = when (val result = load { api.posts.getThreadPosts(input) }) {
+                state = when (
+                    val result = load {
+                        api.posts.getThreadPosts(input, forceRefresh = refreshing && !replaceExisting)
+                    }
+                ) {
                     is LoadState.Ready -> {
                         val latest = (state as? LoadState.Ready)?.value
                         val mergedPosts = mergeThreadPosts(

@@ -88,6 +88,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import java.time.LocalDate
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.DEFAULT_SECURITY_QUESTIONS
 import com.yamibo.pocket300.api.LoginInput
@@ -167,13 +168,21 @@ internal fun <T> mergeProfileRefresh(
     else -> refreshed
 }
 
-private object ProfileScreenCache {
-    var session: YamiboSession? = null
-    var hasLoadedSession: Boolean = false
-    var profileUid: Int? = null
-    var profile: YamiboUserProfile? = null
-    var checkInUid: Int? = null
-    var checkIn: YamiboDailyCheckInStatus? = null
+internal class ProfileCacheStore(
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
+    private val dayProvider: () -> LocalDate = { LocalDate.now() },
+    private val ttlMillis: Long = PROFILE_CACHE_TTL_MILLIS,
+) {
+    private var session: YamiboSession? = null
+    private var hasLoadedSession: Boolean = false
+    private var sessionLoadedAtMillis: Long = 0L
+    private var profileUid: Int? = null
+    private var profile: YamiboUserProfile? = null
+    private var profileLoadedAtMillis: Long = 0L
+    private var checkInUid: Int? = null
+    private var checkIn: YamiboDailyCheckInStatus? = null
+    private var checkInLoadedAtMillis: Long = 0L
+    private var checkInDay: LocalDate? = null
 
     fun initialSessionState(): LoadState<YamiboSession?> =
         if (hasLoadedSession) LoadState.Ready(session) else LoadState.Loading
@@ -184,13 +193,32 @@ private object ProfileScreenCache {
     fun initialCheckInState(uid: Int): LoadState<YamiboDailyCheckInStatus> =
         checkIn?.takeIf { checkInUid == uid }?.let { LoadState.Ready(it) } ?: LoadState.Loading
 
+    fun isSessionFresh(): Boolean =
+        hasLoadedSession && clockMillis() - sessionLoadedAtMillis < ttlMillis
+
+    fun isProfileFresh(uid: Int): Boolean =
+        profileUid == uid && profile != null && clockMillis() - profileLoadedAtMillis < ttlMillis
+
+    fun isCheckInFresh(uid: Int): Boolean {
+        val cached = checkIn?.takeIf { checkInUid == uid } ?: return false
+        return if (cached.state == YamiboDailyCheckInState.CHECKED_IN) {
+            checkInDay == dayProvider()
+        } else {
+            clockMillis() - checkInLoadedAtMillis < ttlMillis
+        }
+    }
+
     fun saveSession(value: YamiboSession?) {
         hasLoadedSession = true
+        sessionLoadedAtMillis = clockMillis()
         if (session?.uid != value?.uid) {
             profile = null
             profileUid = null
+            profileLoadedAtMillis = 0L
             checkIn = null
             checkInUid = null
+            checkInLoadedAtMillis = 0L
+            checkInDay = null
         }
         session = value
     }
@@ -198,22 +226,35 @@ private object ProfileScreenCache {
     fun saveProfile(uid: Int, value: YamiboUserProfile) {
         profileUid = uid
         profile = value
+        profileLoadedAtMillis = clockMillis()
     }
 
     fun saveCheckIn(uid: Int, value: YamiboDailyCheckInStatus) {
         checkInUid = uid
         checkIn = value
+        checkInLoadedAtMillis = clockMillis()
+        checkInDay = dayProvider()
     }
 
     fun clear() {
         session = null
         hasLoadedSession = true
+        sessionLoadedAtMillis = clockMillis()
         profileUid = null
         profile = null
+        profileLoadedAtMillis = 0L
         checkInUid = null
         checkIn = null
+        checkInLoadedAtMillis = 0L
+        checkInDay = null
+    }
+
+    companion object {
+        const val PROFILE_CACHE_TTL_MILLIS = 120_000L
     }
 }
+
+private val ProfileScreenCache = ProfileCacheStore()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -237,7 +278,10 @@ internal fun ProfileScreen(
     val isLoggedIn = (sessionState as? LoadState.Ready)?.value != null
 
     LaunchedEffect(sessionReload) {
-        val result = load { api.auth.getCurrentSession() }
+        if (sessionReload == 0 && ProfileScreenCache.isSessionFresh()) {
+            return@LaunchedEffect
+        }
+        val result = load { api.auth.getCurrentSession(forceRefresh = sessionReload > 0) }
         if (result is LoadState.Ready) {
             ProfileScreenCache.saveSession(result.value)
         }
@@ -623,20 +667,37 @@ private fun ProfileSummary(
     val checkInSuccessMessage = stringResource(R.string.profile_daily_check_in_success)
 
     LaunchedEffect(session.uid, refreshToken) {
+        val forceRefresh = refreshToken > 0
+        val shouldFetchProfile = forceRefresh || !ProfileScreenCache.isProfileFresh(session.uid)
+        val shouldFetchCheckIn = forceRefresh || !ProfileScreenCache.isCheckInFresh(session.uid)
+        if (!shouldFetchProfile && !shouldFetchCheckIn) {
+            onRefreshFinished()
+            return@LaunchedEffect
+        }
         try {
             coroutineScope {
-                val profileDeferred = async { load { api.auth.getUserProfile(session.uid) } }
-                val checkInDeferred = async { load { api.dailyCheckIn.getStatus() } }
-                val fetchedProfile = profileDeferred.await()
-                val fetchedCheckIn = checkInDeferred.await()
-                if (fetchedProfile is LoadState.Ready) {
-                    ProfileScreenCache.saveProfile(session.uid, fetchedProfile.value)
+                val profileDeferred = if (shouldFetchProfile) {
+                    async { load { api.auth.getUserProfile(session.uid) } }
+                } else {
+                    null
                 }
-                if (fetchedCheckIn is LoadState.Ready) {
-                    ProfileScreenCache.saveCheckIn(session.uid, fetchedCheckIn.value)
+                val checkInDeferred = if (shouldFetchCheckIn) {
+                    async { load { api.dailyCheckIn.getStatus(forceRefresh = forceRefresh) } }
+                } else {
+                    null
                 }
-                profile = mergeProfileRefresh(profile, fetchedProfile)
-                checkIn = mergeProfileRefresh(checkIn, fetchedCheckIn)
+                profileDeferred?.await()?.let { fetchedProfile ->
+                    if (fetchedProfile is LoadState.Ready) {
+                        ProfileScreenCache.saveProfile(session.uid, fetchedProfile.value)
+                    }
+                    profile = mergeProfileRefresh(profile, fetchedProfile)
+                }
+                checkInDeferred?.await()?.let { fetchedCheckIn ->
+                    if (fetchedCheckIn is LoadState.Ready) {
+                        ProfileScreenCache.saveCheckIn(session.uid, fetchedCheckIn.value)
+                    }
+                    checkIn = mergeProfileRefresh(checkIn, fetchedCheckIn)
+                }
             }
         } finally {
             onRefreshFinished()
@@ -655,7 +716,7 @@ private fun ProfileSummary(
     LaunchedEffect(session.uid, checkInReload) {
         if (checkInReload > 0) {
             checkIn = LoadState.Loading
-            val fetched = load { api.dailyCheckIn.getStatus() }
+            val fetched = load { api.dailyCheckIn.getStatus(forceRefresh = true) }
             if (fetched is LoadState.Ready) {
                 ProfileScreenCache.saveCheckIn(session.uid, fetched.value)
             }

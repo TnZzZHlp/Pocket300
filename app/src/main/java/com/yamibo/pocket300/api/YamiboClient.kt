@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.FormBody
@@ -50,6 +51,11 @@ data class DiscuzResponse(
 
 data class YamiboPageResponse(val html: String, val url: String)
 
+internal data class CachedSessionEntry(
+    val session: YamiboSession?,
+    val recordedAtMillis: Long,
+)
+
 /**
  * Shared Yamibo transport. A single cookie jar is deliberately retained for the
  * lifetime of the client because Discuz authentication is held in HttpOnly cookies.
@@ -68,6 +74,7 @@ class YamiboClient(
         .callTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
         .followRedirects(true)
         .build(),
+    internal val clockMillis: () -> Long = { System.currentTimeMillis() },
 ) {
     private val _isAuthenticated = MutableStateFlow(
         runCatching { hasDiscuzAuthCookie(cookieJar.loadForRequest(YAMIBO_ORIGIN.toHttpUrl())) }
@@ -75,8 +82,71 @@ class YamiboClient(
     )
     val isAuthenticated: StateFlow<Boolean> = _isAuthenticated.asStateFlow()
 
+    private val sessionLock = Any()
+    private var cachedSessionEntry: CachedSessionEntry? = null
+    private var lastKnownUid: Int? = null
+
+    @Volatile
+    internal var authVersion: Long = 0L
+        private set
+
+    internal val sessionFetchMutex = Mutex()
+
     internal fun updateAuthenticated(authenticated: Boolean) {
-        _isAuthenticated.value = authenticated
+        synchronized(sessionLock) {
+            val previousAuth = _isAuthenticated.value
+            _isAuthenticated.value = authenticated
+            if (!authenticated) {
+                cachedSessionEntry = CachedSessionEntry(null, clockMillis())
+                if (lastKnownUid != null || previousAuth) {
+                    lastKnownUid = null
+                    authVersion++
+                }
+            } else if (!previousAuth) {
+                authVersion++
+            }
+        }
+    }
+
+    internal fun updateCachedSession(session: YamiboSession?) {
+        synchronized(sessionLock) {
+            val previousSession = cachedSessionEntry?.session
+            val merged = if (
+                session != null &&
+                session.formHash.isBlank() &&
+                previousSession != null &&
+                previousSession.uid == session.uid &&
+                previousSession.formHash.isNotBlank()
+            ) {
+                session.copy(formHash = previousSession.formHash)
+            } else {
+                session
+            }
+            val nextUid = merged?.uid
+            val previousAuth = _isAuthenticated.value
+            val nextAuth = merged != null
+            if (lastKnownUid != nextUid || previousAuth != nextAuth) {
+                lastKnownUid = nextUid
+                authVersion++
+            }
+            cachedSessionEntry = CachedSessionEntry(merged, clockMillis())
+            _isAuthenticated.value = nextAuth
+        }
+    }
+
+    internal fun getFreshCachedSession(maxAgeMillis: Long): CachedSessionEntry? {
+        val now = clockMillis()
+        synchronized(sessionLock) {
+            val entry = cachedSessionEntry ?: return null
+            if (now - entry.recordedAtMillis >= maxAgeMillis) return null
+            return entry
+        }
+    }
+
+    internal fun invalidateSessionCache() {
+        synchronized(sessionLock) {
+            cachedSessionEntry = null
+        }
     }
 
     suspend fun requestMobileApi(
@@ -128,7 +198,7 @@ class YamiboClient(
             charset = root.stringOrNull("Charset"),
         ).also { response ->
             if (variables != null && variables.has("member_uid")) {
-                _isAuthenticated.value = parseSession(response) != null
+                updateCachedSession(parseSession(response))
             }
         }
     }

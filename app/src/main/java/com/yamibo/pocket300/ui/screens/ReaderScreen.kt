@@ -272,14 +272,19 @@ internal fun ReaderScreen(
                 if (pageInMemory != null && cachedPost != null) {
                     ReaderContent(thread = pageInMemory.thread, post = cachedPost)
                 } else {
+                    val forceRefresh = reload != lastHandledReload
                     var page = api.posts.getThreadPosts(
                         GetThreadPostsInput(threadId, activePage),
+                        forceRefresh = forceRefresh,
                     )
                     var post = page.posts.firstOrNull { it.id == activePostId }
                     if (post == null) {
                         val resolvedPage = api.posts.findPostPage(threadId, activePostId)
                             ?: error(postNotFoundMessage)
-                        page = api.posts.getThreadPosts(GetThreadPostsInput(threadId, resolvedPage))
+                        page = api.posts.getThreadPosts(
+                            GetThreadPostsInput(threadId, resolvedPage),
+                            forceRefresh = forceRefresh,
+                        )
                         post = page.posts.firstOrNull { it.id == activePostId }
                     }
                     lastHandledReload = reload

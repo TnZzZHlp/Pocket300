@@ -1,5 +1,13 @@
 package com.yamibo.pocket300.api
 
+import kotlinx.coroutines.runBlocking
+import okhttp3.CookieJar
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -898,6 +906,121 @@ class YamiboPostsApiTest {
     private fun assertIllegalArgument(block: () -> Unit) {
         assertTrue(runCatching(block).exceptionOrNull() is IllegalArgumentException)
     }
+
+    @Test
+    fun cachesThreadPostsWithinTtlAndInvalidatesAfterReply() = runBlocking {
+        var now = 1_000L
+        var viewThreadCalls = 0
+        var loginCalls = 0
+        val client = YamiboClient(
+            cookieJar = CookieJar.NO_COOKIES,
+            clockMillis = { now },
+            callFactory = stubCallFactory { request ->
+                val url = request.url.toString()
+                val body = when {
+                    "module=viewthread" in url -> {
+                        viewThreadCalls++
+                        """{"Version":"4","Variables":${
+                            JSONObject(FIXTURE)
+                                .put("member_uid", "42")
+                                .put("member_username", "alice")
+                                .put("formhash", "h1")
+                        }}"""
+                    }
+                    "module=sendreply" in url ->
+                        """{"Version":"4","Variables":{"tid":"1000","pid":"11"},"Message":{"messageval":"post_reply_succeed","messagestr":"ok"}}"""
+                    "module=login" in url -> {
+                        loginCalls++
+                        """{"Version":"4","Variables":{"member_uid":"42","member_username":"alice","formhash":"h1"}}"""
+                    }
+                    else -> """{"Version":"4","Variables":{}}"""
+                }
+                Response.Builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("HTTP 200")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            },
+        )
+        val postsApi = YamiboPostsApi(client)
+
+        val input = GetThreadPostsInput(threadId = 1000, page = 1)
+        postsApi.getThreadPosts(input)
+        postsApi.getThreadPosts(input)
+        assertEquals(1, viewThreadCalls)
+
+        // Reply reuses formhash cached from viewthread and invalidates thread cache.
+        postsApi.replyToThread(ReplyToThreadInput(forumId = 300, threadId = 1000, message = "回复"))
+        assertEquals(0, loginCalls)
+
+        postsApi.getThreadPosts(input)
+        assertEquals(2, viewThreadCalls)
+
+        // Force refresh bypasses cache.
+        postsApi.getThreadPosts(input, forceRefresh = true)
+        assertEquals(3, viewThreadCalls)
+
+        // Expiry refetches.
+        now += 45_000L
+        postsApi.getThreadPosts(input)
+        assertEquals(4, viewThreadCalls)
+    }
+
+    @Test
+    fun cachesFindPostPageAndPostRatings() = runBlocking {
+        var findPostCalls = 0
+        var ratingsCalls = 0
+        val client = YamiboClient(
+            cookieJar = CookieJar.NO_COOKIES,
+            callFactory = stubCallFactory { request ->
+                val url = request.url.toString()
+                when {
+                    "goto=findpost" in url -> {
+                        findPostCalls++
+                        val redirected = request.newBuilder()
+                            .url("$YAMIBO_ORIGIN/forum.php?mod=viewthread&tid=1000&page=3#pid9")
+                            .build()
+                        Response.Builder()
+                            .request(redirected)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("HTTP 200")
+                            .body("<html>ok</html>".toResponseBody("text/html".toMediaType()))
+                            .build()
+                    }
+                    else -> {
+                        ratingsCalls++
+                        Response.Builder()
+                            .request(request)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("HTTP 200")
+                            .body("<html></html>".toResponseBody("text/html".toMediaType()))
+                            .build()
+                    }
+                }
+            },
+        )
+        val postsApi = YamiboPostsApi(client)
+
+        assertEquals(3, postsApi.findPostPage(1000, 9))
+        assertEquals(3, postsApi.findPostPage(1000, 9))
+        assertEquals(1, findPostCalls)
+
+        postsApi.getPostRatings(1000, 9)
+        postsApi.getPostRatings(1000, 9)
+        assertEquals(1, ratingsCalls)
+
+        postsApi.getPostRatings(1000, 9, forceRefresh = true)
+        assertEquals(2, ratingsCalls)
+    }
+
+    private fun stubCallFactory(handler: (Request) -> Response): OkHttpClient =
+        OkHttpClient.Builder()
+            .addInterceptor { chain -> handler(chain.request()) }
+            .build()
 
     private companion object {
         fun ajaxResponse(content: String): String =
