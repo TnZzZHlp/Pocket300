@@ -1,5 +1,8 @@
 package com.yamibo.pocket300.ui.screens
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -36,6 +39,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -48,7 +53,9 @@ import com.yamibo.pocket300.ui.PostHtml
 import com.yamibo.pocket300.ui.ReaderPreferences
 import com.yamibo.pocket300.ui.rememberReaderFontFamily
 import com.yamibo.pocket300.ui.components.PostAuthorAvatar
+import com.yamibo.pocket300.ui.reader.ReaderNextFloorFooter
 import com.yamibo.pocket300.ui.reader.TextReaderTapAction
+import com.yamibo.pocket300.ui.reader.rememberReaderNextFloorPullController
 import com.yamibo.pocket300.ui.reader.textReaderTapAction
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -67,10 +74,27 @@ internal fun ReaderTextContent(
     onLink: (String) -> Unit,
     onImageClick: ((String) -> Unit)?,
     onToggleControls: () -> Unit,
+    hasNextFloor: Boolean = false,
+    nextFloorNumber: Int? = null,
+    switchingFloor: Boolean = false,
+    floorNavigationReady: Boolean = false,
+    onLoadNextFloor: (() -> Unit)? = null,
 ) {
     PersistTextPosition(progressStore, content.thread.id, content.post.id, scrollState)
     val scope = rememberCoroutineScope()
     val toggleControls by rememberUpdatedState(onToggleControls)
+    val currentLoadNextFloor by rememberUpdatedState(onLoadNextFloor)
+    val currentHasNextFloor by rememberUpdatedState(hasNextFloor)
+    val currentSwitchingFloor by rememberUpdatedState(switchingFloor)
+    val pullController = rememberReaderNextFloorPullController(
+        enabled = hasNextFloor && !switchingFloor && onLoadNextFloor != null,
+        onLoadNextFloor = { currentLoadNextFloor?.invoke() },
+    )
+    val animatedPullDistance by animateFloatAsState(
+        targetValue = pullController.pullState.pullDistancePx,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "readerNextFloorPullOffset",
+    )
     val bars = WindowInsets.systemBarsIgnoringVisibility.asPaddingValues()
     val readerFontFamily = rememberReaderFontFamily(preferences.font, preferences.fontWeight)
     Box(
@@ -83,12 +107,19 @@ internal fun ReaderTextContent(
                         ?: return@awaitEachGesture
                     when (textReaderTapAction(up.position.x, up.position.y, size.width.toFloat(), size.height.toFloat(), preferences.tapNavigation)) {
                         TextReaderTapAction.SCROLL_UP -> scope.launch { scrollState.animateScrollBy(-size.height * 0.85f) }
-                        TextReaderTapAction.SCROLL_DOWN -> scope.launch { scrollState.animateScrollBy(size.height * 0.85f) }
+                        TextReaderTapAction.SCROLL_DOWN -> {
+                            if (!scrollState.canScrollForward && currentHasNextFloor && !currentSwitchingFloor) {
+                                currentLoadNextFloor?.invoke()
+                            } else {
+                                scope.launch { scrollState.animateScrollBy(size.height * 0.85f) }
+                            }
+                        }
                         TextReaderTapAction.TOGGLE_CONTROLS -> toggleControls()
                         TextReaderTapAction.NONE -> Unit
                     }
                 }
             }
+            .nestedScroll(pullController.nestedScrollConnection)
             .verticalScroll(scrollState)
             .padding(top = bars.calculateTopPadding() + 64.dp, bottom = bars.calculateBottomPadding() + 112.dp),
         contentAlignment = Alignment.TopCenter,
@@ -97,6 +128,7 @@ internal fun ReaderTextContent(
             modifier = Modifier
                 .widthIn(max = preferences.contentWidth.maxWidthDp.dp)
                 .fillMaxWidth()
+                .graphicsLayer { translationY = -(animatedPullDistance * 0.35f) }
                 .padding(horizontal = preferences.contentWidth.horizontalPaddingDp.dp, vertical = 28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
@@ -197,6 +229,15 @@ internal fun ReaderTextContent(
                     onImageClick = onImageClick,
                     paragraphSpacing = preferences.paragraphSpacingDp.dp,
                     selectable = false,
+                )
+            }
+            if (floorNavigationReady || switchingFloor) {
+                ReaderNextFloorFooter(
+                    hasNextFloor = hasNextFloor,
+                    nextFloorNumber = nextFloorNumber,
+                    switchingFloor = switchingFloor,
+                    pullState = pullController.pullState,
+                    onLoadNextFloor = onLoadNextFloor,
                 )
             }
         }

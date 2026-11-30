@@ -431,6 +431,9 @@ internal fun ReaderScreen(
 
     val previousFloorTarget = resolveFloor(forward = false)
     val nextFloorTarget = resolveFloor(forward = true)
+    val nextFloorNumber = (nextFloorTarget as? AdjacentFloorTarget.PostInMemory)?.post?.number
+    val floorNavigationReady = navigationPosts.isNotEmpty()
+    val onLoadNextFloor: (() -> Unit)? = nextFloorTarget?.let { target -> { navigateToFloor(target) } }
     val effectiveImageMode = readerMode == ReaderMode.IMAGES && readerImages.isNotEmpty()
     val imageIndex = if (readerImages.isEmpty()) 0 else {
         selectedImageIndex?.coerceIn(readerImages.indices) ?: resolveInitialReaderImageIndex(
@@ -562,6 +565,11 @@ internal fun ReaderScreen(
                                 },
                                 onToggleControls = { controlsVisible = !controlsVisible },
                                 onImageReadingComplete = { imageReadingCompleted = true },
+                                hasNextFloor = nextFloorTarget != null,
+                                nextFloorNumber = nextFloorNumber,
+                                switchingFloor = switchingFloor,
+                                floorNavigationReady = floorNavigationReady,
+                                onLoadNextFloor = onLoadNextFloor,
                             )
                         } else {
                             ReaderTextContent(
@@ -592,6 +600,11 @@ internal fun ReaderScreen(
                                     null
                                 },
                                 onToggleControls = { controlsVisible = !controlsVisible },
+                                hasNextFloor = nextFloorTarget != null,
+                                nextFloorNumber = nextFloorNumber,
+                                switchingFloor = switchingFloor,
+                                floorNavigationReady = floorNavigationReady,
+                                onLoadNextFloor = onLoadNextFloor,
                             )
                         }
                     }

@@ -485,6 +485,12 @@
     <string name="custom_list_clear_exclusions_title">清除排除列表</string>
     <string name="reader_previous_floor">上一楼</string>
     <string name="reader_next_floor">下一楼</string>
+    <string name="reader_pull_next_floor">继续下滑加载下一楼</string>
+    <string name="reader_release_next_floor">松开加载下一楼</string>
+    <string name="reader_pull_next_floor_numbered">继续下滑加载第 %1$d 楼</string>
+    <string name="reader_release_next_floor_numbered">松开加载第 %1$d 楼</string>
+    <string name="reader_loading_next_floor">正在加载下一楼…</string>
+    <string name="reader_last_floor">已是最后一楼</string>
     <string name="forum_empty_threads_title">暂无帖子</string>
     <string name="forum_empty_threads_message">当前筛选条件下没有帖子，试试切换条件或刷新</string>
     <string name="favorites_empty_message">在帖子详情页收藏后，会显示在这里</string>
