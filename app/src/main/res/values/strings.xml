@@ -511,4 +511,6 @@
     <string name="custom_list_search_empty_title">未找到匹配的帖子</string>
     <string name="custom_list_search_empty_message">试试更换关键词或清除筛选条件</string>
     <string name="action_dismiss">关闭</string>
+    <string name="update_available_message">发现新版本 %1$s</string>
+    <string name="update_available_action">查看更新</string>
 </resources>
