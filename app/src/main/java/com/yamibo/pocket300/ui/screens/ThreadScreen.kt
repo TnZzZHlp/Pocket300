@@ -86,7 +86,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedIconButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -109,9 +108,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -138,7 +142,6 @@ import com.yamibo.pocket300.api.YamiboPostAttachment
 import com.yamibo.pocket300.api.YamiboPostRatingForm
 import com.yamibo.pocket300.api.YamiboPostRatingOption
 import com.yamibo.pocket300.api.postRatingReasonLength
-import com.yamibo.pocket300.api.YamiboThreadPoll
 import com.yamibo.pocket300.api.YamiboThreadPostsPage
 import com.yamibo.pocket300.api.YamiboThreadPostsPagination
 import com.yamibo.pocket300.data.ReadingHistoryDatabase
@@ -271,7 +274,8 @@ internal fun ThreadScreen(
     var highlightNextJump by rememberSaveable(threadId, initialFloor, initialPostId) {
         mutableStateOf(initialFloor > 1 || initialPostId > 0)
     }
-    val fabExpanded = rememberScrollUpState(listState)
+    val replyFabScrollState = rememberReplyFabScrollState(listState)
+    val fabExpanded = replyFabScrollState.expanded
     val showThreadTitle by remember {
         derivedStateOf { shouldShowThreadTitle(listState.firstVisibleItemIndex) }
     }
@@ -760,6 +764,7 @@ internal fun ThreadScreen(
                 }
                 LazyColumn(
                 state = listState,
+                modifier = Modifier.nestedScroll(replyFabScrollState.nestedScrollConnection),
                 contentPadding = PaddingValues(
                     top = 4.dp,
                     bottom = navBarBottom + if (authActionsEnabled) 88.dp else 24.dp,
@@ -1295,27 +1300,105 @@ private fun maxFloorOf(content: ThreadContent): Int = maxOf(
     content.posts.maxOfOrNull { it.number } ?: 1,
 )
 
-@Composable
-private fun rememberScrollUpState(listState: LazyListState): Boolean {
-    var expanded by remember(listState) { mutableStateOf(true) }
-    LaunchedEffect(listState) {
-        var previousIndex = listState.firstVisibleItemIndex
-        var previousOffset = listState.firstVisibleItemScrollOffset
-        snapshotFlow {
-            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
-        }.collect { (index, offset) ->
-            expanded = when {
-                index == 0 && offset < 24 -> true
-                index != previousIndex -> index < previousIndex
-                offset < previousOffset -> true
-                offset > previousOffset -> false
-                else -> expanded
-            }
-            previousIndex = index
-            previousOffset = offset
+private val REPLY_FAB_TOP_EXPAND_THRESHOLD = 24.dp
+private val REPLY_FAB_EXPAND_SCROLL_UP_THRESHOLD = 120.dp
+private val REPLY_FAB_COLLAPSE_SCROLL_DOWN_THRESHOLD = 16.dp
+
+private data class ReplyFabScrollState(
+    val expanded: Boolean,
+    val nestedScrollConnection: NestedScrollConnection,
+)
+
+internal data class FabScrollExpansionState(
+    val expanded: Boolean = true,
+    val accumulatedScrollUpPx: Float = 0f,
+    val accumulatedScrollDownPx: Float = 0f,
+)
+
+internal fun updateFabScrollExpansion(
+    state: FabScrollExpansionState,
+    consumedDeltaY: Float,
+    atTop: Boolean,
+    expandScrollUpThresholdPx: Float,
+    collapseScrollDownThresholdPx: Float,
+): FabScrollExpansionState = when {
+    atTop -> FabScrollExpansionState(expanded = true)
+    consumedDeltaY < 0f -> {
+        val down = state.accumulatedScrollDownPx + (-consumedDeltaY)
+        if (state.expanded && down >= collapseScrollDownThresholdPx) {
+            FabScrollExpansionState(expanded = false)
+        } else {
+            state.copy(
+                accumulatedScrollUpPx = 0f,
+                accumulatedScrollDownPx = if (state.expanded) down else 0f,
+            )
         }
     }
-    return expanded
+    consumedDeltaY > 0f -> {
+        val up = state.accumulatedScrollUpPx + consumedDeltaY
+        if (!state.expanded && up >= expandScrollUpThresholdPx) {
+            FabScrollExpansionState(expanded = true)
+        } else {
+            state.copy(
+                accumulatedScrollUpPx = if (!state.expanded) up else 0f,
+                accumulatedScrollDownPx = 0f,
+            )
+        }
+    }
+    else -> state
+}
+
+@Composable
+private fun rememberReplyFabScrollState(listState: LazyListState): ReplyFabScrollState {
+    val density = LocalDensity.current
+    val topExpandThresholdPx = with(density) { REPLY_FAB_TOP_EXPAND_THRESHOLD.toPx() }
+    val expandScrollUpThresholdPx = with(density) { REPLY_FAB_EXPAND_SCROLL_UP_THRESHOLD.toPx() }
+    val collapseScrollDownThresholdPx = with(density) { REPLY_FAB_COLLAPSE_SCROLL_DOWN_THRESHOLD.toPx() }
+    var scrollState by remember(listState) { mutableStateOf(FabScrollExpansionState()) }
+
+    LaunchedEffect(listState, topExpandThresholdPx) {
+        snapshotFlow {
+            listState.firstVisibleItemIndex == 0 &&
+                listState.firstVisibleItemScrollOffset < topExpandThresholdPx
+        }.collect { atTop ->
+            if (atTop) {
+                scrollState = FabScrollExpansionState(expanded = true)
+            }
+        }
+    }
+
+    val nestedScrollConnection = remember(
+        listState,
+        topExpandThresholdPx,
+        expandScrollUpThresholdPx,
+        collapseScrollDownThresholdPx,
+    ) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (consumed.y != 0f) {
+                    val atTop = listState.firstVisibleItemIndex == 0 &&
+                        listState.firstVisibleItemScrollOffset < topExpandThresholdPx
+                    scrollState = updateFabScrollExpansion(
+                        state = scrollState,
+                        consumedDeltaY = consumed.y,
+                        atTop = atTop,
+                        expandScrollUpThresholdPx = expandScrollUpThresholdPx,
+                        collapseScrollDownThresholdPx = collapseScrollDownThresholdPx,
+                    )
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    return ReplyFabScrollState(
+        expanded = scrollState.expanded,
+        nestedScrollConnection = nestedScrollConnection,
+    )
 }
 
 internal fun shouldShowThreadTitle(firstVisibleItemIndex: Int): Boolean =
@@ -2856,148 +2939,4 @@ private fun ThreadHero(
             }
         }
     }
-}
-
-@Composable
-private fun PollCard(
-    poll: YamiboThreadPoll,
-    submitting: Boolean,
-    typography: ThreadTypography,
-    onVote: (Set<Int>) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val optionIds = poll.options.map { it.id }
-    var selectedOptionIds by remember(poll.canVote, optionIds) { mutableStateOf(emptySet<Int>()) }
-    val showResults = shouldShowPollResults(poll.resultsHiddenUntilVote)
-    Card(
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(stringResource(R.string.thread_poll_title), style = typography.heading)
-            Text(
-                stringResource(
-                    R.string.thread_poll_summary,
-                    if (poll.multiple) {
-                        stringResource(R.string.thread_poll_multiple_choice, poll.maxChoices)
-                    } else {
-                        stringResource(R.string.thread_poll_single_choice)
-                    },
-                    poll.voterCount,
-                ),
-                style = typography.supporting,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-            poll.options.forEach { option ->
-                val selected = option.id in selectedOptionIds
-                val optionEnabled = poll.canVote && !submitting &&
-                    (selected || !poll.multiple || selectedOptionIds.size < poll.maxChoices)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    if (poll.canVote) {
-                        if (poll.multiple) {
-                            Checkbox(
-                                checked = selected,
-                                enabled = optionEnabled,
-                                onCheckedChange = {
-                                    selectedOptionIds = togglePollOption(
-                                        selectedOptionIds,
-                                        option.id,
-                                        multiple = true,
-                                        maxChoices = poll.maxChoices,
-                                    )
-                                },
-                            )
-                        } else {
-                            RadioButton(
-                                selected = selected,
-                                enabled = optionEnabled,
-                                onClick = {
-                                    selectedOptionIds = togglePollOption(
-                                        selectedOptionIds,
-                                        option.id,
-                                        multiple = false,
-                                        maxChoices = 1,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = plainText(option.text),
-                            style = typography.body,
-                        )
-                        if (showResults) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    stringResource(R.string.thread_poll_vote_count, option.voteCount),
-                                    style = typography.metadata,
-                                )
-                                Text(
-                                    stringResource(R.string.thread_poll_percentage, option.percentage),
-                                    style = typography.label,
-                                )
-                            }
-                            LinearProgressIndicator(
-                                progress = { (option.percentage / 100.0).toFloat().coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                }
-            }
-            if (!showResults) {
-                Text(
-                    stringResource(
-                        if (poll.canVote) R.string.thread_poll_results_after_vote
-                        else R.string.thread_poll_results_unavailable,
-                    ),
-                    style = typography.label,
-                )
-            }
-            if (poll.canVote) {
-                Button(
-                    onClick = { onVote(selectedOptionIds) },
-                    enabled = selectedOptionIds.isNotEmpty() && !submitting,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        stringResource(
-                            if (submitting) R.string.thread_poll_submitting
-                            else R.string.thread_poll_submit,
-                        ),
-                    )
-                }
-            } else {
-                Text(
-                    stringResource(R.string.thread_poll_unavailable),
-                    style = typography.label,
-                )
-            }
-        }
-    }
-}
-
-internal fun shouldShowPollResults(resultsHiddenUntilVote: Boolean): Boolean =
-    !resultsHiddenUntilVote
-
-internal fun togglePollOption(
-    selectedOptionIds: Set<Int>,
-    optionId: Int,
-    multiple: Boolean,
-    maxChoices: Int,
-): Set<Int> = when {
-    !multiple -> setOf(optionId)
-    optionId in selectedOptionIds -> selectedOptionIds - optionId
-    selectedOptionIds.size < maxChoices -> selectedOptionIds + optionId
-    else -> selectedOptionIds
 }
