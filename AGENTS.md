@@ -61,9 +61,9 @@ CI releases are triggered by tags matching `v*` (e.g., `v1.2.3`, `v1.0.0-beta.1`
 
 ## Commit and Push Workflow
 
-- Write commit messages in English using Conventional Commit format with a scope: `feat(api): ...`, `feat(ui): ...`, `fix(api): ...`, `refactor(ui): ...`, `test: ...`, `chore: ...`.
+- 提交信息使用中文，并遵循带作用域的 Conventional Commit 格式，例如：`feat(ui): 新增更新变更说明弹窗`、`fix(api): 修复空响应解析问题`、`docs(readme): 更新功能说明`。
 - Keep each commit focused on one logical change. Do not include unrelated working-tree changes, generated build output, local configuration, credentials, or signing material.
 - Run `testDebugUnitTest lintDebug assembleDebug` before pushing. If verification cannot run or fails for an unrelated reason, report it explicitly in the pull request.
 - Do not commit or push feature work directly to `main`. Start a descriptively named branch from the latest `origin/main` (for example, `feat/...` or `fix/...`).
 - After completing a requested change, commit it, push the branch, open a pull request targeting `main`, and merge it after required CI checks pass unless the user explicitly asks to keep the work local or leave the PR unmerged.
-- Use English for pull request titles and descriptions. After merging, update the local `main` branch with a fast-forward pull and confirm the working tree is clean.
+- Pull Request 标题和描述可以使用中文，并可与提交信息保持一致。合并后，使用 fast-forward pull 更新本地 `main` 分支，并确认工作树干净。

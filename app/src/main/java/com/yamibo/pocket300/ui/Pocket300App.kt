@@ -8,37 +8,24 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.AccountCircle
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Forum
-import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
@@ -53,9 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -63,11 +48,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.yamibo.pocket300.BuildConfig
 import com.yamibo.pocket300.Pocket300Application
 import com.yamibo.pocket300.R
-import com.yamibo.pocket300.api.AppUpdateChecker
-import com.yamibo.pocket300.api.AvailableAppUpdate
 import com.yamibo.pocket300.api.GetThreadPostsInput
 import com.yamibo.pocket300.data.CustomListDatabase
 import com.yamibo.pocket300.data.ThreadAuthorRepository
@@ -142,19 +124,14 @@ fun Pocket300App() {
         var favoritesScrollToTop by rememberSaveable { mutableIntStateOf(0) }
         var profileScrollToTop by rememberSaveable { mutableIntStateOf(0) }
         var readerContent by remember { mutableStateOf<ReaderContent?>(null) }
-        var availableUpdate by remember { mutableStateOf<AvailableAppUpdate?>(null) }
+        val appUpdate = rememberAppUpdateState()
         var updateBannerDismissed by rememberSaveable { mutableStateOf(false) }
-        val uriHandler = LocalUriHandler.current
         val entry by navController.currentBackStackEntryAsState()
         val route = entry?.destination?.route.orEmpty()
         val visibleTabs = remember(isAuthenticated, hasLocalCustomLists) {
             tabs.filter { isTabVisible(it.route, isAuthenticated, hasLocalCustomLists) }
         }
         val isTopLevel = visibleTabs.any { it.route == route }
-
-        LaunchedEffect(Unit) {
-            availableUpdate = AppUpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
-        }
 
         LaunchedEffect(authStateVersion) {
             if (authStateVersion > 0) clearForumSnapshots()
@@ -370,6 +347,8 @@ fun Pocket300App() {
                         themePreferencesStore.save(updated)
                     },
                     onLogs = { navController.navigate("logs") },
+                    isCheckingForUpdate = appUpdate.isChecking,
+                    onCheckForUpdate = appUpdate::checkManually,
                     onBack = navController::navigateUp,
                 )
             }
@@ -496,7 +475,7 @@ fun Pocket300App() {
                 )
             }
         }
-        val update = availableUpdate
+        val update = appUpdate.availableUpdate
         AnimatedVisibility(
             visible = update != null && !updateBannerDismissed && isTopLevel,
             enter = slideInVertically { it } + fadeIn(),
@@ -508,7 +487,7 @@ fun Pocket300App() {
             if (update != null) {
                 UpdateAvailablePill(
                     update = update,
-                    onOpenRelease = { uriHandler.openUri(update.releaseUrl) },
+                    onShowDetails = appUpdate::showDetails,
                     onDismiss = { updateBannerDismissed = true },
                 )
             }
@@ -517,68 +496,10 @@ fun Pocket300App() {
       }
         }
         }
-    }
-}
 
-@Composable
-private fun UpdateAvailablePill(
-    update: AvailableAppUpdate,
-    onOpenRelease: () -> Unit,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .widthIn(max = 520.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.inverseSurface,
-        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-        tonalElevation = 6.dp,
-        shadowElevation = 4.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.SystemUpdate,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.inversePrimary,
-            )
-            Text(
-                text = stringResource(R.string.update_available_message, update.tagName),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(
-                onClick = onOpenRelease,
-                colors = ButtonDefaults.textButtonColors(
-                    contentColor = MaterialTheme.colorScheme.inversePrimary,
-                ),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.update_available_action),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier.size(32.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = stringResource(R.string.action_dismiss),
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.8f),
-                )
+        if (appUpdate.detailsVisible) {
+            appUpdate.availableUpdate?.let { update ->
+                AppUpdateDetailsSheet(update = update, onDismiss = appUpdate::dismissDetails)
             }
         }
     }

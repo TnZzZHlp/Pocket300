@@ -22,9 +22,50 @@ class AppUpdateCheckerTest {
                 tagName = "v1.8.0",
                 versionName = "1.8.0",
                 releaseUrl = "https://github.com/TnZzZHlp/Pocket300/releases/tag/v1.8.0",
+                releaseNotes = "",
             ),
             parseGitHubLatestRelease(json),
         )
+    }
+
+    @Test
+    fun prefersChineseReleaseNotesAndKeepsTheirStructure() {
+        val json = """
+            {
+              "tag_name": "v1.8.0",
+              "html_url": "https://example.com/releases/v1.8.0",
+              "body": "## What's Changed\r\n- Ignore this section\r\n\r\n### **更新内容**\r\n- **新增**检查更新\r\n* 优化 `Release` 展示\r\n\r\n \r\n#### 修复\r\n- 修复空响应\r\n\r\n### Contributors\r\n- Ignore these too"
+            }
+        """.trimIndent()
+
+        assertEquals(
+            "更新内容\n• 新增检查更新\n• 优化 Release 展示\n\n修复\n• 修复空响应",
+            parseGitHubLatestRelease(json)?.releaseNotes,
+        )
+    }
+
+    @Test
+    fun formatsUnsectionedNotesAndDropsFullChangelogLinks() {
+        val json = """
+            {
+              "tag_name": "v1.8.0",
+              "html_url": "https://example.com/releases/v1.8.0",
+              "body": "\n## What's Changed\n* _Update_ the reader\n\n\n- Fix login\n\n**Full Changelog**: https://example.com/compare/1...2\nFull Changelog: https://example.com/compare/1...2\n"
+            }
+        """.trimIndent()
+
+        assertEquals(
+            "What's Changed\n• Update the reader\n\n• Fix login",
+            parseGitHubLatestRelease(json)?.releaseNotes,
+        )
+    }
+
+    @Test
+    fun fallsBackToEmptyNotesForBlankOrNullBody() {
+        for (body in listOf("\"\"", "\" \\n\\r\\t \"", "null")) {
+            val json = """{"tag_name":"v1.8.0","html_url":"https://example.com","body":$body}"""
+            assertEquals("", parseGitHubLatestRelease(json)?.releaseNotes)
+        }
     }
 
     @Test
