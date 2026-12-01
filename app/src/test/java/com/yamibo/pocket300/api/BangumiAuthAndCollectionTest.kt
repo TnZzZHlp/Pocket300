@@ -83,10 +83,34 @@ class BangumiAuthAndCollectionTest {
     }
 
     @Test
+    fun parsesCallbackWithTrailingSlashEmptyFragmentOrOmittedState() {
+        val withSlash = checkNotNull(parseBangumiOAuthCallback("pocket300://bangumi-auth/?code=a&state=nonce#"))
+        assertEquals("a", withSlash.code)
+        assertTrue(withSlash.matchesState("nonce"))
+        assertFalse(withSlash.matchesState("other"))
+
+        val withoutState = checkNotNull(parseBangumiOAuthCallback("pocket300://bangumi-auth?code=a"))
+        assertEquals("a", withoutState.code)
+        assertNull(withoutState.state)
+        assertTrue(withoutState.matchesState("nonce"))
+        assertFalse(withoutState.matchesState(null))
+        assertFalse(withoutState.matchesState(""))
+    }
+
+    @Test
+    fun summarizesCallbackForLogWithoutLeakingSecrets() {
+        val summary = summarizeBangumiOAuthCallbackForLog("pocket300://bangumi-auth/?code=secret-code&state=secret-state")
+
+        assertTrue(summary.contains("queryKeys=[code, state]"))
+        assertFalse(summary.contains("secret-code"))
+        assertFalse(summary.contains("secret-state"))
+    }
+
+    @Test
     fun rejectsMalformedOrAmbiguousCallbacks() {
         assertNull(parseBangumiOAuthCallback("https://bangumi-auth?code=a&state=nonce"))
         assertNull(parseBangumiOAuthCallback("pocket300://bangumi-auth/another?code=a&state=nonce"))
-        assertNull(parseBangumiOAuthCallback("pocket300://bangumi-auth?code=a"))
+        assertNull(parseBangumiOAuthCallback("pocket300://bangumi-auth?code=a&state=nonce#extra"))
         assertNull(parseBangumiOAuthCallback("pocket300://bangumi-auth?code=a&state=nonce&state=second"))
         assertNull(parseBangumiOAuthCallback("pocket300://bangumi-auth?code=a&error=access_denied&state=nonce"))
     }

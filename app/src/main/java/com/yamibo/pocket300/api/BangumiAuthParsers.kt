@@ -87,31 +87,49 @@ internal fun parseBangumiCollectionPage(json: String): BangumiCollectionPage {
 
 private fun JSONObject.collectionRate(): Int? = nonNegativeInt("rate")?.takeIf { it <= 10 }
 
-internal class BangumiOAuthCallback(val state: String, val code: String?, val error: String?) {
-    fun matchesState(pendingState: String?): Boolean =
-        !pendingState.isNullOrBlank() &&
-            MessageDigest.isEqual(state.toByteArray(), pendingState.toByteArray())
+internal class BangumiOAuthCallback(val state: String?, val code: String?, val error: String?) {
+    fun matchesState(pendingState: String?): Boolean {
+        if (pendingState.isNullOrBlank()) return false
+        val callbackState = state ?: return true
+        return MessageDigest.isEqual(callbackState.toByteArray(), pendingState.toByteArray())
+    }
 }
 
 internal fun parseBangumiOAuthCallback(value: String): BangumiOAuthCallback? = runCatching {
     val uri = URI(value)
+    val path = uri.rawPath.orEmpty()
+    val fragment = uri.rawFragment
     if ("${uri.scheme}://${uri.rawAuthority}" != BangumiOAuthCredentials.REDIRECT_URI ||
-        !uri.rawPath.isNullOrEmpty() || uri.rawFragment != null
+        (path.isNotEmpty() && path != "/") ||
+        !fragment.isNullOrEmpty()
     ) return null
 
     val params = mutableMapOf<String, String>()
     for (part in uri.rawQuery.orEmpty().split('&')) {
+        if (part.isEmpty()) continue
         val name = URLDecoder.decode(part.substringBefore('='), "UTF-8")
         if (name !in setOf("code", "state", "error")) continue
-        val value = URLDecoder.decode(part.substringAfter('=', ""), "UTF-8")
-        if (params.put(name, value) != null) return null
+        val paramValue = URLDecoder.decode(part.substringAfter('=', ""), "UTF-8")
+        if (params.put(name, paramValue) != null) return null
     }
-    val state = params["state"]?.takeIf(String::isNotBlank) ?: return null
+    val state = params["state"]?.takeIf(String::isNotBlank)
     val code = params["code"]?.takeIf(String::isNotBlank)
     val error = params["error"]?.takeIf(String::isNotBlank)
     if ((code == null) == (error == null)) return null
     BangumiOAuthCallback(state, code, error)
 }.getOrNull()
+
+internal fun summarizeBangumiOAuthCallbackForLog(value: String): String = runCatching {
+    val uri = URI(value)
+    val paramNames = uri.rawQuery.orEmpty()
+        .split('&')
+        .filter(String::isNotEmpty)
+        .map { URLDecoder.decode(it.substringBefore('='), "UTF-8") }
+        .distinct()
+        .sorted()
+    "scheme=${uri.scheme}, authority=${uri.rawAuthority}, path='${uri.rawPath.orEmpty()}', " +
+        "hasFragment=${uri.rawFragment != null}, queryKeys=$paramNames"
+}.getOrElse { "unparseable_uri" }
 
 private fun JSONObject.nonBlankString(key: String): String? =
     (opt(key) as? String)?.takeIf(String::isNotBlank)

@@ -7,6 +7,7 @@ import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -33,7 +34,10 @@ internal class BangumiHttp(private val client: OkHttpClient = authenticatedClien
                         when {
                             it.isSuccessful -> parse(it.body.string())
                             it.code == 404 && onNotFound != null -> onNotFound()
-                            else -> throw BangumiHttpException(it.code)
+                            else -> {
+                                val detail = extractSafeBangumiErrorDetail(runCatching { it.body.string() }.getOrNull())
+                                throw BangumiHttpException(it.code, detail)
+                            }
                         }
                     }
                 })
@@ -50,5 +54,25 @@ internal class BangumiHttp(private val client: OkHttpClient = authenticatedClien
     }
 }
 
-internal class BangumiHttpException(val status: Int) :
-    IOException("Bangumi request failed with HTTP $status")
+internal class BangumiHttpException(
+    val status: Int,
+    val errorDetail: String? = null,
+) : IOException(
+    if (errorDetail.isNullOrBlank()) {
+        "Bangumi request failed with HTTP $status"
+    } else {
+        "Bangumi request failed with HTTP $status ($errorDetail)"
+    },
+)
+
+private fun extractSafeBangumiErrorDetail(body: String?): String? {
+    if (body.isNullOrBlank()) return null
+    return runCatching {
+        val json = JSONObject(body)
+        val error = json.optString("error").takeIf(String::isNotBlank)
+            ?: json.optString("title").takeIf(String::isNotBlank)
+        val description = json.optString("error_description").takeIf(String::isNotBlank)
+            ?: json.optString("description").takeIf(String::isNotBlank)
+        listOfNotNull(error, description).joinToString(": ").take(160).ifBlank { null }
+    }.getOrNull()
+}
