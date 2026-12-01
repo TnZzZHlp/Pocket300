@@ -100,6 +100,14 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal fun shouldUseTransparentBookshelfDetailTopBar(
+    loading: Boolean,
+    hasList: Boolean,
+    selectionMode: Boolean,
+    hasTopBanner: Boolean,
+    isHeaderVisible: Boolean,
+): Boolean = (loading || hasList) && !selectionMode && !hasTopBanner && isHeaderVisible
+
 @OptIn(ExperimentalSharedTransitionApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun CustomListDetailScreen(
@@ -445,7 +453,13 @@ internal fun CustomListDetailScreen(
             listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 120
         }
     }
-    val useTransparentTopBar = !loading && list != null && !selectionMode && !hasTopBanner && isHeaderVisible
+    val useTransparentTopBar = shouldUseTransparentBookshelfDetailTopBar(
+        loading = loading,
+        hasList = list != null,
+        selectionMode = selectionMode,
+        hasTopBanner = hasTopBanner,
+        isHeaderVisible = isHeaderVisible,
+    )
 
     ScreenScaffold(
         modifier = with(sharedTransitionScope) {
