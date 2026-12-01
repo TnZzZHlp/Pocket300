@@ -164,18 +164,19 @@ class MainActivity : ComponentActivity() {
 
         wafWebView = webView
         Pocket300Application.wafGate.attach(webView)
-        if (handleBangumiCallback(intent)) setIntent(Intent(intent).setData(null))
+        if (handleBangumiCallback(intent, fromNewIntent = false)) setIntent(Intent(intent).setData(null))
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (!handleBangumiCallback(intent)) setIntent(intent)
+        if (!handleBangumiCallback(intent, fromNewIntent = true)) setIntent(intent)
     }
 
-    private fun handleBangumiCallback(intent: Intent): Boolean {
+    private fun handleBangumiCallback(intent: Intent, fromNewIntent: Boolean): Boolean {
         if (intent.action != Intent.ACTION_VIEW) return false
         val uri = intent.data ?: return false
         if (uri.scheme != "pocket300" || uri.host != "bangumi-auth") return false
+        AppLogger.info(TAG) { "Dispatching Bangumi OAuth callback intent (fromNewIntent=$fromNewIntent)" }
         (application as Pocket300Application).dispatchBangumiOAuthCallback(uri.toString())
         return true
     }

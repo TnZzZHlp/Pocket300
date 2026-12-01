@@ -31,7 +31,10 @@ class Pocket300Application : Application() {
                     bangumiSession.finishOAuth(uri)
                 } catch (failure: CancellationException) {
                     throw failure
-                } catch (_: Exception) {
+                } catch (failure: Exception) {
+                    AppLogger.error(TAG, failure) {
+                        "Bangumi OAuth callback failed: ${failure.message ?: failure::class.java.simpleName}"
+                    }
                     false
                 }
                 val message = if (success) R.string.bangumi_sign_in_success else R.string.bangumi_sign_in_failed

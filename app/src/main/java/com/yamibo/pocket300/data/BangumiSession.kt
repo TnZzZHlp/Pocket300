@@ -8,6 +8,8 @@ import com.yamibo.pocket300.api.BangumiOAuthCredentials
 import com.yamibo.pocket300.api.BangumiTokenExchanger
 import com.yamibo.pocket300.api.buildAuthorizeUrl
 import com.yamibo.pocket300.api.parseBangumiOAuthCallback
+import com.yamibo.pocket300.api.summarizeBangumiOAuthCallbackForLog
+import com.yamibo.pocket300.logging.AppLogger
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -31,21 +33,47 @@ internal class BangumiSession(
         val bytes = ByteArray(32).also(random::nextBytes)
         val state = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
         store.setPendingState(state, System.currentTimeMillis() + STATE_LIFETIME_MILLIS)
+        AppLogger.info(TAG) { "Starting Bangumi OAuth flow" }
         buildAuthorizeUrl(BangumiOAuthCredentials.clientId(), state)
     }
 
     suspend fun finishOAuth(callbackUri: String): Boolean = mutex.withLock {
-        val callback = parseBangumiOAuthCallback(callbackUri) ?: return@withLock false
-        if (account.value != null || !callback.matchesState(store.pendingState(System.currentTimeMillis()))) {
+        val summary = summarizeBangumiOAuthCallbackForLog(callbackUri)
+        AppLogger.info(TAG) { "Received Bangumi OAuth callback ($summary)" }
+        val callback = parseBangumiOAuthCallback(callbackUri)
+        if (callback == null) {
+            AppLogger.warn(TAG) { "Rejected malformed Bangumi OAuth callback ($summary)" }
             return@withLock false
         }
+        if (account.value != null) {
+            AppLogger.warn(TAG) { "Ignoring Bangumi OAuth callback because an account is already signed in" }
+            return@withLock false
+        }
+        val pendingState = store.pendingState(System.currentTimeMillis())
+        if (!callback.matchesState(pendingState)) {
+            AppLogger.warn(TAG) {
+                "Rejected Bangumi OAuth callback due to state mismatch " +
+                    "(hasCallbackState=${callback.state != null}, hasPendingState=${!pendingState.isNullOrBlank()})"
+            }
+            return@withLock false
+        }
+        if (callback.state == null) {
+            AppLogger.info(TAG) { "Bangumi OAuth callback omitted state; accepted using active pending session" }
+        }
         store.setPendingState(null)
-        val code = callback.code ?: return@withLock false
+        val code = callback.code
+        if (code == null) {
+            AppLogger.warn(TAG) { "Bangumi OAuth callback returned error=${callback.error}" }
+            return@withLock false
+        }
+        AppLogger.info(TAG) { "Exchanging Bangumi OAuth authorization code for token" }
         val token = exchanger.exchangeCode(code)
+        AppLogger.info(TAG) { "Fetching Bangumi user profile after token exchange" }
         val user = api.getCurrentUser(token.accessToken)
         store.saveAccount(
             BangumiAccount(BangumiAuthMode.OAUTH, token.accessToken, token.refreshToken, token.expiresAtMillis, user),
         )
+        AppLogger.info(TAG) { "Bangumi OAuth sign-in succeeded (userId=${user.userId})" }
         true
     }
 
@@ -100,6 +128,7 @@ internal class BangumiSession(
     }
 
     private companion object {
+        const val TAG = "BangumiOAuth"
         const val STATE_LIFETIME_MILLIS = 10 * 60 * 1000L
         const val REFRESH_WINDOW_MILLIS = 5 * 60 * 1000L
     }
