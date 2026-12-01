@@ -24,11 +24,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.OfflinePin
+import com.yamibo.pocket300.ui.icons.MenuBook
+import com.yamibo.pocket300.ui.icons.Download
+import com.yamibo.pocket300.ui.icons.DownloadDone
+import com.yamibo.pocket300.ui.icons.Image
+import com.yamibo.pocket300.ui.icons.OfflinePin
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator

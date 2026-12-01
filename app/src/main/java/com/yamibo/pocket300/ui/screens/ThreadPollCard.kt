@@ -27,11 +27,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircleOutline
-import androidx.compose.material.icons.rounded.HowToVote
-import androidx.compose.material.icons.rounded.Poll
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.VisibilityOff
+import com.yamibo.pocket300.ui.icons.CheckCircleOutline
+import com.yamibo.pocket300.ui.icons.HowToVote
+import com.yamibo.pocket300.ui.icons.Poll
+import com.yamibo.pocket300.ui.icons.Schedule
+import com.yamibo.pocket300.ui.icons.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
