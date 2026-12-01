@@ -28,6 +28,8 @@ internal fun parseBangumiSubjectSearchPage(json: String): BangumiSubjectSearchPa
             tags = subject.tags(),
             aliases = subject.aliases(),
             date = subject.text("date"),
+            platform = subject.text("platform"),
+            metaTags = subject.metaTags(),
         )
     }.toList()
     val endOffset = (offset.toLong() + entriesRead).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
@@ -68,6 +70,13 @@ private fun JSONObject.tags(): List<String> = optJSONArray("tags").objects()
     .map { it.first }
     .take(12)
     .toList()
+
+private fun JSONObject.metaTags(): List<String> {
+    val array = optJSONArray("meta_tags") ?: return emptyList()
+    return (0 until array.length())
+        .mapNotNull { index -> (array.opt(index) as? String)?.trim()?.takeIf(String::isNotEmpty) }
+        .distinct()
+}
 
 private fun JSONObject.aliases(): List<String> = optJSONArray("infobox").objects()
     .filter { entry ->

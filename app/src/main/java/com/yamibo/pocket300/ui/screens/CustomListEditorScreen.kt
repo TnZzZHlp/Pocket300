@@ -68,6 +68,9 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun CustomListEditorScreen(
     listId: Long?,
+    selectedBangumiBinding: BangumiSubjectBinding? = null,
+    onConsumeSelectedBangumi: () -> Unit = {},
+    onOpenBangumiSearch: (String) -> Unit,
     onBack: () -> Unit,
     onSaved: (Long) -> Unit,
     onDeleted: () -> Unit,
@@ -125,6 +128,18 @@ internal fun CustomListEditorScreen(
         }
     }
 
+    LaunchedEffect(selectedBangumiBinding) {
+        if (selectedBangumiBinding != null) {
+            val merged = mergeBangumiBinding(previous = binding, incoming = selectedBangumiBinding)
+            binding = merged
+            bangumiRefreshFailed = false
+            if (name.isBlank()) {
+                name = merged.nameCn.ifBlank { merged.name }
+            }
+            onConsumeSelectedBangumi()
+        }
+    }
+
     ScreenScaffold(
         title = stringResource(if (listId == null) R.string.custom_list_create else R.string.custom_list_edit),
         onBack = onBack,
@@ -147,18 +162,14 @@ internal fun CustomListEditorScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     BangumiBindingEditor(
-                        listName = name,
-                        api = bangumiApi,
                         binding = binding,
                         enabled = !saving && !listMissing,
                         refreshing = refreshingBangumi,
                         refreshFailed = bangumiRefreshFailed,
-                        onBindingChange = { selection ->
-                            binding = selection
+                        onOpenSearch = { onOpenBangumiSearch(name) },
+                        onUnbind = {
+                            binding = null
                             bangumiRefreshFailed = false
-                            if (selection != null && name.isBlank()) {
-                                name = selection.nameCn.ifBlank { selection.name }
-                            }
                         },
                         onRefresh = { current ->
                             refreshingBangumi = true

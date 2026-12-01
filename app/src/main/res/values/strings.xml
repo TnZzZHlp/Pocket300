@@ -140,6 +140,7 @@
     <string name="bangumi_search_failed">无法搜索 Bangumi 条目，请重试。</string>
     <string name="bangumi_detail_failed">无法读取条目详情，请重新选择。</string>
     <string name="bangumi_no_results">没有找到匹配的条目。</string>
+    <string name="bangumi_search_prompt">输入条目名称以搜索 Bangumi</string>
     <string name="profile_reading_history">阅读历史</string>
     <string name="profile_reading_history_description">查看最近阅读过的主题</string>
     <string name="profile_downloads">离线主题</string>

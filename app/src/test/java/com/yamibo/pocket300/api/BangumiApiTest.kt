@@ -41,6 +41,24 @@ class BangumiApiTest {
     }
 
     @Test
+    fun parsesPlatformAndMetaTagsForSearchSubjects() {
+        val results = parseBangumiSubjectSearch(
+            """
+            {"data":[
+                {"id":456,"type":1,"name":"Yuri Novel","name_cn":"百合轻小说",
+                 "platform":"小说","meta_tags":["小说","轻小说","日本","小说"],
+                 "tags":[{"name":"百合","count":88},{"name":"校园","count":40}]}
+            ]}
+            """.trimIndent(),
+        )
+
+        val item = results.single()
+        assertEquals("小说", item.platform)
+        assertEquals(listOf("小说", "轻小说", "日本"), item.metaTags)
+        assertEquals(listOf("百合", "校园"), item.tags)
+    }
+
+    @Test
     fun advancesSearchPaginationPastInvalidEntries() {
         val page = parseBangumiSubjectSearchPage(
             """{"total":12,"limit":4,"offset":5,"data":[{"id":123},null,{"id":0}]}""",
