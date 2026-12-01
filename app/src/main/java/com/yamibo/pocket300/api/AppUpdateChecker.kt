@@ -13,7 +13,14 @@ internal data class AvailableAppUpdate(
     val tagName: String,
     val versionName: String,
     val releaseUrl: String,
+    val releaseNotes: String = "",
 )
+
+internal sealed interface AppUpdateCheckResult {
+    data class UpdateAvailable(val update: AvailableAppUpdate) : AppUpdateCheckResult
+    data object UpToDate : AppUpdateCheckResult
+    data object Failed : AppUpdateCheckResult
+}
 
 internal object AppUpdateChecker {
     private const val TAG = "AppUpdateChecker"
@@ -29,7 +36,13 @@ internal object AppUpdateChecker {
     }
 
     suspend fun checkForUpdate(currentVersion: String): AvailableAppUpdate? =
+        (checkForUpdateResult(currentVersion) as? AppUpdateCheckResult.UpdateAvailable)?.update
+
+    suspend fun checkForUpdateResult(currentVersion: String): AppUpdateCheckResult =
         withContext(Dispatchers.IO) {
+            if (parseSemanticVersion(currentVersion) == null) {
+                return@withContext AppUpdateCheckResult.Failed
+            }
             try {
                 val request = Request.Builder()
                     .url(LATEST_RELEASE_URL)
@@ -39,17 +52,21 @@ internal object AppUpdateChecker {
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         AppLogger.debug(TAG) { "Update check HTTP ${response.code}" }
-                        return@withContext null
+                        return@withContext AppUpdateCheckResult.Failed
                     }
-                    val body = response.body.string()
-                    val latest = parseGitHubLatestRelease(body) ?: return@withContext null
-                    if (isNewerVersion(currentVersion, latest.versionName)) latest else null
+                    val latest = parseGitHubLatestRelease(response.body.string())
+                        ?: return@withContext AppUpdateCheckResult.Failed
+                    if (isNewerVersion(currentVersion, latest.versionName)) {
+                        AppUpdateCheckResult.UpdateAvailable(latest)
+                    } else {
+                        AppUpdateCheckResult.UpToDate
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                AppLogger.debug(TAG) { "Update check skipped: ${error.message}" }
-                null
+                AppLogger.debug(TAG) { "Update check failed: ${error.message}" }
+                AppUpdateCheckResult.Failed
             }
         }
 }
@@ -69,7 +86,54 @@ internal fun parseGitHubLatestRelease(json: String): AvailableAppUpdate? {
         tagName = tagName,
         versionName = versionName,
         releaseUrl = releaseUrl,
+        releaseNotes = formatReleaseNotes(root.opt("body") as? String ?: ""),
     )
+}
+
+private val markdownHeading = Regex("""^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?$""")
+private val chineseNotesHeading = Regex("""(?:本次)?更新(?:内容|日志|说明)[：:]?""")
+private val markdownBullet = Regex("""^[-*][ \t]+""")
+private val markdownEmphasis = Regex("""(\*{1,3}|(?<!\w)_{1,3}|~~)(?=\S)(.+?)(?<=\S)\1""")
+private val fullChangelog = Regex("""^Full Changelog\s*:\s*https?://.*$""", RegexOption.IGNORE_CASE)
+
+private fun stripInlineMarkdown(text: String): String =
+    markdownEmphasis.replace(text, "$2").replace("`", "")
+
+private fun formatReleaseNotes(body: String): String {
+    val allLines = body.lineSequence().map(String::trim).toList()
+    val preferredLines = buildList<String> {
+        var sectionLevel: Int? = null
+        for (line in allLines) {
+            val heading = markdownHeading.matchEntire(line)
+            if (heading != null) {
+                val level = heading.groupValues[1].length
+                if (level <= (sectionLevel ?: 0)) sectionLevel = null
+                if (sectionLevel == null &&
+                    chineseNotesHeading.matches(stripInlineMarkdown(heading.groupValues[2]))
+                ) {
+                    if (isNotEmpty() && last().isNotEmpty()) add("")
+                    sectionLevel = level
+                }
+            }
+            if (sectionLevel != null) add(line)
+        }
+    }
+
+    return buildString {
+        var pendingBlankLine = false
+        for (line in preferredLines.ifEmpty { allLines }) {
+            val heading = markdownHeading.matchEntire(line)?.groupValues?.get(2)
+            val formatted = stripInlineMarkdown(heading ?: line.replaceFirst(markdownBullet, "• ")).trim()
+            if (fullChangelog.matches(formatted)) continue
+            if (formatted.isEmpty()) {
+                pendingBlankLine = isNotEmpty()
+                continue
+            }
+            if (isNotEmpty()) append(if (pendingBlankLine) "\n\n" else "\n")
+            append(formatted)
+            pendingBlankLine = false
+        }
+    }
 }
 
 internal fun isNewerVersion(currentVersion: String, latestVersion: String): Boolean {
