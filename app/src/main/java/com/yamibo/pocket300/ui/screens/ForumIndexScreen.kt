@@ -20,9 +20,22 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import com.yamibo.pocket300.ui.icons.AdminPanelSettings
+import com.yamibo.pocket300.ui.icons.AutoStories
+import com.yamibo.pocket300.ui.icons.Celebration
+import com.yamibo.pocket300.ui.icons.EditNote
 import com.yamibo.pocket300.ui.icons.ExpandLess
 import com.yamibo.pocket300.ui.icons.ExpandMore
 import com.yamibo.pocket300.ui.icons.Forum
+import com.yamibo.pocket300.ui.icons.Headphones
+import com.yamibo.pocket300.ui.icons.LiveTv
+import com.yamibo.pocket300.ui.icons.LocalCafe
+import com.yamibo.pocket300.ui.icons.MenuBook
+import com.yamibo.pocket300.ui.icons.Palette
+import com.yamibo.pocket300.ui.icons.ShoppingBag
+import com.yamibo.pocket300.ui.icons.SportsEsports
+import com.yamibo.pocket300.ui.icons.Theaters
+import com.yamibo.pocket300.ui.icons.Translate
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -40,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,6 +117,33 @@ internal fun ForumIndexScreen(
 
 internal fun toggleCollapsedCategory(collapsedIds: Set<Int>, categoryId: Int): Set<Int> =
     if (categoryId in collapsedIds) collapsedIds - categoryId else collapsedIds + categoryId
+
+internal fun forumIconFor(forum: YamiboForum): ImageVector {
+    when (forum.id) {
+        16 -> return Icons.Rounded.AdminPanelSettings
+        370 -> return Icons.AutoMirrored.Rounded.MenuBook
+        5 -> return Icons.Rounded.LiveTv
+    }
+    val name = forum.name.lowercase()
+    return when {
+        name.containsAny("管理", "站务", "站務", "公告", "事务", "事務") -> Icons.Rounded.AdminPanelSettings
+        name.containsAny("指南", "帮助", "幫助", "新手", "指引", "教程") -> Icons.AutoMirrored.Rounded.MenuBook
+        name.containsAny("漫画", "漫畫", "连环画", "連環畫") -> Icons.Rounded.AutoStories
+        name.containsAny("动漫", "動漫", "动画", "動畫", "番剧", "番劇") -> Icons.Rounded.LiveTv
+        name.containsAny("文学", "文學", "小说", "小說", "同人", "文章", "原创", "原創") -> Icons.Rounded.EditNote
+        name.containsAny("游戏", "遊戲", "gal", "手游", "手遊") -> Icons.Rounded.SportsEsports
+        name.containsAny("图区", "圖區", "画廊", "畫廊", "美图", "美圖", "插画", "插畫", "绘图", "繪圖", "图片", "圖片") -> Icons.Rounded.Palette
+        name.containsAny("影视", "影視", "电影", "電影", "剧集", "劇集", "视频", "視頻") -> Icons.Rounded.Theaters
+        name.containsAny("音乐", "音樂", "音声", "音聲", "广播剧", "廣播劇", "歌曲") -> Icons.Rounded.Headphones
+        name.containsAny("翻译", "翻譯", "汉化", "漢化", "译作", "譯作", "资源", "資源") -> Icons.Rounded.Translate
+        name.containsAny("交易", "周边", "周邊", "二手", "代购", "代購", "市集") -> Icons.Rounded.ShoppingBag
+        name.containsAny("活动", "活動", "投票", "祭", "庆典", "慶典") -> Icons.Rounded.Celebration
+        name.containsAny("水区", "水區", "闲聊", "閒聊", "茶馆", "茶館", "海域", "杂谈", "雜談", "灌水") -> Icons.Rounded.LocalCafe
+        else -> Icons.Rounded.Forum
+    }
+}
+
+private fun String.containsAny(vararg keywords: String): Boolean = keywords.any(::contains)
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -221,7 +262,7 @@ private fun ForumCard(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        Icons.Rounded.Forum,
+                        imageVector = forumIconFor(forum),
                         contentDescription = null,
                         modifier = Modifier.size(22.dp)
                     )
