@@ -1,6 +1,8 @@
 package com.yamibo.pocket300.api
 
+import com.yamibo.pocket300.data.BangumiImportCandidate
 import com.yamibo.pocket300.data.buildImportedKeywords
+import com.yamibo.pocket300.data.toImportCandidate
 import org.json.JSONException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -105,6 +107,68 @@ class BangumiCollectionListTest {
     @Test(expected = JSONException::class)
     fun rejectsMalformedJsonSoLoadingCanBeRetried() {
         parseBangumiCollectionPage("{")
+    }
+
+    @Test
+    fun convertsPublicSubjectWithoutPersonalCollectionState() {
+        val subject = parseBangumiSubjectSearchPage(
+            """
+            {"data":[{"id":42,"type":1,"name":"Original","name_cn":"中文名","summary":"简介",
+                "images":{"large":"cover"},"rating":{"score":8.5,"rank":22},"eps":24,"volumes":4,
+                "date":"2024-01-02","tags":[{"name":"Tag"}],"infobox":[{"key":"别名","value":"Alias"}]}]}
+            """.trimIndent(),
+        ).data.single()
+
+        assertEquals(
+            BangumiImportCandidate(
+                subjectId = 42,
+                subjectType = 1,
+                name = "Original",
+                nameCn = "中文名",
+                summary = "简介",
+                coverUrl = "cover",
+                score = 8.5,
+                rank = 22,
+                totalEps = 24,
+                totalVolumes = 4,
+                date = "2024-01-02",
+                tags = listOf("Tag"),
+                aliases = listOf("Alias"),
+            ),
+            subject.toImportCandidate(),
+        )
+    }
+
+    @Test
+    fun convertsCollectionSubjectWithPersonalStatusProgressAndRating() {
+        val item = parseBangumiCollectionPage(
+            """
+            {"data":[{"subject_id":42,"type":3,"ep_status":12,"vol_status":0,"rate":8,
+                "subject":{"type":1,"name":"Original","name_cn":"中文名","short_summary":"简介",
+                "images":{"large":"cover"},"score":8.5,"rank":22,"eps":24,"volumes":4,"date":"2024-01-02"}}]}
+            """.trimIndent(),
+        ).data.single()
+
+        assertEquals(
+            BangumiImportCandidate(
+                subjectId = 42,
+                subjectType = 1,
+                name = "Original",
+                nameCn = "中文名",
+                summary = "简介",
+                coverUrl = "cover",
+                score = 8.5,
+                rank = 22,
+                totalEps = 24,
+                totalVolumes = 4,
+                date = "2024-01-02",
+                collectionType = 3,
+                epStatus = 12,
+                volStatus = 0,
+                userRate = 8,
+            ),
+            item.toImportCandidate(),
+        )
     }
 
     @Test

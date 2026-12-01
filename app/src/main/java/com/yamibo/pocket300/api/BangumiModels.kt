@@ -1,5 +1,18 @@
 package com.yamibo.pocket300.api
 
+data class BangumiSubjectSearchPage(
+    val total: Int,
+    val limit: Int,
+    val offset: Int,
+    val data: List<BangumiSubjectSearchItem>,
+    private val entriesRead: Int = data.size,
+) {
+    val nextOffset: Int?
+        get() = (offset.toLong() + entriesRead)
+            .takeIf { entriesRead > 0 && it < total }
+            ?.toInt()
+}
+
 data class BangumiSubjectSearchItem(
     val id: Int,
     val type: Int,

@@ -234,7 +234,7 @@ internal fun ListScreen(
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text(stringResource(R.string.bangumi_import_title)) },
+                        text = { Text(stringResource(R.string.bangumi_import_entry)) },
                         onClick = {
                             createMenuOpen = false
                             onImportBangumi()
@@ -310,7 +310,7 @@ internal fun ListScreen(
                         secondaryAction = {
                             if (!noMatches) {
                                 TextButton(onClick = onImportBangumi) {
-                                    Text(stringResource(R.string.bangumi_import_title))
+                                    Text(stringResource(R.string.bangumi_import_entry))
                                 }
                             }
                         },

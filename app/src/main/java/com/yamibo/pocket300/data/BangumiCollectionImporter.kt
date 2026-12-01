@@ -1,8 +1,6 @@
 package com.yamibo.pocket300.data
 
 import com.yamibo.pocket300.api.BangumiApi
-import com.yamibo.pocket300.api.BangumiCollectionItem
-import com.yamibo.pocket300.api.BangumiCollectionPage
 import com.yamibo.pocket300.api.BangumiSubjectDetail
 import com.yamibo.pocket300.api.YamiboThreadSearchType
 import com.yamibo.pocket300.logging.AppLogger
@@ -22,14 +20,24 @@ internal class BangumiCollectionImporter(
     private val database: CustomListDatabase,
     private val api: BangumiApi = BangumiApi(),
 ) {
-    suspend fun loadCollections(
+    suspend fun browseAllSubjects(
+        keyword: String,
+        subjectType: Int?,
+        limit: Int = 24,
+        offset: Int = 0,
+    ): BangumiImportPage {
+        val page = api.browseSubjects(keyword, listOfNotNull(subjectType), limit = limit, offset = offset)
+        return BangumiImportPage(page.data.map { it.toImportCandidate() }, page.nextOffset)
+    }
+
+    suspend fun loadMyCollections(
         subjectType: Int?,
         collectionType: Int?,
         limit: Int = 30,
         offset: Int = 0,
-    ): BangumiCollectionPage {
+    ): BangumiImportPage {
         val userId = session.account.value?.user?.userId ?: throw IOException("No active Bangumi account")
-        return session.withAccount(userId) { account ->
+        val page = session.withAccount(userId) { account ->
             listUserCollections(
                 username = account.user.username,
                 subjectType = subjectType,
@@ -39,13 +47,14 @@ internal class BangumiCollectionImporter(
                 accessToken = account.accessToken,
             )
         }
+        return BangumiImportPage(page.data.map { it.toImportCandidate() }, page.nextOffset)
     }
 
     suspend fun loadBoundSubjectIds(): Set<Int> =
         withContext(Dispatchers.IO) { database.getBoundBangumiSubjectIds() }
 
-    suspend fun importSelected(
-        items: List<BangumiCollectionItem>,
+    suspend fun importCandidates(
+        items: List<BangumiImportCandidate>,
         includeAliases: Boolean,
         onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> },
     ): BangumiImportResult {
@@ -74,7 +83,7 @@ internal class BangumiCollectionImporter(
         return BangumiImportResult(imported, skipped, failed)
     }
 
-    private suspend fun importItem(item: BangumiCollectionItem, includeAliases: Boolean) {
+    private suspend fun importItem(item: BangumiImportCandidate, includeAliases: Boolean) {
         val detail = try {
             api.getSubjectDetail(item.subjectId)
         } catch (error: CancellationException) {
@@ -105,28 +114,30 @@ internal class BangumiCollectionImporter(
     }
 }
 
-private fun BangumiCollectionItem.toImportedBinding(
+private fun BangumiImportCandidate.toImportedBinding(
     detail: BangumiSubjectDetail?,
     now: Long,
 ) = BangumiSubjectBinding(
     subjectId = subjectId,
-    subjectType = detail?.type?.takeIf { it > 0 } ?: subject.type,
-    name = detail?.name?.takeIf(String::isNotBlank) ?: subject.name,
-    nameCn = detail?.nameCn?.takeIf(String::isNotBlank) ?: subject.nameCn,
-    coverUrl = detail?.coverUrl ?: subject.coverUrl,
-    summary = detail?.summary?.takeIf(String::isNotBlank) ?: subject.shortSummary,
-    score = detail?.score ?: subject.score,
-    rank = detail?.rank ?: subject.rank,
-    totalEps = detail?.totalEps?.takeIf { it > 0 } ?: subject.totalEps,
-    totalVolumes = detail?.totalVolumes?.takeIf { it > 0 } ?: subject.totalVolumes,
-    tags = detail?.tags.orEmpty(),
-    aliases = detail?.aliases.orEmpty(),
+    subjectType = detail?.type?.takeIf { it > 0 } ?: subjectType,
+    name = detail?.name?.takeIf(String::isNotBlank) ?: name,
+    nameCn = detail?.nameCn?.takeIf(String::isNotBlank) ?: nameCn,
+    coverUrl = detail?.coverUrl ?: coverUrl,
+    summary = detail?.summary?.takeIf(String::isNotBlank) ?: summary,
+    score = detail?.score ?: score,
+    rank = detail?.rank ?: rank,
+    totalEps = detail?.totalEps?.takeIf { it > 0 } ?: totalEps,
+    totalVolumes = detail?.totalVolumes?.takeIf { it > 0 } ?: totalVolumes,
+    tags = detail?.tags?.takeIf { it.isNotEmpty() } ?: tags,
+    aliases = detail?.aliases?.takeIf { it.isNotEmpty() } ?: aliases,
     collectionType = collectionType,
     epStatus = epStatus,
     volStatus = volStatus,
-    userRate = rate,
+    userRate = userRate,
     metadataUpdatedAt = now,
-    collectionSyncedAt = now,
+    collectionSyncedAt = now.takeIf {
+        collectionType != null || epStatus != null || volStatus != null || userRate != null
+    },
 )
 
 internal fun buildImportedKeywords(

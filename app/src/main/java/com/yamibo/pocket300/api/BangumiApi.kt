@@ -16,7 +16,15 @@ class BangumiApi(client: OkHttpClient = defaultClient) {
         types: List<Int> = listOf(1),
         limit: Int = 20,
         offset: Int = 0,
-    ): List<BangumiSubjectSearchItem> {
+    ): List<BangumiSubjectSearchItem> = browseSubjects(keyword, types, limit = limit, offset = offset).data
+
+    suspend fun browseSubjects(
+        keyword: String,
+        types: List<Int> = listOf(1),
+        sort: String = if (keyword.isBlank()) "heat" else "match",
+        limit: Int = 24,
+        offset: Int = 0,
+    ): BangumiSubjectSearchPage {
         val url = baseUrl.newBuilder()
             .addPathSegments("search/subjects")
             .addQueryParameter("limit", limit.toString())
@@ -24,13 +32,14 @@ class BangumiApi(client: OkHttpClient = defaultClient) {
             .build()
         val body = JSONObject().apply {
             put("keyword", keyword.trim())
+            put("sort", sort)
             if (types.isNotEmpty()) put("filter", JSONObject().put("type", JSONArray(types)))
         }
         val request = http.requestBuilder()
             .url(url)
             .post(body.toString().toRequestBody(jsonMediaType))
             .build()
-        return http.execute(request, parse = ::parseBangumiSubjectSearch)
+        return http.execute(request, parse = ::parseBangumiSubjectSearchPage)
     }
 
     suspend fun getSubjectDetail(subjectId: Int): BangumiSubjectDetail {

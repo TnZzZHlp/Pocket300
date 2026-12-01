@@ -85,8 +85,6 @@ internal fun parseBangumiCollectionPage(json: String): BangumiCollectionPage {
     )
 }
 
-private fun JSONObject.nonNegativeInt(key: String): Int? = optInt(key, -1).takeIf { it >= 0 }
-
 private fun JSONObject.collectionRate(): Int? = nonNegativeInt("rate")?.takeIf { it <= 10 }
 
 internal class BangumiOAuthCallback(val state: String, val code: String?, val error: String?) {

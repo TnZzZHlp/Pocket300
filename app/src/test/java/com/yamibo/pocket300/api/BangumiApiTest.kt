@@ -41,6 +41,27 @@ class BangumiApiTest {
     }
 
     @Test
+    fun advancesSearchPaginationPastInvalidEntries() {
+        val page = parseBangumiSubjectSearchPage(
+            """{"total":12,"limit":4,"offset":5,"data":[{"id":123},null,{"id":0}]}""",
+        )
+
+        assertEquals(12, page.total)
+        assertEquals(4, page.limit)
+        assertEquals(5, page.offset)
+        assertEquals(listOf(123), page.data.map { it.id })
+        assertEquals(8, page.nextOffset)
+        assertNull(page.copy(total = 8).nextOffset)
+    }
+
+    @Test
+    fun doesNotAdvanceAnEmptySearchPage() {
+        val page = parseBangumiSubjectSearchPage("""{"total":12,"limit":4,"offset":4,"data":[]}""")
+
+        assertNull(page.nextOffset)
+    }
+
+    @Test
     fun parsesDetailAndKeepsTheTwelveHighestCountNonblankTags() {
         val result = parseBangumiSubjectDetail(
             """

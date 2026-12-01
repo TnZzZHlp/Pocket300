@@ -64,15 +64,26 @@ internal fun BookshelfCover(
     modifier: Modifier = Modifier,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
+    BookshelfCover(list.id, list.bookshelfTitle(), list.bangumi?.coverUrl, modifier, overlay)
+}
+
+@Composable
+internal fun BookshelfCover(
+    id: Long,
+    title: String,
+    coverUrl: String?,
+    modifier: Modifier = Modifier,
+    overlay: @Composable BoxScope.() -> Unit = {},
+) {
     val colors = MaterialTheme.colorScheme
-    val (background, foreground) = when (Math.floorMod(list.id, 3L)) {
+    val (background, foreground) = when (Math.floorMod(id, 3L)) {
         0L -> colors.primaryContainer to colors.onPrimaryContainer
         1L -> colors.secondaryContainer to colors.onSecondaryContainer
         else -> colors.tertiaryContainer to colors.onTertiaryContainer
     }
-    val title = list.bookshelfTitle().trimStart()
     val initial = remember(title) {
-        if (title.isEmpty()) "" else title.take(Character.charCount(title.codePointAt(0)))
+        val trimmed = title.trimStart()
+        if (trimmed.isEmpty()) "" else trimmed.take(Character.charCount(trimmed.codePointAt(0)))
     }
     Box(
         modifier.aspectRatio(2f / 3f).clip(MaterialTheme.shapes.medium).background(background),
@@ -87,7 +98,7 @@ internal fun BookshelfCover(
             }
             Icon(Icons.Rounded.AutoStories, null, Modifier.size(16.dp), tint = foreground)
         }
-        list.bangumi?.coverUrl?.takeIf(String::isNotBlank)?.let { url ->
+        coverUrl?.takeIf(String::isNotBlank)?.let { url ->
             AsyncImage(
                 model = url,
                 contentDescription = null,
