@@ -171,6 +171,8 @@ import com.yamibo.pocket300.ui.components.AutoLoadNextPage
 import com.yamibo.pocket300.ui.components.ListFooter
 import com.yamibo.pocket300.ui.components.PostAuthorAvatar
 import com.yamibo.pocket300.ui.components.ThreadLoadingSkeleton
+import com.yamibo.pocket300.ui.editor.VisualReplyDraft
+import com.yamibo.pocket300.ui.editor.VisualReplyEditor
 import com.yamibo.pocket300.ui.load
 import com.yamibo.pocket300.ui.plainText
 import com.yamibo.pocket300.ui.resolvePostLink
@@ -242,7 +244,7 @@ internal fun ThreadScreen(
     ) { mutableStateOf(initialFavoriteId > 0) }
     var favoriteBusy by remember(threadId) { mutableStateOf(false) }
     var pollSubmitting by remember(threadId) { mutableStateOf(false) }
-    var replyDraft by rememberSaveable(threadId) { mutableStateOf("") }
+    val replyDraft = rememberSaveable(threadId, saver = VisualReplyDraft.Saver) { VisualReplyDraft() }
     var replySubmitting by remember(threadId) { mutableStateOf(false) }
     var replyEditorVisible by rememberSaveable(threadId) { mutableStateOf(false) }
     var commentTargetPostId by rememberSaveable(threadId) { mutableIntStateOf(0) }
@@ -559,7 +561,8 @@ internal fun ThreadScreen(
                 }
             }
     }
-    ScreenScaffold(
+    val showVisualReplyEditor = authActionsEnabled && replyEditorVisible
+    if (!showVisualReplyEditor) ScreenScaffold(
         modifier = with(sharedTransitionScope) {
             Modifier.sharedBounds(
                 rememberSharedContentState(threadSharedContentKey(threadId)),
@@ -1078,21 +1081,19 @@ internal fun ThreadScreen(
             },
         )
     }
-    if (authActionsEnabled && replyEditorVisible) {
-        ReplyComposerSheet(
-            title = stringResource(R.string.thread_reply_title),
-            target = loadedThread?.subject.orEmpty(),
-            hint = stringResource(R.string.thread_reply_hint),
-            submitLabel = stringResource(R.string.thread_reply_action),
-            submittingLabel = stringResource(R.string.thread_reply_submitting),
+    if (showVisualReplyEditor) {
+        VisualReplyEditor(
+            posts = api.posts,
+            threadId = threadId,
+            forumId = loadedThread?.forumId ?: 0,
+            subject = loadedThread?.subject.orEmpty(),
             draft = replyDraft,
             submitting = replySubmitting,
             threadClosed = loadedThread?.isClosed == true,
-            onDraftChange = { replyDraft = it },
             onDismiss = { replyEditorVisible = false },
-            onSubmit = {
+            onSubmit = { text, attachmentIds ->
                 val content = loadedContent
-                val message = replyDraft.trim()
+                val message = text.trim()
                 if (
                     content != null && canSubmitThreadReply(
                         draft = message,
@@ -1108,12 +1109,13 @@ internal fun ThreadScreen(
                                     forumId = content.page.thread.forumId,
                                     threadId = threadId,
                                     message = message,
+                                    attachmentIds = attachmentIds,
                                 ),
                             )
                         }
                         when (result) {
                             is LoadState.Ready -> {
-                                replyDraft = ""
+                                replyDraft.clear()
                                 replyEditorVisible = false
                                 originalPosterOnly = false
                                 targetFloor = 0

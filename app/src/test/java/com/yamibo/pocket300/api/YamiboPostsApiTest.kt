@@ -11,6 +11,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -77,6 +78,68 @@ class YamiboPostsApiTest {
             mapOf("formhash" to "hash", "message" to "回复内容"),
             replyToThreadForm("hash", input.message),
         )
+    }
+
+    @Test
+    fun buildsReplyFormWithDistinctPositiveAttachmentIds() {
+        assertEquals(
+            mapOf(
+                "formhash" to "hash",
+                "message" to "[attach]9[/attach]",
+                "attachnew[9][description]" to "",
+                "attachnew[11][description]" to "",
+            ),
+            replyToThreadForm("hash", "[attach]9[/attach]", listOf(9, 0, 9, -1, 11)),
+        )
+    }
+
+    @Test
+    fun parsesSmileyGroupsAndUnescapesDiscuzCodes() {
+        val variables = JSONObject(
+            """{"smilies":[[{"code":"/\\{\\:1_1019\\:\\}/","image":"default/shutup.gif"}],[{"code":"/\\{\\:2_12\\:\\}/","image":"second/wave.gif"}]]}""",
+        )
+
+        assertEquals(
+            listOf(
+                listOf(YamiboSmiley("{:1_1019:}", "$YAMIBO_ORIGIN/static/image/smiley/default/shutup.gif")),
+                listOf(YamiboSmiley("{:2_12:}", "$YAMIBO_ORIGIN/static/image/smiley/second/wave.gif")),
+            ),
+            parseSmileyGroups(variables),
+        )
+    }
+
+    @Test
+    fun parsesUploadPermissionWithoutOptionalFlag() {
+        val variables = JSONObject("""{"member_uid":"42","allowperm":{"uploadhash":"upload-token"}}""")
+        assertEquals(ReplyUploadPermission(42, "upload-token"), parseReplyUploadPermission(variables))
+    }
+
+    @Test
+    fun rejectsExplicitUploadDenial() {
+        val variables = JSONObject("""{"member_uid":42,"allowperm":{"uploadhash":"upload-token","allowupload":0}}""")
+        val error = assertThrows(ReplyImageException::class.java) { parseReplyUploadPermission(variables) }
+        assertEquals(ReplyImageFailure.Permission, error.failure)
+    }
+
+    @Test
+    fun parsesUploadedAttachmentIdAndImageUrl() {
+        val reply = "DISCUZUPLOAD|0|123|1|202607/08/image.jpg|0|photo.jpg|0"
+        assertEquals(YamiboReplyImage(123, "$YAMIBO_ORIGIN/data/attachment/forum/202607/08/image.jpg"), parseReplyImageUpload(reply))
+    }
+
+    @Test
+    fun preservesDiscuzUploadErrorCode() {
+        val error = assertThrows(ReplyImageException::class.java) { parseReplyImageUpload("DISCUZUPLOAD|7|0") }
+        assertEquals(ReplyImageFailure.Rejected, error.failure)
+        assertEquals("7", error.serverCode)
+    }
+
+    @Test
+    fun rejectsUploadSuccessWithoutValidAttachmentPath() {
+        val error = assertThrows(ReplyImageException::class.java) {
+            parseReplyImageUpload("DISCUZUPLOAD|0|123|1|../image.jpg|0|photo.jpg|0")
+        }
+        assertEquals(ReplyImageFailure.Response, error.failure)
     }
 
     @Test
