@@ -1,6 +1,8 @@
 package com.yamibo.pocket300.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -51,6 +53,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
@@ -76,15 +80,28 @@ internal fun ScreenScaffold(
     onSearch: (() -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
     onTopBarDoubleClick: (() -> Unit)? = null,
+    transparentTopBar: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
     floatingActionButton: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
-    val showTopBarDivider by remember(scrollBehavior) {
-        derivedStateOf { scrollBehavior.state.overlappedFraction > 0.01f }
+    val showTopBarDivider by remember(scrollBehavior, transparentTopBar) {
+        derivedStateOf { !transparentTopBar && scrollBehavior.state.overlappedFraction > 0.01f }
     }
+    val topBarContainerColor by animateColorAsState(
+        targetValue = if (transparentTopBar) Color.Transparent else MaterialTheme.colorScheme.surface,
+        label = "topBarContainerColor",
+    )
+    val topBarScrolledContainerColor by animateColorAsState(
+        targetValue = if (transparentTopBar) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
+        label = "topBarScrolledContainerColor",
+    )
+    val topBarTitleAlpha by animateFloatAsState(
+        targetValue = if (transparentTopBar) 0f else 1f,
+        label = "topBarTitleAlpha",
+    )
     Scaffold(
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
@@ -97,7 +114,15 @@ internal fun ScreenScaffold(
                             detectTapGestures(onDoubleTap = { onTopBarDoubleClick() })
                         }
                     },
-                    title = { Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    title = {
+                        Text(
+                            title,
+                            modifier = Modifier.alpha(topBarTitleAlpha),
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                     navigationIcon = {
                         if (onBack != null) IconButton(onBack) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.action_back))
@@ -115,8 +140,8 @@ internal fun ScreenScaffold(
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        containerColor = topBarContainerColor,
+                        scrolledContainerColor = topBarScrolledContainerColor,
                     ),
                     scrollBehavior = scrollBehavior,
                 )

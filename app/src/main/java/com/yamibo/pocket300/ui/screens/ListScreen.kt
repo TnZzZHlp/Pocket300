@@ -342,6 +342,12 @@ internal fun ListScreen(
                                         animatedVisibilityScope,
                                     )
                                 },
+                                coverModifier = with(sharedTransitionScope) {
+                                    Modifier.sharedElement(
+                                        rememberSharedContentState("custom-list-cover-${list.id}"),
+                                        animatedVisibilityScope,
+                                    )
+                                },
                                 onOpen = { onOpen(list.id) },
                                 onRefresh = if (canModifyAndSync) ({ refreshSingle(list) }) else null,
                                 onEdit = if (canModifyAndSync) ({ onEdit(list.id) }) else null,
