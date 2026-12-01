@@ -47,7 +47,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
+import com.yamibo.pocket300.api.BangumiApi
 import com.yamibo.pocket300.api.YamiboThreadSearchType
+import com.yamibo.pocket300.data.BangumiSubjectBinding
 import com.yamibo.pocket300.data.CustomListDatabase
 import com.yamibo.pocket300.data.DEFAULT_CUSTOM_LIST_AUTO_REFRESH_INTERVAL_HOURS
 import com.yamibo.pocket300.data.normalizeCustomListKeywords
@@ -72,6 +74,7 @@ internal fun CustomListEditorScreen(
 ) {
     val context = LocalContext.current
     val database = remember(context) { CustomListDatabase.getInstance(context) }
+    val bangumiApi = remember { BangumiApi() }
     val scope = rememberCoroutineScope()
     val notFoundMessage = stringResource(R.string.custom_list_not_found)
     val nameRequiredMessage = stringResource(R.string.custom_list_name_required)
@@ -90,7 +93,11 @@ internal fun CustomListEditorScreen(
     var autoDownloadNewThreads by rememberSaveable(listId) { mutableStateOf(false) }
     var autoDeleteAfterImageReading by rememberSaveable(listId) { mutableStateOf(false) }
     var excludedCount by rememberSaveable(listId) { mutableIntStateOf(0) }
-    var loading by remember(listId) { mutableStateOf(listId != null) }
+    var binding by rememberSaveable(listId) { mutableStateOf<BangumiSubjectBinding?>(null) }
+    var initialized by rememberSaveable(listId) { mutableStateOf(listId == null) }
+    var refreshingBangumi by remember(listId) { mutableStateOf(false) }
+    var bangumiRefreshFailed by remember(listId) { mutableStateOf(false) }
+    var listMissing by remember(listId) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmClearExclusions by remember { mutableStateOf(false) }
@@ -99,11 +106,13 @@ internal fun CustomListEditorScreen(
     val parsedInterval = autoRefreshIntervalHours.trim().toIntOrNull()
 
     LaunchedEffect(listId) {
-        if (listId != null) {
+        if (listId != null && !initialized) {
             val list = withContext(Dispatchers.IO) { database.getList(listId) }
             if (list == null) {
+                listMissing = true
                 error = notFoundMessage
             } else {
+                binding = list.bangumi
                 name = list.name
                 keywordText = list.keywords.joinToString("\n")
                 searchType = list.searchType
@@ -112,7 +121,7 @@ internal fun CustomListEditorScreen(
                 autoDeleteAfterImageReading = list.autoDeleteAfterImageReading
                 excludedCount = list.excludedCount
             }
-            loading = false
+            initialized = list != null
         }
     }
 
@@ -120,7 +129,7 @@ internal fun CustomListEditorScreen(
         title = stringResource(if (listId == null) R.string.custom_list_create else R.string.custom_list_edit),
         onBack = onBack,
     ) { padding ->
-        if (loading) {
+        if (!initialized && !listMissing) {
             Loading(Modifier.padding(padding))
         } else {
             Box(
@@ -137,6 +146,44 @@ internal fun CustomListEditorScreen(
                         .padding(horizontal = PocketSpacing.screen, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
+                    BangumiBindingEditor(
+                        listName = name,
+                        api = bangumiApi,
+                        binding = binding,
+                        enabled = !saving && !listMissing,
+                        refreshing = refreshingBangumi,
+                        refreshFailed = bangumiRefreshFailed,
+                        onBindingChange = { selection ->
+                            binding = selection
+                            bangumiRefreshFailed = false
+                            if (selection != null && name.isBlank()) {
+                                name = selection.nameCn.ifBlank { selection.name }
+                            }
+                        },
+                        onRefresh = { current ->
+                            refreshingBangumi = true
+                            bangumiRefreshFailed = false
+                            scope.launch {
+                                try {
+                                    binding = bangumiApi.getSubjectDetail(current.subjectId).toBinding(current)
+                                } catch (failure: CancellationException) {
+                                    throw failure
+                                } catch (failure: Exception) {
+                                    AppLogger.warn(TAG, failure) { "Could not refresh Bangumi metadata" }
+                                    bangumiRefreshFailed = true
+                                } finally {
+                                    refreshingBangumi = false
+                                }
+                            }
+                        },
+                        onImportAliases = { current ->
+                            val aliases = listOf(current.nameCn, current.name) + current.aliases
+                            keywordText = normalizeCustomListKeywords(
+                                (listOf(keywordText) + aliases).joinToString("\n"),
+                            ).joinToString("\n")
+                        },
+                    )
+
                     Card(
                         shape = MaterialTheme.shapes.medium,
                         colors = pocketCardColors(),
@@ -293,7 +340,7 @@ internal fun CustomListEditorScreen(
                     }
 
                     Button(
-                        enabled = !saving,
+                        enabled = !saving && !refreshingBangumi && !listMissing,
                         onClick = {
                             val keywords = parsedKeywords
                             val intervalHours = parsedInterval
@@ -310,29 +357,23 @@ internal fun CustomListEditorScreen(
                                 else -> scope.launch {
                                     saving = true
                                     error = null
+                                    val listName = name
+                                    val type = searchType
+                                    val autoDownload = autoDownloadNewThreads
+                                    val autoDelete = autoDeleteAfterImageReading
+                                    val bangumi = binding
                                     runCatching {
                                         withContext(Dispatchers.IO) {
-                                            if (listId == null) {
-                                                database.createList(
-                                                    name,
-                                                    keywords,
-                                                    searchType,
-                                                    autoRefreshIntervalHours = intervalHours,
-                                                    autoDownloadNewThreads = autoDownloadNewThreads,
-                                                    autoDeleteAfterImageReading = autoDeleteAfterImageReading,
-                                                )
-                                            } else {
-                                                database.updateList(
-                                                    listId,
-                                                    name,
-                                                    keywords,
-                                                    searchType,
-                                                    autoRefreshIntervalHours = intervalHours,
-                                                    autoDownloadNewThreads = autoDownloadNewThreads,
-                                                    autoDeleteAfterImageReading = autoDeleteAfterImageReading,
-                                                )
-                                                listId
-                                            }
+                                            database.saveList(
+                                                listId = listId,
+                                                name = listName,
+                                                keywords = keywords,
+                                                searchType = type,
+                                                autoRefreshIntervalHours = intervalHours,
+                                                autoDownloadNewThreads = autoDownload,
+                                                autoDeleteAfterImageReading = autoDelete,
+                                                bangumi = bangumi,
+                                            )
                                         }
                                     }.onSuccess(onSaved).onFailure { failure ->
                                         if (failure is CancellationException) throw failure
@@ -343,7 +384,7 @@ internal fun CustomListEditorScreen(
                                                 "Could not update custom list $listId"
                                             }
                                         }
-                                        error = failure.message ?: saveFailedMessage
+                                        error = saveFailedMessage
                                     }
                                     saving = false
                                 }
@@ -399,6 +440,7 @@ internal fun CustomListEditorScreen(
                                         Text(stringResource(R.string.custom_list_clear_exclusions))
                                     }
                                     OutlinedButton(
+                                        enabled = !saving && !listMissing,
                                         onClick = { confirmDelete = true },
                                         colors = ButtonDefaults.outlinedButtonColors(
                                             contentColor = MaterialTheme.colorScheme.error,
