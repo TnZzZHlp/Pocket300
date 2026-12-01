@@ -22,7 +22,7 @@ class CustomListRepositoryTest {
         val threads = collectCustomListThreads(
             list = list,
             fetchAllPages = list.shouldFetchAllPages(CustomListRefreshMode.REGULAR),
-            search = { _, _, page, _ ->
+            search = { _, _, _, page, _ ->
                 requestedPages += page
                 searchPage(page, totalPages = 3)
             },
@@ -41,7 +41,7 @@ class CustomListRepositoryTest {
         collectCustomListThreads(
             list = list,
             fetchAllPages = list.shouldFetchAllPages(CustomListRefreshMode.REGULAR),
-            search = { _, _, page, _ ->
+            search = { _, _, _, page, _ ->
                 requestedPages += page
                 searchPage(page, totalPages = 3)
             },
@@ -60,13 +60,30 @@ class CustomListRepositoryTest {
         collectCustomListThreads(
             list = list,
             fetchAllPages = list.shouldFetchAllPages(CustomListRefreshMode.FULL),
-            search = { _, _, page, _ ->
+            search = { _, _, _, page, _ ->
                 requestedPages += page
                 searchPage(page, totalPages = 2)
             },
         )
 
         assertEquals(listOf(1, 2), requestedPages)
+    }
+
+    @Test
+    fun forwardsConfiguredForumIdOnEverySearchPage() = runBlocking {
+        val list = testList(lastSyncedAt = null).copy(searchForumId = 30, searchForumName = "中文百合漫画区")
+        val requestedForumIds = mutableListOf<Int?>()
+
+        collectCustomListThreads(
+            list = list,
+            fetchAllPages = true,
+            search = { _, _, forumId, page, _ ->
+                requestedForumIds += forumId
+                searchPage(page, totalPages = 2)
+            },
+        )
+
+        assertEquals(listOf(30, 30), requestedForumIds)
     }
 
     @Test

@@ -48,14 +48,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.BangumiApi
+import com.yamibo.pocket300.api.YamiboForumIndex
 import com.yamibo.pocket300.api.YamiboThreadSearchType
 import com.yamibo.pocket300.data.BangumiSubjectBinding
 import com.yamibo.pocket300.data.CustomListDatabase
 import com.yamibo.pocket300.data.DEFAULT_CUSTOM_LIST_AUTO_REFRESH_INTERVAL_HOURS
+import com.yamibo.pocket300.data.findDefaultForumForTarget
 import com.yamibo.pocket300.data.normalizeCustomListKeywords
+import com.yamibo.pocket300.data.resolveBangumiDefaultForumTarget
 import com.yamibo.pocket300.logging.AppLogger
 import com.yamibo.pocket300.ui.Loading
 import com.yamibo.pocket300.ui.ScreenScaffold
+import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.theme.PocketSpacing
 import com.yamibo.pocket300.ui.theme.pocketCardBorder
 import com.yamibo.pocket300.ui.theme.pocketCardColors
@@ -90,6 +94,11 @@ internal fun CustomListEditorScreen(
     var name by rememberSaveable(listId) { mutableStateOf("") }
     var keywordText by rememberSaveable(listId) { mutableStateOf("") }
     var searchType by rememberSaveable(listId) { mutableStateOf(YamiboThreadSearchType.KEYWORD) }
+    var searchForumId by rememberSaveable(listId) { mutableStateOf<Int?>(null) }
+    var searchForumName by rememberSaveable(listId) { mutableStateOf<String?>(null) }
+    var forumScopeTouched by rememberSaveable(listId) { mutableStateOf(false) }
+    var cachedForumIndex by remember { mutableStateOf<YamiboForumIndex?>(null) }
+    var showForumPicker by remember { mutableStateOf(false) }
     var autoRefreshIntervalHours by rememberSaveable(listId) {
         mutableStateOf(DEFAULT_CUSTOM_LIST_AUTO_REFRESH_INTERVAL_HOURS.toString())
     }
@@ -119,6 +128,8 @@ internal fun CustomListEditorScreen(
                 name = list.name
                 keywordText = list.keywords.joinToString("\n")
                 searchType = list.searchType
+                searchForumId = list.searchForumId
+                searchForumName = list.searchForumName
                 autoRefreshIntervalHours = list.autoRefreshIntervalHours.toString()
                 autoDownloadNewThreads = list.autoDownloadNewThreads
                 autoDeleteAfterImageReading = list.autoDeleteAfterImageReading
@@ -135,6 +146,19 @@ internal fun CustomListEditorScreen(
             bangumiRefreshFailed = false
             if (name.isBlank()) {
                 name = merged.nameCn.ifBlank { merged.name }
+            }
+            if (searchForumId == null && !forumScopeTouched) {
+                val target = resolveBangumiDefaultForumTarget(merged.tags)
+                if (target != null) {
+                    val forumIndex = cachedForumIndex ?: runCatching { api.forums.getForumIndex() }
+                        .onSuccess { cachedForumIndex = it }
+                        .getOrNull()
+                    val defaultForum = forumIndex?.let { findDefaultForumForTarget(it, target) }
+                    if (defaultForum != null && searchForumId == null && !forumScopeTouched) {
+                        searchForumId = defaultForum.id
+                        searchForumName = defaultForum.name
+                    }
+                }
             }
             onConsumeSelectedBangumi()
         }
@@ -237,6 +261,41 @@ internal fun CustomListEditorScreen(
                                         )
                                     }
                                 }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    stringResource(R.string.custom_list_search_scope),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FilterChip(
+                                        selected = searchForumId == null,
+                                        onClick = {
+                                            searchForumId = null
+                                            searchForumName = null
+                                            forumScopeTouched = true
+                                        },
+                                        label = { Text(stringResource(R.string.custom_list_search_scope_site)) },
+                                    )
+                                    val selectedForumLabel = searchForumId?.let { id ->
+                                        searchForumName?.takeIf(String::isNotBlank)
+                                            ?: stringResource(R.string.custom_list_search_scope_forum_fallback, id)
+                                    } ?: stringResource(R.string.custom_list_search_scope_forum_choose)
+                                    FilterChip(
+                                        selected = searchForumId != null,
+                                        onClick = { showForumPicker = true },
+                                        label = { Text(selectedForumLabel) },
+                                    )
+                                }
+                                Text(
+                                    stringResource(R.string.custom_list_search_scope_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                             OutlinedTextField(
                                 value = keywordText,
@@ -373,6 +432,8 @@ internal fun CustomListEditorScreen(
                                     val autoDownload = autoDownloadNewThreads
                                     val autoDelete = autoDeleteAfterImageReading
                                     val bangumi = binding
+                                    val forumId = searchForumId
+                                    val forumName = searchForumName
                                     runCatching {
                                         withContext(Dispatchers.IO) {
                                             database.saveList(
@@ -384,6 +445,8 @@ internal fun CustomListEditorScreen(
                                                 autoDownloadNewThreads = autoDownload,
                                                 autoDeleteAfterImageReading = autoDelete,
                                                 bangumi = bangumi,
+                                                searchForumId = forumId,
+                                                searchForumName = forumName,
                                             )
                                         }
                                     }.onSuccess(onSaved).onFailure { failure ->
@@ -467,6 +530,21 @@ internal fun CustomListEditorScreen(
                 }
             }
         }
+    }
+
+    if (showForumPicker) {
+        CustomListForumPickerDialog(
+            selectedForumId = searchForumId,
+            cachedForumIndex = cachedForumIndex,
+            onForumIndexLoaded = { cachedForumIndex = it },
+            onSelect = { forumId, forumName ->
+                searchForumId = forumId
+                searchForumName = forumName
+                forumScopeTouched = true
+                showForumPicker = false
+            },
+            onDismiss = { showForumPicker = false },
+        )
     }
 
     if (confirmClearExclusions && listId != null) {

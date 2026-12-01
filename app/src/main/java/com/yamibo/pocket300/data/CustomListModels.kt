@@ -1,5 +1,8 @@
 package com.yamibo.pocket300.data
 
+import com.yamibo.pocket300.api.YamiboForum
+import com.yamibo.pocket300.api.YamiboForumCategory
+import com.yamibo.pocket300.api.YamiboForumIndex
 import com.yamibo.pocket300.api.YamiboThreadSearchType
 import com.yamibo.pocket300.logging.AppLogger
 
@@ -22,6 +25,8 @@ data class CustomThreadList(
     val autoDeleteAfterImageReading: Boolean =
         DEFAULT_CUSTOM_LIST_AUTO_DELETE_AFTER_IMAGE_READING,
     val bangumi: BangumiSubjectBinding? = null,
+    val searchForumId: Int? = null,
+    val searchForumName: String? = null,
 )
 
 data class BangumiSubjectBinding(
@@ -83,4 +88,35 @@ internal fun normalizeCustomListKeywords(value: String): List<String> = value
     .filter(String::isNotEmpty)
     .distinctBy(String::lowercase)
     .toList()
+
+internal enum class BangumiDefaultForumTarget { MANGA, NOVEL }
+
+internal fun resolveBangumiDefaultForumTarget(tags: List<String>): BangumiDefaultForumTarget? {
+    val mangaIndex = tags.indexOfFirst { it.contains("漫画") || it.contains("漫畫") }
+    val novelIndex = tags.indexOfFirst { it.contains("小说") || it.contains("小說") }
+    return when {
+        mangaIndex >= 0 && novelIndex < 0 -> BangumiDefaultForumTarget.MANGA
+        novelIndex >= 0 && mangaIndex < 0 -> BangumiDefaultForumTarget.NOVEL
+        mangaIndex >= 0 -> if (mangaIndex <= novelIndex) {
+            BangumiDefaultForumTarget.MANGA
+        } else {
+            BangumiDefaultForumTarget.NOVEL
+        }
+        else -> null
+    }
+}
+
+internal fun findDefaultForumForTarget(
+    forumIndex: YamiboForumIndex,
+    target: BangumiDefaultForumTarget,
+): YamiboForum? {
+    val keywords = when (target) {
+        BangumiDefaultForumTarget.MANGA -> listOf("贴图", "貼圖")
+        BangumiDefaultForumTarget.NOVEL -> listOf("文学", "文學")
+    }
+    return forumIndex.categories
+        .asSequence()
+        .flatMap { it.forums.asSequence() }
+        .firstOrNull { forum -> keywords.any { keyword -> forum.name.contains(keyword) } }
+}
 

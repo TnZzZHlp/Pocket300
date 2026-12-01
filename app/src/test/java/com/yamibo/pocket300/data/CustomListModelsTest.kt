@@ -1,8 +1,12 @@
 package com.yamibo.pocket300.data
 
+import com.yamibo.pocket300.api.YamiboForum
+import com.yamibo.pocket300.api.YamiboForumCategory
+import com.yamibo.pocket300.api.YamiboForumIndex
 import com.yamibo.pocket300.api.YamiboThreadSearchType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -68,5 +72,46 @@ class CustomListModelsTest {
             list.copy(lastSyncedAt = 1, autoDownloadNewThreads = false)
                 .shouldAutoDownloadAddedThreads(addedThreadCount = 1),
         )
+    }
+
+    @Test
+    fun resolvesDefaultForumTargetFromBangumiTags() {
+        assertEquals(
+            BangumiDefaultForumTarget.MANGA,
+            resolveBangumiDefaultForumTarget(listOf("百合", "漫画", "校园")),
+        )
+        assertEquals(
+            BangumiDefaultForumTarget.NOVEL,
+            resolveBangumiDefaultForumTarget(listOf("百合", "轻小说")),
+        )
+        assertEquals(
+            BangumiDefaultForumTarget.MANGA,
+            resolveBangumiDefaultForumTarget(listOf("漫畫", "輕小說")),
+        )
+        assertEquals(
+            BangumiDefaultForumTarget.NOVEL,
+            resolveBangumiDefaultForumTarget(listOf("小说", "漫画")),
+        )
+        assertNull(resolveBangumiDefaultForumTarget(listOf("百合", "动画")))
+    }
+
+    @Test
+    fun matchesDefaultForumInForumIndexWithSimplifiedAndTraditionalNames() {
+        val index = YamiboForumIndex(
+            categories = listOf(
+                YamiboForumCategory(
+                    id = 1,
+                    name = "討論區",
+                    forums = listOf(
+                        YamiboForum(5, "動漫區", 0, 0, 0, ""),
+                        YamiboForum(30, "貼圖區", 0, 0, 0, ""),
+                        YamiboForum(49, "文學區", 0, 0, 0, ""),
+                    ),
+                ),
+            ),
+        )
+
+        assertEquals(30, findDefaultForumForTarget(index, BangumiDefaultForumTarget.MANGA)?.id)
+        assertEquals(49, findDefaultForumForTarget(index, BangumiDefaultForumTarget.NOVEL)?.id)
     }
 }

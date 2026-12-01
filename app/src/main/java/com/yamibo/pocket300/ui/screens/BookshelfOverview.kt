@@ -10,7 +10,9 @@ internal data class CustomListOverviewItem(
 )
 
 internal fun CustomThreadList.bookshelfTitle(): String =
-    bangumi?.let { it.nameCn.ifBlank { it.name } }?.takeIf(String::isNotBlank) ?: name
+    name.takeIf(String::isNotBlank)
+        ?: bangumi?.let { it.nameCn.ifBlank { it.name } }?.takeIf(String::isNotBlank)
+        ?: name
 
 internal fun filterBookshelfItems(
     items: List<CustomListOverviewItem>,

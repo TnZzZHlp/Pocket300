@@ -283,7 +283,11 @@ fun Pocket300App() {
             composable("bookshelf/import-bangumi") {
                 val session = (context.applicationContext as Pocket300Application).bangumiSession
                 val importer = remember(session, customListDatabase) {
-                    BangumiCollectionImporter(session, customListDatabase)
+                    BangumiCollectionImporter(
+                        session = session,
+                        database = customListDatabase,
+                        loadForumIndex = { api.forums.getForumIndex() },
+                    )
                 }
                 BangumiImportScreen(
                     session = session,
