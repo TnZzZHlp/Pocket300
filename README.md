@@ -8,28 +8,58 @@ Pocket300 是一个面向[百合会（Yamibo）](https://bbs.yamibo.com/)的第�
 
 ## 应用预览
 
-<p align="center">
-  <img src="imgs/Pocket_preview.png" alt="Pocket300 应用预览" height="600">
-</p>
+<table>
+  <tr>
+    <td align="center">
+      <img src="imgs/Pocket_preview.png" alt="论坛概览（浅色与深色）" height="440"><br>
+      <sub>论坛概览（浅色 / 深色）</sub>
+    </td>
+    <td align="center">
+      <img src="imgs/preview_board.png" alt="板块主题列表" height="440"><br>
+      <sub>板块主题列表</sub>
+    </td>
+    <td align="center">
+      <img src="imgs/preview_thread.png" alt="主题详情与投票" height="440"><br>
+      <sub>主题详情与投票</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="imgs/preview_reader.png" alt="文字阅读器" height="440"><br>
+      <sub>文字阅读器</sub>
+    </td>
+    <td align="center">
+      <img src="imgs/preview_reader_settings.png" alt="阅读设置面板" height="440"><br>
+      <sub>阅读设置面板</sub>
+    </td>
+    <td align="center">
+      <img src="imgs/preview_settings.png" alt="外观与阅读偏好" height="440"><br>
+      <sub>外观与阅读偏好</sub>
+    </td>
+  </tr>
+</table>
 
 ## 功能
 
-- 浏览论坛概览、板块、置顶主题和主题详情
+- 浏览论坛概览、板块、子板块、置顶主题和主题详情
 - 按全文、标题或用户 ID 搜索主题，并支持分页加载
 - 创建自定义列表，汇总多组搜索条件；应用在前台时会按可设间隔（默认 24 小时）定时更新，并可按阅读状态和发布时间筛选
-- 使用百合会账号登录，查看个人资料、收藏主题和评分详情
+- 使用百合会账号登录，支持每日签到、查看个人资料、收藏主题和评分详情
+- 支持回复主题、发表楼层点评（底部弹窗编辑并保留草稿）以及参与主题投票
 - 保留登录 Cookie，应用重启后无需重复登录
-- 自动记录阅读历史，并可从上次阅读楼层继续
-- 提供仅看楼主、文字阅读器和图片阅读器
-- 调整阅读字号、行距和背景色
-- 支持系统动态配色、米黄、紫罗兰、海洋蓝和青翠绿主题
+- 支持离线下载主题与图片、管理下载队列，以及自定义列表的批量与自动下载
+- 自动记录阅读历史，并支持从上次阅读楼层继续
+- 提供仅看楼主、文字阅读器和图片阅读器，支持下拉加载下一楼
+- 丰富的阅读器自定义：调整字号、行距、段距、版面宽度、背景配色、点击翻页与屏幕常亮，支持按需下载阅读字体（霞鹜文楷、思源宋体、思源黑体）并调节字重
+- 支持系统动态配色、暖纸白、紫罗兰、海洋蓝和青翠绿主题，以及浅色/深色模式
+- 启动时自动检查 GitHub 最新正式版并提示更新
 
 ## 获取应用
 
 - [正式版与预发布版](https://github.com/TnZzZHlp/Pocket300/releases)
 - [开发版 CI 构建](https://github.com/TnZzZHlp/Pocket300/actions/workflows/ci.yml)：成功构建后的调试 APK 位于该次运行的 Artifacts 中，可能包含尚未充分验证的改动
 
-下载开发版时，请登录 GitHub，在上述 CI 页面选择目标分支或提交对应的成功运行，在页面底部的 **Artifacts** 中直接下载并安装 `Pocket300-debug.apk`，无需解压。APK artifact 保留 14 天，CI 不再上传或更新 `continuous` release。
+下载开发版时，请登录 GitHub，在上述 CI 页面选择目标分支或提交对应的成功运行，在页面底部的 **Artifacts** 中直接下载并安装 `Pocket300-debug.apk`，无需解压。开发版使用独立包名后缀（`.debug`），可与正式版共存；本仓库 CI 构建的开发版使用固定签名，便于直接覆盖升级。APK artifact 保留 14 天，CI 不再上传或更新 `continuous` release。
 
 拉取请求的构建对应其待合并代码；如需最新 `main` 的开发版，可在 CI 页面选择 **Run workflow**，将分支设为 `main` 后手动运行。纯文档改动跳过构建时不会生成 APK artifact。
 
@@ -68,7 +98,9 @@ macOS 或 Linux 请使用：
 
 ### 查看调试日志
 
-应用日志统一使用 `Pocket300` 标签。在 Android Studio Logcat 中可使用
+可以直接在应用内进入 **我的 → 设置 → 日志** 查看运行日志。
+
+如需通过 Logcat 查看，应用日志统一使用 `Pocket300` 标签。在 Android Studio Logcat 中可使用
 `tag:Pocket300` 过滤；命令行可运行：
 
 ```powershell
@@ -144,10 +176,12 @@ app\build\outputs\apk\release\app-release.apk
 
 ```text
 app/src/main/java/com/yamibo/pocket300/
-├── api/        # 百合会 API、网络传输与响应解析
-├── data/       # 阅读历史和自定义列表的本地 SQLite 存储
-├── ui/         # Compose 页面、组件、主题和 ViewModel
-└── MainActivity.kt
+├── api/        # 百合会 API、网络传输、响应解析与更新检查
+├── data/       # 阅读历史、自定义列表 SQLite 存储及 download/ 离线下载模块
+├── logging/    # 应用日志系统与内存日志存储
+├── ui/         # Compose 页面、组件、阅读器、主题与 ViewModel
+├── MainActivity.kt
+└── Pocket300Application.kt
 
 app/src/test/        # 本地 JVM 测试
 app/src/androidTest/ # 设备与模拟器测试
@@ -157,7 +191,7 @@ app/src/androidTest/ # 设备与模拟器测试
 
 ## 数据说明
 
-应用会直接连接百合会服务器。登录状态通过 Android 的持久化 Cookie 存储保存；阅读历史、自定义列表和界面偏好保存在设备本地。卸载应用或清除应用数据会删除这些本地数据。
+应用会直接连接百合会服务器；启动时会请求 GitHub Releases API 检查版本更新，用户手动选择下载阅读字体时会从 jsDelivr 或 GitHub 下载字体文件。登录状态通过 Android 的持久化 Cookie 存储保存；阅读历史、自定义列表、离线下载的主题与图片、缓存字体以及界面偏好均保存在设备本地。卸载应用或清除应用数据会删除这些本地数据。
 
 ## 参与开发
 
