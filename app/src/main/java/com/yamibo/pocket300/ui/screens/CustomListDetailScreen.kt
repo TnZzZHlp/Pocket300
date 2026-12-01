@@ -50,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -438,6 +439,14 @@ internal fun CustomListDetailScreen(
         searchQuery = ""
     }
 
+    val hasTopBanner = syncing || error != null || searchActive || (!selectionMode && bulkDownloadProgress != null)
+    val isHeaderVisible by remember(listState) {
+        derivedStateOf {
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 120
+        }
+    }
+    val useTransparentTopBar = !loading && list != null && !selectionMode && !hasTopBanner && isHeaderVisible
+
     ScreenScaffold(
         modifier = with(sharedTransitionScope) {
             Modifier.sharedBounds(
@@ -465,6 +474,7 @@ internal fun CustomListDetailScreen(
         },
         isRefreshing = syncing,
         onTopBarDoubleClick = { scope.launch { listState.animateScrollToItem(0) } },
+        transparentTopBar = useTransparentTopBar,
         actions = {
             if (selectionMode && canSyncAndEdit) {
                 IconButton(
@@ -642,7 +652,10 @@ internal fun CustomListDetailScreen(
             else -> Column(
                 Modifier
                     .fillMaxSize()
-                    .padding(padding)
+                    .padding(
+                        top = if (hasTopBanner) padding.calculateTopPadding() else 0.dp,
+                        bottom = padding.calculateBottomPadding(),
+                    )
             ) {
                 if (syncing) {
                     Surface(
@@ -744,7 +757,16 @@ internal fun CustomListDetailScreen(
                     contentPadding = PaddingValues(bottom = 16.dp),
                 ) {
                     item(key = "bookshelf-header") {
-                        BookshelfDetailHeader(target)
+                        BookshelfDetailHeader(
+                            list = target,
+                            topPadding = if (hasTopBanner) 0.dp else padding.calculateTopPadding(),
+                            coverSharedModifier = with(sharedTransitionScope) {
+                                Modifier.sharedElement(
+                                    rememberSharedContentState("custom-list-cover-${target.id}"),
+                                    animatedVisibilityScope,
+                                )
+                            },
+                        )
                     }
                     item(key = "bookshelf-actions") {
                         BookshelfDetailActions(

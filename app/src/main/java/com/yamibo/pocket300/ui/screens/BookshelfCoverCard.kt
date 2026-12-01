@@ -126,6 +126,7 @@ internal fun BookshelfCoverCard(
     onDownload: (() -> Unit)?,
     onMarkAllRead: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    coverModifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val hasActions = onRefresh != null || onEdit != null || onDownload != null || onMarkAllRead != null
@@ -148,7 +149,7 @@ internal fun BookshelfCoverCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BookshelfCover(list, Modifier.width(68.dp)) {
+                BookshelfCover(list, Modifier.width(68.dp).then(coverModifier)) {
                     if (refreshing) SyncIndicator(Modifier.align(Alignment.TopEnd).padding(4.dp))
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -207,7 +208,7 @@ internal fun BookshelfCoverCard(
         } else {
             val compact = settings.layoutMode == BookshelfLayoutMode.COMPACT_GRID
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                BookshelfCover(list, Modifier.fillMaxWidth()) {
+                BookshelfCover(list, Modifier.fillMaxWidth().then(coverModifier)) {
                     if (compact) {
                         Text(
                             title,

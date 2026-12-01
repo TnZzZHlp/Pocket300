@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -51,7 +52,11 @@ import com.yamibo.pocket300.data.CustomThreadList
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun BookshelfDetailHeader(list: CustomThreadList) {
+internal fun BookshelfDetailHeader(
+    list: CustomThreadList,
+    topPadding: Dp = 0.dp,
+    coverSharedModifier: Modifier = Modifier,
+) {
     val bangumi = list.bangumi
     val coverUrl = bangumi?.coverUrl?.takeIf(String::isNotBlank)
     val title = list.bookshelfTitle()
@@ -75,12 +80,12 @@ internal fun BookshelfDetailHeader(list: CustomThreadList) {
             )
         }
         Row(
-            Modifier.fillMaxWidth().padding(16.dp),
+            Modifier.fillMaxWidth().padding(start = 16.dp, top = topPadding + 8.dp, end = 16.dp, bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val previewLabel = stringResource(R.string.bookshelf_preview_cover)
-            val coverModifier = Modifier.width(104.dp)
+            val coverModifier = Modifier.width(104.dp).then(coverSharedModifier)
             BookshelfCover(
                 list,
                 modifier = if (coverUrl == null) coverModifier else coverModifier
