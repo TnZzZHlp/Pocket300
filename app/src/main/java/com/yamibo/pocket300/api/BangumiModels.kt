@@ -27,6 +27,8 @@ data class BangumiSubjectSearchItem(
     val tags: List<String>,
     val aliases: List<String>,
     val date: String?,
+    val platform: String? = null,
+    val metaTags: List<String> = emptyList(),
 )
 
 data class BangumiSubjectDetail(

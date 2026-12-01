@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import android.net.Uri
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -50,13 +51,17 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.yamibo.pocket300.Pocket300Application
 import com.yamibo.pocket300.R
+import com.yamibo.pocket300.api.BangumiApi
 import com.yamibo.pocket300.api.GetThreadPostsInput
 import com.yamibo.pocket300.data.BangumiCollectionImporter
+import com.yamibo.pocket300.data.BangumiSubjectBinding
 import com.yamibo.pocket300.data.CustomListDatabase
 import com.yamibo.pocket300.data.ThreadAuthorRepository
 import com.yamibo.pocket300.data.ReadingHistoryDatabase
 import com.yamibo.pocket300.data.download.ThreadDownloadManager
+import com.yamibo.pocket300.ui.screens.BANGUMI_SEARCH_RESULT_KEY
 import com.yamibo.pocket300.ui.screens.BangumiImportScreen
+import com.yamibo.pocket300.ui.screens.BangumiSearchScreen
 import com.yamibo.pocket300.ui.screens.CustomListDetailScreen
 import com.yamibo.pocket300.ui.screens.CustomListEditorScreen
 import com.yamibo.pocket300.ui.screens.DownloadsScreen
@@ -288,9 +293,19 @@ fun Pocket300App() {
                     onImported = { navController.navigateUp() },
                 )
             }
-            composable("custom-list/new") {
+            composable("custom-list/new") { backStack ->
+                val selectedBangumi by backStack.savedStateHandle
+                    .getStateFlow<BangumiSubjectBinding?>(BANGUMI_SEARCH_RESULT_KEY, null)
+                    .collectAsState()
                 CustomListEditorScreen(
                     listId = null,
+                    selectedBangumiBinding = selectedBangumi,
+                    onConsumeSelectedBangumi = {
+                        backStack.savedStateHandle.remove<BangumiSubjectBinding>(BANGUMI_SEARCH_RESULT_KEY)
+                    },
+                    onOpenBangumiSearch = { keyword ->
+                        navController.navigate("bangumi/search?keyword=${Uri.encode(keyword.trim())}")
+                    },
                     onBack = navController::navigateUp,
                     onSaved = { listId ->
                         navController.navigate("custom-list/$listId") {
@@ -327,11 +342,43 @@ fun Pocket300App() {
                 route = "custom-list/{listId}/edit",
                 arguments = listOf(navArgument("listId") { type = NavType.LongType }),
             ) { backStack ->
+                val selectedBangumi by backStack.savedStateHandle
+                    .getStateFlow<BangumiSubjectBinding?>(BANGUMI_SEARCH_RESULT_KEY, null)
+                    .collectAsState()
                 CustomListEditorScreen(
                     listId = backStack.arguments?.getLong("listId") ?: return@composable,
+                    selectedBangumiBinding = selectedBangumi,
+                    onConsumeSelectedBangumi = {
+                        backStack.savedStateHandle.remove<BangumiSubjectBinding>(BANGUMI_SEARCH_RESULT_KEY)
+                    },
+                    onOpenBangumiSearch = { keyword ->
+                        navController.navigate("bangumi/search?keyword=${Uri.encode(keyword.trim())}")
+                    },
                     onBack = navController::navigateUp,
                     onSaved = { navController.navigateUp() },
                     onDeleted = { navController.popBackStack("list", inclusive = false) },
+                )
+            }
+            composable(
+                route = "bangumi/search?keyword={keyword}",
+                arguments = listOf(
+                    navArgument("keyword") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                ),
+            ) { backStack ->
+                val bangumiApi = remember { BangumiApi() }
+                BangumiSearchScreen(
+                    api = bangumiApi,
+                    initialKeyword = backStack.arguments?.getString("keyword").orEmpty(),
+                    onBack = navController::navigateUp,
+                    onSelected = { selectedBinding ->
+                        navController.previousBackStackEntry
+                            ?.savedStateHandle
+                            ?.set(BANGUMI_SEARCH_RESULT_KEY, selectedBinding)
+                        navController.navigateUp()
+                    },
                 )
             }
             composable("history") {

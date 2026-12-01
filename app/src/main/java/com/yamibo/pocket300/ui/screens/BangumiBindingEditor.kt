@@ -16,10 +16,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -28,7 +24,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.yamibo.pocket300.R
-import com.yamibo.pocket300.api.BangumiApi
 import com.yamibo.pocket300.api.BangumiSubjectDetail
 import com.yamibo.pocket300.data.BangumiSubjectBinding
 import com.yamibo.pocket300.ui.theme.pocketCardBorder
@@ -37,17 +32,15 @@ import com.yamibo.pocket300.ui.theme.pocketCardColors
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BangumiBindingEditor(
-    listName: String,
-    api: BangumiApi,
     binding: BangumiSubjectBinding?,
     enabled: Boolean,
     refreshing: Boolean,
     refreshFailed: Boolean,
-    onBindingChange: (BangumiSubjectBinding?) -> Unit,
+    onOpenSearch: () -> Unit,
+    onUnbind: () -> Unit,
     onRefresh: (BangumiSubjectBinding) -> Unit,
     onImportAliases: (BangumiSubjectBinding) -> Unit,
 ) {
-    var showSearch by rememberSaveable { mutableStateOf(false) }
     val canEdit = enabled && !refreshing
 
     Card(
@@ -66,7 +59,7 @@ internal fun BangumiBindingEditor(
             )
             if (binding == null) {
                 Text(stringResource(R.string.bangumi_binding_hint), style = MaterialTheme.typography.bodyMedium)
-                OutlinedButton(enabled = canEdit, onClick = { showSearch = true }) {
+                OutlinedButton(enabled = canEdit, onClick = onOpenSearch) {
                     Text(stringResource(R.string.bangumi_bind))
                 }
             } else {
@@ -80,10 +73,10 @@ internal fun BangumiBindingEditor(
                     }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(enabled = canEdit, onClick = { showSearch = true }) {
+                    TextButton(enabled = canEdit, onClick = onOpenSearch) {
                         Text(stringResource(R.string.bangumi_rebind))
                     }
-                    TextButton(enabled = canEdit, onClick = { onBindingChange(null) }) {
+                    TextButton(enabled = canEdit, onClick = onUnbind) {
                         Text(stringResource(R.string.bangumi_unbind))
                     }
                     TextButton(enabled = canEdit, onClick = { onRefresh(binding) }) {
@@ -102,18 +95,6 @@ internal fun BangumiBindingEditor(
                 }
             }
         }
-    }
-
-    if (showSearch) {
-        BangumiSearchDialog(
-            api = api,
-            initialKeyword = listName,
-            onDismiss = { showSearch = false },
-            onSelected = { detail ->
-                onBindingChange(detail.toBinding(binding))
-                showSearch = false
-            },
-        )
     }
 }
 
@@ -181,5 +162,19 @@ internal fun BangumiSubjectDetail.toBinding(previous: BangumiSubjectBinding?): B
         userRate = tracking?.userRate,
         metadataUpdatedAt = System.currentTimeMillis(),
         collectionSyncedAt = tracking?.collectionSyncedAt,
+    )
+}
+
+internal fun mergeBangumiBinding(
+    previous: BangumiSubjectBinding?,
+    incoming: BangumiSubjectBinding,
+): BangumiSubjectBinding {
+    val tracking = previous?.takeIf { it.subjectId == incoming.subjectId } ?: return incoming
+    return incoming.copy(
+        collectionType = tracking.collectionType,
+        epStatus = tracking.epStatus,
+        volStatus = tracking.volStatus,
+        userRate = tracking.userRate,
+        collectionSyncedAt = tracking.collectionSyncedAt,
     )
 }
