@@ -2,6 +2,7 @@ package com.yamibo.pocket300.data
 
 import com.yamibo.pocket300.api.BangumiApi
 import com.yamibo.pocket300.api.BangumiSubjectDetail
+import com.yamibo.pocket300.api.YamiboForumIndex
 import com.yamibo.pocket300.api.YamiboThreadSearchType
 import com.yamibo.pocket300.logging.AppLogger
 import kotlinx.coroutines.CancellationException
@@ -19,6 +20,7 @@ internal class BangumiCollectionImporter(
     private val session: BangumiSession,
     private val database: CustomListDatabase,
     private val api: BangumiApi = BangumiApi(),
+    private val loadForumIndex: suspend () -> YamiboForumIndex? = { null },
 ) {
     suspend fun browseAllSubjects(
         keyword: String,
@@ -61,13 +63,21 @@ internal class BangumiCollectionImporter(
         var imported = 0
         var skipped = 0
         var failed = 0
+        val forumIndex = try {
+            loadForumIndex()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            AppLogger.warn("BangumiCollectionImporter", error) { "Could not load Yamibo forums for default scope" }
+            null
+        }
         onProgress(0, items.size)
         items.forEachIndexed { index, item ->
             try {
                 if (withContext(Dispatchers.IO) { database.hasBangumiSubject(item.subjectId) }) {
                     skipped++
                 } else {
-                    importItem(item, includeAliases)
+                    importItem(item, includeAliases, forumIndex)
                     imported++
                 }
             } catch (error: CancellationException) {
@@ -83,7 +93,11 @@ internal class BangumiCollectionImporter(
         return BangumiImportResult(imported, skipped, failed)
     }
 
-    private suspend fun importItem(item: BangumiImportCandidate, includeAliases: Boolean) {
+    private suspend fun importItem(
+        item: BangumiImportCandidate,
+        includeAliases: Boolean,
+        forumIndex: YamiboForumIndex?,
+    ) {
         val detail = try {
             api.getSubjectDetail(item.subjectId)
         } catch (error: CancellationException) {
@@ -97,6 +111,11 @@ internal class BangumiCollectionImporter(
         val name = binding.nameCn.ifBlank { binding.name }
         require(name.isNotBlank()) { "Missing Bangumi subject name" }
         val keywords = buildImportedKeywords(binding.nameCn, binding.name, binding.aliases, includeAliases)
+        val defaultForum = forumIndex?.let { index ->
+            resolveBangumiDefaultForumTarget(binding.tags)?.let { target ->
+                findDefaultForumForTarget(index, target)
+            }
+        }
         withContext(Dispatchers.IO) {
             database.saveList(
                 listId = null,
@@ -107,6 +126,8 @@ internal class BangumiCollectionImporter(
                 autoDownloadNewThreads = DEFAULT_CUSTOM_LIST_AUTO_DOWNLOAD_NEW_THREADS,
                 autoDeleteAfterImageReading = DEFAULT_CUSTOM_LIST_AUTO_DELETE_AFTER_IMAGE_READING,
                 bangumi = binding,
+                searchForumId = defaultForum?.id,
+                searchForumName = defaultForum?.name,
                 now = now,
                 requireUnboundBangumiSubject = true,
             )

@@ -21,6 +21,7 @@ import com.yamibo.pocket300.ui.icons.AutoStories
 import com.yamibo.pocket300.ui.icons.Autorenew
 import com.yamibo.pocket300.ui.icons.DoneAll
 import com.yamibo.pocket300.ui.icons.Download
+import com.yamibo.pocket300.ui.icons.Forum
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
@@ -176,11 +177,18 @@ internal fun BookshelfCoverCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     BookshelfBadges(downloaded, unread)
-                    if (list.autoRefreshIntervalHours > 0 || list.autoDownloadNewThreads) {
+                    if (list.searchForumId != null || list.autoRefreshIntervalHours > 0 || list.autoDownloadNewThreads) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
+                            list.searchForumId?.let { forumId ->
+                                ListRuleTag(
+                                    Icons.Rounded.Forum,
+                                    list.searchForumName?.takeIf(String::isNotBlank)
+                                        ?: stringResource(R.string.custom_list_search_scope_forum_fallback, forumId),
+                                )
+                            }
                             if (list.autoRefreshIntervalHours > 0) {
                                 ListRuleTag(
                                     Icons.Rounded.Autorenew,

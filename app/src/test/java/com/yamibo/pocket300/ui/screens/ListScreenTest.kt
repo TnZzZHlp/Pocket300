@@ -1,6 +1,7 @@
 package com.yamibo.pocket300.ui.screens
 
 import com.yamibo.pocket300.api.YamiboThreadSearchType
+import com.yamibo.pocket300.data.BangumiSubjectBinding
 import com.yamibo.pocket300.data.CustomThreadList
 import com.yamibo.pocket300.ui.CustomListOverviewSort
 import org.junit.Assert.assertEquals
@@ -55,6 +56,31 @@ class ListScreenTest {
         assertFalse(shouldShowBookshelfPullRefreshIndicator(refreshingLists = false, bulkRefreshProgress = null))
         assertFalse(shouldShowBookshelfPullRefreshIndicator(refreshingLists = true, bulkRefreshProgress = progress))
         assertTrue(shouldShowBookshelfPullRefreshIndicator(refreshingLists = true, bulkRefreshProgress = null))
+    }
+
+    @Test
+    fun bookshelfTitlePrefersListNameOverBangumiName() {
+        val binding = BangumiSubjectBinding(
+            subjectId = 1,
+            subjectType = 1,
+            name = "Original Title",
+            nameCn = "Bangumi 中文名",
+            coverUrl = null,
+            summary = "",
+            score = null,
+            rank = null,
+            totalEps = 0,
+            totalVolumes = 0,
+            tags = emptyList(),
+            aliases = emptyList(),
+            metadataUpdatedAt = 1L,
+        )
+        val namedList = overviewItem(id = 1L, name = "自定义条目名", lastSyncedAt = null, threadIds = emptySet())
+            .list.copy(bangumi = binding)
+        val blankNameList = namedList.copy(name = "   ")
+
+        assertEquals("自定义条目名", namedList.bookshelfTitle())
+        assertEquals("Bangumi 中文名", blankNameList.bookshelfTitle())
     }
 
     private fun overviewItem(

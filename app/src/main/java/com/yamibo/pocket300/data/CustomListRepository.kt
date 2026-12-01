@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.data
 
+import com.yamibo.pocket300.api.SearchForumThreadsInput
 import com.yamibo.pocket300.api.SearchSiteThreadsInput
 import com.yamibo.pocket300.api.YamiboSearchApi
 import com.yamibo.pocket300.api.YamiboSearchErrorCode
@@ -89,15 +90,22 @@ class CustomListRepository(
     private suspend fun searchWithRateLimit(
         keyword: String,
         type: YamiboThreadSearchType,
+        forumId: Int?,
         page: Int,
         searchId: Int?,
     ): YamiboSearchPage {
         var retries = 0
         while (true) {
             try {
-                return searchApi.searchSiteThreads(
-                    SearchSiteThreadsInput(keyword, page, searchId, type),
-                )
+                return if (forumId != null) {
+                    searchApi.searchForumThreads(
+                        SearchForumThreadsInput(keyword, forumId, page, searchId, type),
+                    )
+                } else {
+                    searchApi.searchSiteThreads(
+                        SearchSiteThreadsInput(keyword, page, searchId, type),
+                    )
+                }
             } catch (error: YamiboSearchException) {
                 if (error.code != YamiboSearchErrorCode.RATE_LIMITED || retries >= MAX_RATE_LIMIT_RETRIES) {
                     throw error
@@ -131,6 +139,7 @@ internal suspend fun collectCustomListThreads(
     search: suspend (
         keyword: String,
         type: YamiboThreadSearchType,
+        forumId: Int?,
         page: Int,
         searchId: Int?,
     ) -> YamiboSearchPage,
@@ -138,7 +147,7 @@ internal suspend fun collectCustomListThreads(
 ): LinkedHashMap<Int, YamiboSearchThread> {
     val results = linkedMapOf<Int, YamiboSearchThread>()
     list.keywords.forEachIndexed { index, keyword ->
-        val first = search(keyword, list.searchType, 1, null)
+        val first = search(keyword, list.searchType, list.searchForumId, 1, null)
         val pageCount = if (fetchAllPages) first.pagination.totalPages.coerceAtLeast(1) else 1
         onProgress(
             CustomListSyncProgress(
@@ -153,7 +162,7 @@ internal suspend fun collectCustomListThreads(
         var page = 2
         var searchId = first.pagination.searchId
         while (page <= pageCount) {
-            val current = search(keyword, list.searchType, page, searchId)
+            val current = search(keyword, list.searchType, list.searchForumId, page, searchId)
             searchId = current.pagination.searchId ?: searchId
             current.threads.forEach { results[it.id] = it }
             onProgress(

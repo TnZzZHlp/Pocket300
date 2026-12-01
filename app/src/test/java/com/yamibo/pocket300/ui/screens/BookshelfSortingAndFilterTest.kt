@@ -124,10 +124,10 @@ class BookshelfSortingAndFilterTest {
     }
 
     @Test
-    fun prefersChineseTitleThenOriginalTitleThenLocalTitle() {
-        assertEquals("中文书名", unbound.copy(bangumi = binding).bookshelfTitle())
-        assertEquals("Original title", unbound.copy(bangumi = binding.copy(nameCn = " ")).bookshelfTitle())
-        assertEquals("Local title", unbound.copy(bangumi = binding.copy(nameCn = "", name = "")).bookshelfTitle())
+    fun prefersLocalTitleThenChineseTitleThenOriginalTitle() {
+        assertEquals("Local title", unbound.copy(bangumi = binding).bookshelfTitle())
+        assertEquals("中文书名", unbound.copy(name = " ", bangumi = binding).bookshelfTitle())
+        assertEquals("Original title", unbound.copy(name = "", bangumi = binding.copy(nameCn = " ")).bookshelfTitle())
         assertEquals("Local title", unbound.bookshelfTitle())
     }
 }

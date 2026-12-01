@@ -60,7 +60,7 @@ internal fun BookshelfDetailHeader(
     val bangumi = list.bangumi
     val coverUrl = bangumi?.coverUrl?.takeIf(String::isNotBlank)
     val title = list.bookshelfTitle()
-    val subtitles = listOfNotNull(bangumi?.name, list.name)
+    val subtitles = listOfNotNull(bangumi?.nameCn, bangumi?.name)
         .filter { it.isNotBlank() && it != title }
         .distinct()
     val colors = MaterialTheme.colorScheme

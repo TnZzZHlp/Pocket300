@@ -43,7 +43,9 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
                 last_synced_at INTEGER,
                 auto_refresh_interval_hours INTEGER NOT NULL DEFAULT 24,
                 auto_download_new_threads INTEGER NOT NULL DEFAULT 0,
-                auto_delete_after_image_reading INTEGER NOT NULL DEFAULT 0
+                auto_delete_after_image_reading INTEGER NOT NULL DEFAULT 0,
+                search_forum_id INTEGER,
+                search_forum_name TEXT
             )
             """.trimIndent(),
         )
@@ -109,6 +111,10 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         }
         if (oldVersion < 5) addThreadAuthorColumns(database, "custom_list_threads")
         if (oldVersion < 6) database.createBangumiTable()
+        if (oldVersion < 7) {
+            database.execSQL("ALTER TABLE custom_lists ADD COLUMN search_forum_id INTEGER")
+            database.execSQL("ALTER TABLE custom_lists ADD COLUMN search_forum_name TEXT")
+        }
     }
 
     fun createList(
@@ -120,9 +126,12 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         autoDownloadNewThreads: Boolean = DEFAULT_CUSTOM_LIST_AUTO_DOWNLOAD_NEW_THREADS,
         autoDeleteAfterImageReading: Boolean =
             DEFAULT_CUSTOM_LIST_AUTO_DELETE_AFTER_IMAGE_READING,
+        searchForumId: Int? = null,
+        searchForumName: String? = null,
     ): Long = saveList(
         null, name, keywords, searchType, autoRefreshIntervalHours, autoDownloadNewThreads,
-        autoDeleteAfterImageReading, bangumi = null, now = now,
+        autoDeleteAfterImageReading, bangumi = null, searchForumId = searchForumId,
+        searchForumName = searchForumName, now = now,
     )
 
     internal fun saveList(
@@ -134,6 +143,8 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         autoDownloadNewThreads: Boolean,
         autoDeleteAfterImageReading: Boolean,
         bangumi: BangumiSubjectBinding?,
+        searchForumId: Int? = null,
+        searchForumName: String? = null,
         now: Long = System.currentTimeMillis(),
         requireUnboundBangumiSubject: Boolean = false,
     ): Long = writableDatabase.transaction {
@@ -143,13 +154,13 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         val id = if (listId == null) {
             val values = listValues(
                 name, keywords, searchType, now, autoRefreshIntervalHours, autoDownloadNewThreads,
-                autoDeleteAfterImageReading,
+                autoDeleteAfterImageReading, searchForumId, searchForumName,
             ).apply { put("created_at", now) }
             insertOrThrow("custom_lists", null, values)
         } else {
             updateList(
                 listId, name, keywords, searchType, now, autoRefreshIntervalHours,
-                autoDownloadNewThreads, autoDeleteAfterImageReading,
+                autoDownloadNewThreads, autoDeleteAfterImageReading, searchForumId, searchForumName,
             )
             listId
         }
@@ -172,6 +183,8 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         autoDownloadNewThreads: Boolean = DEFAULT_CUSTOM_LIST_AUTO_DOWNLOAD_NEW_THREADS,
         autoDeleteAfterImageReading: Boolean =
             DEFAULT_CUSTOM_LIST_AUTO_DELETE_AFTER_IMAGE_READING,
+        searchForumId: Int? = null,
+        searchForumName: String? = null,
     ) {
         val existing = getList(id)
         val values = listValues(
@@ -182,8 +195,14 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
             autoRefreshIntervalHours = autoRefreshIntervalHours,
             autoDownloadNewThreads = autoDownloadNewThreads,
             autoDeleteAfterImageReading = autoDeleteAfterImageReading,
+            searchForumId = searchForumId,
+            searchForumName = searchForumName,
         ).apply {
-            if (existing == null || existing.keywords != keywords || existing.searchType != searchType) {
+            if (existing == null ||
+                existing.keywords != keywords ||
+                existing.searchType != searchType ||
+                existing.searchForumId != searchForumId
+            ) {
                 putNull("last_synced_at")
             }
         }
@@ -493,9 +512,14 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         autoRefreshIntervalHours: Int,
         autoDownloadNewThreads: Boolean,
         autoDeleteAfterImageReading: Boolean,
+        searchForumId: Int? = null,
+        searchForumName: String? = null,
     ) = ContentValues().apply {
         require(autoRefreshIntervalHours > 0) {
             "autoRefreshIntervalHours must be a positive integer"
+        }
+        searchForumId?.let {
+            require(it > 0) { "searchForumId must be a positive integer" }
         }
         put("name", name.trim())
         put("keywords", keywords.joinToString("\n"))
@@ -504,6 +528,18 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         put("auto_refresh_interval_hours", autoRefreshIntervalHours)
         put("auto_download_new_threads", autoDownloadNewThreads)
         put("auto_delete_after_image_reading", autoDeleteAfterImageReading)
+        if (searchForumId != null) {
+            put("search_forum_id", searchForumId)
+            val normalizedForumName = searchForumName?.trim()?.takeIf(String::isNotEmpty)
+            if (normalizedForumName != null) {
+                put("search_forum_name", normalizedForumName)
+            } else {
+                putNull("search_forum_name")
+            }
+        } else {
+            putNull("search_forum_id")
+            putNull("search_forum_name")
+        }
     }
 
     private fun threadValues(listId: Long, thread: YamiboSearchThread) = ContentValues().apply {
@@ -556,34 +592,47 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         authorAvatarUrl = author.avatarUrl,
     )
 
-    private fun android.database.Cursor.toCustomList() = CustomThreadList(
-        id = getLong(0),
-        name = getString(1),
-        keywords = getString(2).lineSequence().filter(String::isNotBlank).toList(),
-        searchType = parseCustomListSearchType(getString(3)),
-        createdAt = getLong(4),
-        updatedAt = getLong(5),
-        lastSyncedAt = if (isNull(6)) null else getLong(6),
-        threadCount = getInt(8),
-        excludedCount = getInt(9),
-        autoRefreshIntervalHours = getInt(7)
-            .takeIf { it > 0 }
-            ?: DEFAULT_CUSTOM_LIST_AUTO_REFRESH_INTERVAL_HOURS,
-        autoDownloadNewThreads = getInt(10) != 0,
-        autoDeleteAfterImageReading = getInt(11) != 0,
-        bangumi = toBangumiBinding(),
-    )
+    private fun android.database.Cursor.toCustomList(): CustomThreadList {
+        val searchForumIdIndex = getColumnIndexOrThrow("search_forum_id")
+        val searchForumNameIndex = getColumnIndexOrThrow("search_forum_name")
+        val searchForumId = if (isNull(searchForumIdIndex)) null else getInt(searchForumIdIndex).takeIf { it > 0 }
+        val searchForumName = if (searchForumId == null || isNull(searchForumNameIndex)) {
+            null
+        } else {
+            getString(searchForumNameIndex)?.takeIf(String::isNotBlank)
+        }
+        return CustomThreadList(
+            id = getLong(0),
+            name = getString(1),
+            keywords = getString(2).lineSequence().filter(String::isNotBlank).toList(),
+            searchType = parseCustomListSearchType(getString(3)),
+            createdAt = getLong(4),
+            updatedAt = getLong(5),
+            lastSyncedAt = if (isNull(6)) null else getLong(6),
+            threadCount = getInt(8),
+            excludedCount = getInt(9),
+            autoRefreshIntervalHours = getInt(7)
+                .takeIf { it > 0 }
+                ?: DEFAULT_CUSTOM_LIST_AUTO_REFRESH_INTERVAL_HOURS,
+            autoDownloadNewThreads = getInt(10) != 0,
+            autoDeleteAfterImageReading = getInt(11) != 0,
+            bangumi = toBangumiBinding(),
+            searchForumId = searchForumId,
+            searchForumName = searchForumName,
+        )
+    }
 
     companion object {
         private const val TAG = "CustomListDatabase"
         private const val DATABASE_NAME = "custom_lists.db"
-        private const val DATABASE_VERSION = 6
+        private const val DATABASE_VERSION = 7
         private val LIST_SELECT = """
             SELECT l.id, l.name, l.keywords, l.search_type, l.created_at, l.updated_at, l.last_synced_at,
                    l.auto_refresh_interval_hours,
                    (SELECT COUNT(*) FROM custom_list_threads t WHERE t.list_id = l.id),
                    (SELECT COUNT(*) FROM custom_list_exclusions e WHERE e.list_id = l.id),
                    l.auto_download_new_threads, l.auto_delete_after_image_reading,
+                   l.search_forum_id, l.search_forum_name,
                    b.name AS bangumi_name, b.subject_id, b.subject_type, b.name_cn, b.cover_url,
                    b.summary, b.score, b.rank, b.total_eps, b.total_volumes, b.tags_json, b.aliases_json,
                    b.collection_type, b.ep_status, b.vol_status, b.user_rate, b.metadata_updated_at,

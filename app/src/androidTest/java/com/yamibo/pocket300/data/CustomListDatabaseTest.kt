@@ -53,7 +53,7 @@ class CustomListDatabaseTest {
         }
 
         CustomListDatabase(context, databaseName).use { lists ->
-            assertEquals(6, lists.readableDatabase.version)
+            assertEquals(7, lists.readableDatabase.version)
             assertEquals(original, lists.getLists().single())
             lists.upsertBangumiBinding(original.id, binding)
             assertEquals(original.copy(bangumi = binding), lists.getList(original.id))
