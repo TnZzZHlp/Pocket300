@@ -6,7 +6,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 
 internal const val CUSTOM_LIST_AUTO_REFRESH_BETWEEN_LISTS_MILLIS = 10_000L
@@ -15,8 +17,19 @@ private const val MILLIS_PER_HOUR = 60 * 60 * 1_000L
 
 internal object CustomListRefreshEvents {
     private val mutableRefreshedListIds = MutableSharedFlow<Long>(extraBufferCapacity = 64)
+    private val mutableActiveListId = MutableStateFlow<Long?>(null)
 
     val refreshedListIds = mutableRefreshedListIds.asSharedFlow()
+    val activeListId = mutableActiveListId.asStateFlow()
+
+    suspend fun trackRefresh(listId: Long, refresh: suspend () -> Int): Int {
+        mutableActiveListId.value = listId
+        return try {
+            refresh()
+        } finally {
+            mutableActiveListId.value = null
+        }
+    }
 
     fun notifyRefreshed(listId: Long) {
         mutableRefreshedListIds.tryEmit(listId)

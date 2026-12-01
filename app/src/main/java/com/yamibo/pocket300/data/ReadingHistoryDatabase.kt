@@ -117,6 +117,16 @@ class ReadingHistoryDatabase internal constructor(context: Context, databaseName
         AppLogger.info(TAG) { "Marked ${threads.distinctBy(CustomListThread::threadId).size} threads as read" }
     }
 
+    fun markUnread(threadIds: Collection<Int>) {
+        if (threadIds.isEmpty()) return
+        writableDatabase.transaction {
+            threadIds.distinct().forEach { threadId ->
+                delete("reading_history", "thread_id = ?", arrayOf(threadId.toString()))
+            }
+        }
+        refreshEntries()
+    }
+
     fun remove(threadId: Int) {
         writableDatabase.delete(
             "reading_history",

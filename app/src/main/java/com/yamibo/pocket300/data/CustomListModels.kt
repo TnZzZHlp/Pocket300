@@ -21,7 +21,29 @@ data class CustomThreadList(
     val autoDownloadNewThreads: Boolean = DEFAULT_CUSTOM_LIST_AUTO_DOWNLOAD_NEW_THREADS,
     val autoDeleteAfterImageReading: Boolean =
         DEFAULT_CUSTOM_LIST_AUTO_DELETE_AFTER_IMAGE_READING,
+    val bangumi: BangumiSubjectBinding? = null,
 )
+
+data class BangumiSubjectBinding(
+    val subjectId: Int,
+    val subjectType: Int,
+    val name: String,
+    val nameCn: String,
+    val coverUrl: String?,
+    val summary: String,
+    val score: Double?,
+    val rank: Int?,
+    val totalEps: Int,
+    val totalVolumes: Int,
+    val tags: List<String>,
+    val aliases: List<String>,
+    val collectionType: Int? = null,
+    val epStatus: Int? = null,
+    val volStatus: Int? = null,
+    val userRate: Int? = null,
+    val metadataUpdatedAt: Long,
+    val collectionSyncedAt: Long? = null,
+) : java.io.Serializable
 
 /**
  * The first sync establishes the list's baseline. Automatically downloading every historical

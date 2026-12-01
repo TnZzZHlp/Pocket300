@@ -1,3 +1,4 @@
+import java.security.SecureRandom
 import java.util.Properties
 
 plugins {
@@ -34,6 +35,47 @@ fun versionCodeFrom(versionName: String): Int {
     return versionCode
 }
 
+abstract class GenerateBangumiOAuthCredentials : DefaultTask() {
+    @get:Input
+    abstract val appId: Property<String>
+
+    @get:Input
+    abstract val appSecret: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val mask = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        fun encode(value: String) = value.toByteArray(Charsets.UTF_8)
+            .mapIndexed { index, byte -> (byte.toInt() xor mask[index % mask.size].toInt()).toByte() }
+            .joinToString()
+        val id = appId.get()
+        val secret = appSecret.get()
+        val file = outputDirectory.file("com/yamibo/pocket300/api/BangumiOAuthCredentials.kt").get().asFile
+        file.parentFile.mkdirs()
+        file.writeText(
+            """
+            package com.yamibo.pocket300.api
+
+            internal object BangumiOAuthCredentials {
+                const val REDIRECT_URI = "pocket300://bangumi-auth"
+
+                private val mask = byteArrayOf(${mask.joinToString()})
+                private val id = byteArrayOf(${encode(id)})
+                private val secret = byteArrayOf(${encode(secret)})
+
+                val isConfigured: Boolean = ${id.isNotEmpty() && secret.isNotEmpty()}
+
+                fun clientId(): String = decodeBangumiOAuthCredential(id, mask)
+                fun clientSecret(): String = decodeBangumiOAuthCredential(secret, mask)
+            }
+            """.trimIndent() + "\n",
+        )
+    }
+}
+
 val localProperties = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.isFile) {
@@ -57,7 +99,29 @@ val appVersionName = providers.gradleProperty("versionName").orNull ?: "1.7.1"
 val appVersionCode = providers.gradleProperty("versionCode").orNull?.toInt()
     ?: versionCodeFrom(appVersionName)
 
+fun bangumiSetting(envName: String, propertyName: String, default: String) =
+    providers.environmentVariable(envName).filter(String::isNotBlank)
+        .orElse(localProperties.getProperty(propertyName)?.trim()?.takeIf(String::isNotBlank) ?: default)
+
+val bangumiAppId = bangumiSetting("BANGUMI_APP_ID", "bangumi.appId", "bgm77946b0e9af1c3c11")
+val bangumiAppSecret = bangumiSetting("BANGUMI_APP_SECRET", "bangumi.appSecret", "")
+
+androidComponents {
+    onVariants { variant ->
+        val taskName = "generate${variant.name.replaceFirstChar(Char::uppercase)}BangumiOAuthCredentials"
+        val taskProvider = tasks.register<GenerateBangumiOAuthCredentials>(taskName) {
+            appId.set(bangumiAppId)
+            appSecret.set(bangumiAppSecret)
+        }
+        variant.sources.kotlin?.addGeneratedSourceDirectory(
+            taskProvider,
+            GenerateBangumiOAuthCredentials::outputDirectory,
+        )
+    }
+}
+
 android {
+
     namespace = "com.yamibo.pocket300"
     compileSdk {
         version = release(36) {

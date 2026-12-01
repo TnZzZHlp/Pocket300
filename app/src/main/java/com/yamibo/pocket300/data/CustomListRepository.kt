@@ -38,10 +38,18 @@ class CustomListRepository(
         mode: CustomListRefreshMode = CustomListRefreshMode.REGULAR,
         onProgress: (CustomListSyncProgress) -> Unit = {},
     ): Int = refreshMutex.withLock {
+        CustomListRefreshEvents.trackRefresh(list.id) { refreshList(list, mode, onProgress) }
+    }
+
+    private suspend fun refreshList(
+        list: CustomThreadList,
+        mode: CustomListRefreshMode,
+        onProgress: (CustomListSyncProgress) -> Unit,
+    ): Int {
         val currentList = withContext(Dispatchers.IO) { database.getList(list.id) }
         if (currentList == null) {
             AppLogger.debug(TAG) { "Custom list ${list.id} disappeared before refresh started" }
-            return@withLock 0
+            return 0
         }
         val fetchAllPages = currentList.shouldFetchAllPages(mode)
         AppLogger.info(TAG) {
@@ -75,7 +83,7 @@ class CustomListRepository(
         AppLogger.info(TAG) {
             "Refreshed custom list ${currentList.id}; collectedThreads=${results.size}"
         }
-        results.size
+        return results.size
     }
 
     private suspend fun searchWithRateLimit(

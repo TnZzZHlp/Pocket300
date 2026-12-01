@@ -1,5 +1,6 @@
 package com.yamibo.pocket300
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.util.TypedValue
@@ -163,6 +164,20 @@ class MainActivity : ComponentActivity() {
 
         wafWebView = webView
         Pocket300Application.wafGate.attach(webView)
+        if (handleBangumiCallback(intent)) setIntent(Intent(intent).setData(null))
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (!handleBangumiCallback(intent)) setIntent(intent)
+    }
+
+    private fun handleBangumiCallback(intent: Intent): Boolean {
+        if (intent.action != Intent.ACTION_VIEW) return false
+        val uri = intent.data ?: return false
+        if (uri.scheme != "pocket300" || uri.host != "bangumi-auth") return false
+        (application as Pocket300Application).dispatchBangumiOAuthCallback(uri.toString())
+        return true
     }
 
     override fun onPause() {

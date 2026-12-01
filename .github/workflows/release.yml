@@ -22,6 +22,8 @@ jobs:
       RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
       RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
       RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+      BANGUMI_APP_SECRET: ${{ secrets.BANGUMI_APP_SECRET }}
+      BANGUMI_APP_ID: ${{ secrets.BANGUMI_APP_ID || 'bgm77946b0e9af1c3c11' }}
 
     steps:
       - name: Check out repository

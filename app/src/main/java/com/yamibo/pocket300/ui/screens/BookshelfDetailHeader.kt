@@ -1,0 +1,243 @@
+package com.yamibo.pocket300.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import com.yamibo.pocket300.R
+import com.yamibo.pocket300.data.BangumiSubjectBinding
+import com.yamibo.pocket300.data.CustomThreadList
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun BookshelfDetailHeader(list: CustomThreadList) {
+    val bangumi = list.bangumi
+    val coverUrl = bangumi?.coverUrl?.takeIf(String::isNotBlank)
+    val title = list.bookshelfTitle()
+    val subtitles = listOfNotNull(bangumi?.name, list.name)
+        .filter { it.isNotBlank() && it != title }
+        .distinct()
+    val colors = MaterialTheme.colorScheme
+    var previewOpen by rememberSaveable(list.id, coverUrl) { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
+        if (coverUrl != null) {
+            AsyncImage(
+                model = coverUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.18f,
+                modifier = Modifier.matchParentSize(),
+            )
+            Box(
+                Modifier.matchParentSize()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, colors.surface))),
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val previewLabel = stringResource(R.string.bookshelf_preview_cover)
+            val coverModifier = Modifier.width(104.dp)
+            BookshelfCover(
+                list,
+                modifier = if (coverUrl == null) coverModifier else coverModifier
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable(role = Role.Button, onClick = { previewOpen = true })
+                    .semantics { contentDescription = previewLabel },
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitles.isNotEmpty()) {
+                    Text(
+                        subtitles.joinToString(" · "),
+                        color = colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                if (bangumi != null) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val score = bangumi.score
+                        val rank = bangumi.rank
+                        if (score != null || rank != null) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (score != null) {
+                                    Icon(Icons.Rounded.Star, null, Modifier.size(16.dp), tint = colors.primary)
+                                    Text(
+                                        stringResource(R.string.bookshelf_score, score),
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                                if (rank != null) {
+                                    val label = if (score == null) R.string.bookshelf_rank else R.string.bookshelf_rank_with_score
+                                    Text(
+                                        stringResource(label, rank),
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                            }
+                        }
+                        if (bangumi.totalEps > 0) {
+                            Text(
+                                stringResource(R.string.bangumi_episodes, bangumi.totalEps),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                        if (bangumi.totalVolumes > 0) {
+                            Text(
+                                stringResource(R.string.bangumi_volumes, bangumi.totalVolumes),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    bookshelfSyncTimeText(list.lastSyncedAt, System.currentTimeMillis()),
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+    if (previewOpen && coverUrl != null) {
+        Dialog(
+            onDismissRequest = { previewOpen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Box(
+                Modifier.fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.85f))
+                    .clickable { previewOpen = false }
+                    .padding(16.dp),
+            ) {
+                AsyncImage(
+                    coverUrl,
+                    title,
+                    modifier = Modifier.fillMaxSize().align(Alignment.Center),
+                    contentScale = ContentScale.Fit,
+                )
+                Surface(
+                    modifier = Modifier.align(Alignment.TopEnd),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = colors.surfaceContainer,
+                ) {
+                    IconButton(onClick = { previewOpen = false }) {
+                        Icon(Icons.Rounded.Close, stringResource(R.string.action_dismiss))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun BookshelfBangumiSummary(bangumi: BangumiSubjectBinding) {
+    var expanded by rememberSaveable(bangumi.subjectId) { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        if (bangumi.summary.isNotBlank()) {
+            var overflows by remember(bangumi.summary) { mutableStateOf(false) }
+            val toggleLabel = stringResource(
+                if (expanded) R.string.bookshelf_collapse_summary else R.string.bookshelf_expand_summary,
+            )
+            val summaryModifier = if (overflows || expanded) {
+                Modifier.clickable(role = Role.Button, onClickLabel = toggleLabel) { expanded = !expanded }
+            } else {
+                Modifier
+            }
+            Column(Modifier.fillMaxWidth().then(summaryModifier)) {
+                Text(
+                    bangumi.summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                    maxLines = if (expanded) Int.MAX_VALUE else 3,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { if (!expanded) overflows = it.hasVisualOverflow },
+                )
+                if (overflows || expanded) {
+                    Icon(
+                        if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.align(Alignment.End).size(20.dp),
+                        tint = colors.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        if (bangumi.tags.isNotEmpty()) {
+            FlowRow(
+                modifier = Modifier.padding(top = if (bangumi.summary.isNotBlank()) 8.dp else 0.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                bangumi.tags.forEach { tag ->
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = colors.secondaryContainer,
+                        contentColor = colors.onSecondaryContainer,
+                    ) {
+                        Text(
+                            tag,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,17 +1,50 @@
 package com.yamibo.pocket300
 
 import android.app.Application
+import android.widget.Toast
 import com.yamibo.pocket300.api.YamiboApi
 import com.yamibo.pocket300.api.YamiboClient
 import com.yamibo.pocket300.api.YamiboWafGate
+import com.yamibo.pocket300.data.BangumiAuthStore
+import com.yamibo.pocket300.data.BangumiSession
 import com.yamibo.pocket300.data.download.ThreadDownloadManager
 import com.yamibo.pocket300.logging.AppLogger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 
 class Pocket300Application : Application() {
+    internal val bangumiSession by lazy { BangumiSession(BangumiAuthStore(this)) }
+    private val bangumiOAuthCallbacks = Channel<String>(Channel.BUFFERED)
+
+    internal fun dispatchBangumiOAuthCallback(uri: String) {
+        bangumiOAuthCallbacks.trySend(uri)
+    }
+
+    private fun observeBangumiOAuthCallbacks() {
+        CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
+            for (uri in bangumiOAuthCallbacks) {
+                val success = try {
+                    bangumiSession.finishOAuth(uri)
+                } catch (failure: CancellationException) {
+                    throw failure
+                } catch (_: Exception) {
+                    false
+                }
+                val message = if (success) R.string.bangumi_sign_in_success else R.string.bangumi_sign_in_failed
+                Toast.makeText(this@Pocket300Application, message, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         AppLogger.initialize(BuildConfig.DEBUG)
         ThreadDownloadManager.getInstance(this)
+        observeBangumiOAuthCallbacks()
         AppLogger.info(TAG) { "Application process started" }
     }
 

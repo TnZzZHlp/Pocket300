@@ -81,6 +81,7 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
             "CREATE INDEX custom_list_threads_list_id ON custom_list_threads(list_id, thread_id DESC)",
         )
         createAutoDownloadsTable(database)
+        database.createBangumiTable()
     }
 
     override fun onUpgrade(database: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -105,6 +106,7 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
             createAutoDownloadsTable(database)
         }
         if (oldVersion < 5) addThreadAuthorColumns(database, "custom_list_threads")
+        if (oldVersion < 6) database.createBangumiTable()
     }
 
     fun createList(
@@ -116,19 +118,39 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         autoDownloadNewThreads: Boolean = DEFAULT_CUSTOM_LIST_AUTO_DOWNLOAD_NEW_THREADS,
         autoDeleteAfterImageReading: Boolean =
             DEFAULT_CUSTOM_LIST_AUTO_DELETE_AFTER_IMAGE_READING,
-    ): Long {
-        val values = listValues(
-            name = name,
-            keywords = keywords,
-            searchType = searchType,
-            updatedAt = now,
-            autoRefreshIntervalHours = autoRefreshIntervalHours,
-            autoDownloadNewThreads = autoDownloadNewThreads,
-            autoDeleteAfterImageReading = autoDeleteAfterImageReading,
-        ).apply {
-            put("created_at", now)
+    ): Long = saveList(
+        null, name, keywords, searchType, autoRefreshIntervalHours, autoDownloadNewThreads,
+        autoDeleteAfterImageReading, bangumi = null, now = now,
+    )
+
+    internal fun saveList(
+        listId: Long?,
+        name: String,
+        keywords: List<String>,
+        searchType: YamiboThreadSearchType,
+        autoRefreshIntervalHours: Int,
+        autoDownloadNewThreads: Boolean,
+        autoDeleteAfterImageReading: Boolean,
+        bangumi: BangumiSubjectBinding?,
+        now: Long = System.currentTimeMillis(),
+    ): Long = writableDatabase.transaction {
+        val id = if (listId == null) {
+            val values = listValues(
+                name, keywords, searchType, now, autoRefreshIntervalHours, autoDownloadNewThreads,
+                autoDeleteAfterImageReading,
+            ).apply { put("created_at", now) }
+            insertOrThrow("custom_lists", null, values)
+        } else {
+            updateList(
+                listId, name, keywords, searchType, now, autoRefreshIntervalHours,
+                autoDownloadNewThreads, autoDeleteAfterImageReading,
+            )
+            listId
         }
-        return writableDatabase.insertOrThrow("custom_lists", null, values).also { id ->
+        if (bangumi != null) upsertBangumiBinding(id, bangumi) else deleteBangumiBinding(id)
+        id
+    }.also { id ->
+        if (listId == null) {
             refreshListCount()
             AppLogger.info(TAG) { "Created custom list $id" }
         }
@@ -184,15 +206,7 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
     }
 
     fun getLists(): List<CustomThreadList> = readableDatabase.rawQuery(
-        """
-        SELECT l.id, l.name, l.keywords, l.search_type, l.created_at, l.updated_at, l.last_synced_at,
-               l.auto_refresh_interval_hours,
-               (SELECT COUNT(*) FROM custom_list_threads t WHERE t.list_id = l.id),
-               (SELECT COUNT(*) FROM custom_list_exclusions e WHERE e.list_id = l.id),
-               l.auto_download_new_threads, l.auto_delete_after_image_reading
-        FROM custom_lists l
-        ORDER BY l.updated_at DESC, l.id DESC
-        """.trimIndent(),
+        "$LIST_SELECT ORDER BY l.updated_at DESC, l.id DESC",
         null,
     ).use { cursor ->
         buildList {
@@ -201,17 +215,37 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
     }
 
     fun getList(id: Long): CustomThreadList? = readableDatabase.rawQuery(
-        """
-        SELECT l.id, l.name, l.keywords, l.search_type, l.created_at, l.updated_at, l.last_synced_at,
-               l.auto_refresh_interval_hours,
-               (SELECT COUNT(*) FROM custom_list_threads t WHERE t.list_id = l.id),
-               (SELECT COUNT(*) FROM custom_list_exclusions e WHERE e.list_id = l.id),
-               l.auto_download_new_threads, l.auto_delete_after_image_reading
-        FROM custom_lists l
-        WHERE l.id = ?
-        """.trimIndent(),
+        "$LIST_SELECT WHERE l.id = ?",
         arrayOf(id.toString()),
     ).use { cursor -> if (cursor.moveToFirst()) cursor.toCustomList() else null }
+
+    fun upsertBangumiBinding(listId: Long, binding: BangumiSubjectBinding) {
+        writableDatabase.insertWithOnConflict(
+            BANGUMI_TABLE, null, binding.toContentValues(listId), SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    fun deleteBangumiBinding(listId: Long) {
+        writableDatabase.delete(BANGUMI_TABLE, "list_id = ?", arrayOf(listId.toString()))
+    }
+
+    fun updateBangumiCollectionState(
+        listId: Long,
+        collectionType: Int?,
+        epStatus: Int?,
+        volStatus: Int?,
+        userRate: Int?,
+        collectionSyncedAt: Long?,
+        expectedSubjectId: Int? = null,
+    ) {
+        writableDatabase.update(
+            BANGUMI_TABLE,
+            bangumiCollectionValues(collectionType, epStatus, volStatus, userRate, collectionSyncedAt),
+            if (expectedSubjectId == null) "list_id = ?" else "list_id = ? AND subject_id = ?",
+            if (expectedSubjectId == null) arrayOf(listId.toString())
+            else arrayOf(listId.toString(), expectedSubjectId.toString()),
+        )
+    }
 
     fun getThreads(listId: Long): List<CustomListThread> = readableDatabase.query(
         "custom_list_threads",
@@ -514,12 +548,25 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
             ?: DEFAULT_CUSTOM_LIST_AUTO_REFRESH_INTERVAL_HOURS,
         autoDownloadNewThreads = getInt(10) != 0,
         autoDeleteAfterImageReading = getInt(11) != 0,
+        bangumi = toBangumiBinding(),
     )
 
     companion object {
         private const val TAG = "CustomListDatabase"
         private const val DATABASE_NAME = "custom_lists.db"
-        private const val DATABASE_VERSION = 5
+        private const val DATABASE_VERSION = 6
+        private val LIST_SELECT = """
+            SELECT l.id, l.name, l.keywords, l.search_type, l.created_at, l.updated_at, l.last_synced_at,
+                   l.auto_refresh_interval_hours,
+                   (SELECT COUNT(*) FROM custom_list_threads t WHERE t.list_id = l.id),
+                   (SELECT COUNT(*) FROM custom_list_exclusions e WHERE e.list_id = l.id),
+                   l.auto_download_new_threads, l.auto_delete_after_image_reading,
+                   b.name AS bangumi_name, b.subject_id, b.subject_type, b.name_cn, b.cover_url,
+                   b.summary, b.score, b.rank, b.total_eps, b.total_volumes, b.tags_json, b.aliases_json,
+                   b.collection_type, b.ep_status, b.vol_status, b.user_rate, b.metadata_updated_at,
+                   b.collection_synced_at
+            FROM custom_lists l LEFT JOIN $BANGUMI_TABLE b ON b.list_id = l.id
+        """.trimIndent()
         private val THREAD_COLUMNS = arrayOf(
             "list_id", "thread_id", "forum_id", "forum_name", "subject", "author_name",
             "created_at_text", "excerpt", "reply_count", "view_count", "web_url",
