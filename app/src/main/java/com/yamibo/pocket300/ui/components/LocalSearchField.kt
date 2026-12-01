@@ -31,12 +31,13 @@ internal fun LocalSearchField(
     label: String,
     onQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    autoFocus: Boolean = true,
 ) {
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
+    LaunchedEffect(autoFocus) {
+        if (autoFocus) focusRequester.requestFocus()
     }
 
     OutlinedTextField(

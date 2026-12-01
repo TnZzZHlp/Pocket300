@@ -235,6 +235,7 @@ internal fun EmptyState(
     icon: ImageVector = Icons.Rounded.Inbox,
     onRetry: (() -> Unit)? = null,
     actionLabel: String = stringResource(R.string.action_retry),
+    secondaryAction: @Composable () -> Unit = {},
 ) = Box(
     modifier.fillMaxSize().padding(PocketSpacing.section),
     contentAlignment = Alignment.Center,
@@ -267,6 +268,7 @@ internal fun EmptyState(
                 Text(actionLabel)
             }
         }
+        secondaryAction()
     }
 }
 
@@ -278,6 +280,7 @@ internal fun ScrollableEmptyState(
     icon: ImageVector = Icons.Rounded.Inbox,
     onRetry: (() -> Unit)? = null,
     actionLabel: String = stringResource(R.string.action_retry),
+    secondaryAction: @Composable () -> Unit = {},
 ) = BoxWithConstraints(modifier.fillMaxSize()) {
     val minimumHeight = maxHeight
     LazyColumn(Modifier.fillMaxSize()) {
@@ -289,6 +292,7 @@ internal fun ScrollableEmptyState(
                 icon = icon,
                 onRetry = onRetry,
                 actionLabel = actionLabel,
+                secondaryAction = secondaryAction,
             )
         }
     }
