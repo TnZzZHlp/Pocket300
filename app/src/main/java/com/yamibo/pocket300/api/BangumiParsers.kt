@@ -5,7 +5,14 @@ import org.json.JSONException
 import org.json.JSONObject
 
 internal fun parseBangumiSubjectSearch(json: String): List<BangumiSubjectSearchItem> =
-    JSONObject(json).optJSONArray("data").objects().mapNotNull { subject ->
+    parseBangumiSubjectSearchPage(json).data
+
+internal fun parseBangumiSubjectSearchPage(json: String): BangumiSubjectSearchPage {
+    val body = JSONObject(json)
+    val entries = body.optJSONArray("data")
+    val entriesRead = entries?.length() ?: 0
+    val offset = body.nonNegativeInt("offset") ?: 0
+    val data = entries.objects().mapNotNull { subject ->
         val id = subject.positiveInt("id") ?: return@mapNotNull null
         BangumiSubjectSearchItem(
             id = id,
@@ -23,6 +30,15 @@ internal fun parseBangumiSubjectSearch(json: String): List<BangumiSubjectSearchI
             date = subject.text("date"),
         )
     }.toList()
+    val endOffset = (offset.toLong() + entriesRead).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    return BangumiSubjectSearchPage(
+        total = body.nonNegativeInt("total") ?: endOffset,
+        limit = body.positiveInt("limit") ?: entriesRead,
+        offset = offset,
+        data = data,
+        entriesRead = entriesRead,
+    )
+}
 
 internal fun parseBangumiSubjectDetail(json: String): BangumiSubjectDetail {
     val subject = JSONObject(json)
@@ -73,6 +89,8 @@ internal fun JSONArray?.objects(): Sequence<JSONObject> =
 
 internal fun JSONObject.text(key: String): String? =
     (opt(key) as? String)?.trim()?.takeIf(String::isNotEmpty)
+
+internal fun JSONObject.nonNegativeInt(key: String): Int? = optInt(key, -1).takeIf { it >= 0 }
 
 internal fun JSONObject.positiveInt(key: String): Int? = optInt(key).takeIf { it > 0 }
 

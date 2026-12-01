@@ -2,45 +2,67 @@ package com.yamibo.pocket300.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Deselect
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.yamibo.pocket300.R
-import com.yamibo.pocket300.api.BangumiCollectionItem
 
-private val collectionFilters = listOf(
-    3 to R.string.bookshelf_bangumi_in_progress,
-    1 to R.string.bookshelf_bangumi_wish,
-    2 to R.string.bookshelf_bangumi_completed,
-    4 to R.string.bookshelf_bangumi_on_hold,
-    5 to R.string.bookshelf_bangumi_dropped,
-    null to R.string.bangumi_filter_all,
-)
+private val collectionFilters: List<Pair<Int?, Int>> = listOf(3, 1, 2, 4, 5).map {
+    it to checkNotNull(bangumiCollectionStatusLabel(it))
+} + (null to R.string.bangumi_filter_all)
 
 private val subjectFilters = listOf(
     1 to R.string.bangumi_import_book,
@@ -48,86 +70,202 @@ private val subjectFilters = listOf(
     null to R.string.bangumi_filter_all,
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun BangumiImportFilters(
-    subjectType: Int?,
-    collectionType: Int?,
+internal fun BangumiImportTopBar(
+    query: String,
+    myCollections: Boolean,
+    grid: Boolean,
     enabled: Boolean,
-    onSubjectTypeChange: (Int?) -> Unit,
-    onCollectionTypeChange: (Int?) -> Unit,
+    searchEnabled: Boolean,
+    canClear: Boolean,
+    onBack: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    onClear: () -> Unit,
+    onToggleLayout: () -> Unit,
 ) {
-    BangumiImportFilterRow(collectionFilters, collectionType, enabled, onCollectionTypeChange)
-    BangumiImportFilterRow(subjectFilters, subjectType, enabled, onSubjectTypeChange)
+    val focusManager = LocalFocusManager.current
+    val colors = MaterialTheme.colorScheme
+    val searchLabel = stringResource(
+        if (myCollections) R.string.bangumi_import_search_collections else R.string.bangumi_import_search_subjects,
+    )
+    TopAppBar(
+        navigationIcon = {
+            IconButton(onClick = onBack, enabled = enabled) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.action_back))
+            }
+        },
+        title = {
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = searchLabel },
+                enabled = searchEnabled,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+                cursorBrush = SolidColor(colors.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    onSearch()
+                    focusManager.clearFocus()
+                }),
+                decorationBox = { innerTextField ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .background(colors.surfaceContainerHigh, CircleShape).padding(start = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Search, null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+                        Box(Modifier.weight(1f).padding(end = if (canClear) 0.dp else 12.dp)) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    searchLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            innerTextField()
+                        }
+                        if (canClear) {
+                            IconButton(onClick = onClear, enabled = searchEnabled) {
+                                Icon(Icons.Rounded.Close, stringResource(R.string.bangumi_import_clear_search))
+                            }
+                        }
+                    }
+                },
+            )
+        },
+        actions = {
+            IconButton(onClick = onToggleLayout, enabled = enabled) {
+                Icon(
+                    if (grid) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
+                    stringResource(if (grid) R.string.bangumi_import_show_list else R.string.bangumi_import_show_grid),
+                )
+            }
+        },
+    )
 }
 
 @Composable
-private fun BangumiImportFilterRow(
-    options: List<Pair<Int?, Int>>,
-    selected: Int?,
+internal fun BangumiImportFilters(
+    myCollections: Boolean,
+    subjectType: Int?,
+    collectionType: Int?,
     enabled: Boolean,
-    onSelect: (Int?) -> Unit,
+    onMyCollectionsChange: (Boolean) -> Unit,
+    onSubjectTypeChange: (Int?) -> Unit,
+    onCollectionTypeChange: (Int?) -> Unit,
 ) {
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        items(options) { (value, label) ->
+        item(key = "source") {
             FilterChip(
-                selected = selected == value,
-                onClick = { onSelect(value) },
+                selected = myCollections,
+                onClick = { onMyCollectionsChange(!myCollections) },
                 enabled = enabled,
-                label = { Text(stringResource(label)) },
+                label = { Text(stringResource(R.string.bangumi_import_my_collections)) },
+                leadingIcon = { Icon(Icons.Rounded.FavoriteBorder, null, Modifier.size(18.dp)) },
             )
+        }
+        if (myCollections) {
+            item(key = "status") {
+                BangumiImportFilterMenu(collectionFilters, collectionType, enabled, onCollectionTypeChange)
+            }
+        }
+        item(key = "subject") {
+            BangumiImportFilterMenu(subjectFilters, subjectType, enabled, onSubjectTypeChange)
         }
     }
 }
 
 @Composable
-internal fun BangumiImportRow(
-    item: BangumiCollectionItem,
-    bound: Boolean,
-    selected: Boolean,
+private fun BangumiImportFilterMenu(
+    options: List<Pair<Int?, Int>>,
+    selected: Int?,
     enabled: Boolean,
-    onSelectedChange: (Boolean) -> Unit,
+    onSelect: (Int?) -> Unit,
 ) {
-    val subject = item.subject
-    val name = subject.nameCn.ifBlank { subject.name }
-    Row(
-        modifier = Modifier.fillMaxWidth()
-            .toggleable(selected, enabled = enabled, role = Role.Checkbox, onValueChange = onSelectedChange)
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        AsyncImage(
-            model = subject.coverUrl,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.size(width = 48.dp, height = 72.dp)
-                .clip(MaterialTheme.shapes.small)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        AssistChip(
+            onClick = { expanded = true },
+            enabled = enabled,
+            label = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(options.first { it.first == selected }.second))
+                    Icon(Icons.Rounded.ArrowDropDown, null, Modifier.size(18.dp))
+                }
+            },
         )
-        Column(Modifier.weight(1f)) {
-            Text(
-                name.ifBlank { stringResource(R.string.bangumi_untitled) },
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (subject.name.isNotBlank() && subject.name != name) BangumiSubjectMetadata(subject.name)
-            subject.score?.let { BangumiSubjectMetadata(stringResource(R.string.bangumi_score, it)) }
-            item.epStatus?.let {
-                val label = if (subject.type == 1) R.string.bangumi_import_read_episodes
-                    else R.string.bangumi_import_watched_episodes
-                BangumiSubjectMetadata(stringResource(label, it))
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (value, label) ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(label)) },
+                    onClick = {
+                        expanded = false
+                        onSelect(value)
+                    },
+                )
             }
-            if (subject.type == 1) {
-                item.volStatus?.let { BangumiSubjectMetadata(stringResource(R.string.bangumi_import_read_volumes, it)) }
-            }
-            if (bound) BangumiSubjectMetadata(stringResource(R.string.bangumi_import_already_bound))
         }
-        Checkbox(checked = selected, enabled = enabled, onCheckedChange = null)
+    }
+}
+
+@Composable
+internal fun BangumiImportSignIn(onOpenSettings: () -> Unit) {
+    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(stringResource(R.string.bangumi_import_sign_in_required), textAlign = TextAlign.Center)
+                Button(onClick = onOpenSettings) {
+                    Text(stringResource(R.string.bangumi_import_open_settings))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BangumiImportPageFooter(
+    loading: Boolean,
+    failed: Boolean,
+    empty: Boolean,
+    hasNextPage: Boolean,
+    enabled: Boolean,
+    onRetry: () -> Unit,
+    onLoadMore: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        when {
+            loading -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp))
+            failed -> {
+                Text(stringResource(R.string.bangumi_import_load_failed))
+                TextButton(onClick = onRetry, enabled = enabled) { Text(stringResource(R.string.action_retry)) }
+            }
+            else -> {
+                if (empty) Text(stringResource(R.string.bangumi_no_results))
+                if (hasNextPage) {
+                    TextButton(onClick = onLoadMore, enabled = enabled) {
+                        Text(stringResource(R.string.bangumi_import_load_more))
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -141,42 +279,49 @@ internal fun BangumiImportActions(
     canSelectVisible: Boolean,
     allVisibleSelected: Boolean,
     onSelectVisible: () -> Unit,
+    onClearSelection: () -> Unit,
     progress: BangumiImportProgress?,
     onImport: () -> Unit,
 ) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             if (progress != null) {
-                Text(stringResource(R.string.bangumi_import_progress, progress.completed, progress.total))
+                Text(
+                    stringResource(R.string.bangumi_import_progress, progress.completed, progress.total),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 LinearProgressIndicator(
                     progress = { progress.completed.toFloat() / progress.total },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    modifier = Modifier.weight(1f).padding(start = 12.dp),
                 )
             } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth().toggleable(
-                        includeAliases, role = Role.Checkbox, onValueChange = onIncludeAliasesChange,
-                    ).padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Checkbox(checked = includeAliases, onCheckedChange = null)
-                    Text(stringResource(R.string.bangumi_import_include_aliases))
+                IconButton(onClick = onClearSelection, enabled = selectedCount > 0) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.bangumi_import_clear_selection))
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onSelectVisible, enabled = canSelectVisible) {
-                        Text(stringResource(
+                IconButton(onClick = onSelectVisible, enabled = canSelectVisible) {
+                    Icon(
+                        if (allVisibleSelected) Icons.Rounded.Deselect else Icons.Rounded.SelectAll,
+                        stringResource(
                             if (allVisibleSelected) R.string.bangumi_import_clear_visible
                             else R.string.bangumi_import_select_visible,
-                        ))
-                    }
-                    Button(onImport, enabled = selectedCount > 0) {
-                        Text(stringResource(R.string.bangumi_import_selected, selectedCount))
-                    }
+                        ),
+                    )
+                }
+                FilterChip(
+                    selected = includeAliases,
+                    onClick = { onIncludeAliasesChange(!includeAliases) },
+                    label = {
+                        Text(stringResource(R.string.bangumi_import_include_aliases), maxLines = 1)
+                    },
+                )
+                Spacer(Modifier.weight(1f))
+                Button(onClick = onImport, enabled = selectedCount > 0) {
+                    Text(stringResource(R.string.bangumi_import_selected, selectedCount), maxLines = 1)
                 }
             }
         }
