@@ -1,6 +1,5 @@
 package com.yamibo.pocket300.ui.screens
 
-import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,8 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,10 +40,8 @@ internal fun BookshelfDetailActions(
     onRefresh: () -> Unit,
     onDownload: () -> Unit,
     onEdit: () -> Unit,
+    onTrackBangumi: () -> Unit,
 ) {
-    val uriHandler = LocalUriHandler.current
-    val context = LocalContext.current
-    val browserError = stringResource(R.string.bookshelf_open_bangumi_failed)
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         BookshelfAction(
             Modifier.weight(1f),
@@ -61,17 +56,7 @@ internal fun BookshelfDetailActions(
             R.string.bookshelf_bangumi,
             enabled = bangumi != null || canModify,
             subtitle = bangumiStatus(bangumi),
-            onClick = {
-                if (bangumi == null) {
-                    onEdit()
-                } else {
-                    try {
-                        uriHandler.openUri("https://bgm.tv/subject/${bangumi.subjectId}")
-                    } catch (_: IllegalArgumentException) {
-                        Toast.makeText(context, browserError, Toast.LENGTH_SHORT).show()
-                    }
-                }
-            },
+            onClick = if (bangumi == null) onEdit else onTrackBangumi,
         )
         BookshelfAction(
             Modifier.weight(1f),
@@ -131,19 +116,25 @@ private fun BookshelfAction(
 @Composable
 private fun bangumiStatus(bangumi: BangumiSubjectBinding?): String {
     if (bangumi == null) return stringResource(R.string.bookshelf_bangumi_unbound)
-    val status = when (bangumi.collectionType) {
-        1 -> R.string.bookshelf_bangumi_wish
-        2 -> R.string.bookshelf_bangumi_completed
-        3 -> R.string.bookshelf_bangumi_in_progress
-        4 -> R.string.bookshelf_bangumi_on_hold
-        5 -> R.string.bookshelf_bangumi_dropped
-        else -> null
-    }
+    val status = bangumiCollectionStatusLabel(bangumi.collectionType)
+    val episodes = bangumi.epStatus
     return when {
+        status != null && episodes != null && episodes > 0 ->
+            stringResource(R.string.bookshelf_bangumi_status_with_progress, stringResource(status), episodes)
         status != null -> stringResource(status)
         bangumi.score != null -> stringResource(R.string.bangumi_score, bangumi.score)
         else -> stringResource(R.string.bookshelf_bangumi_bound)
     }
+}
+
+@StringRes
+internal fun bangumiCollectionStatusLabel(type: Int?): Int? = when (type) {
+    1 -> R.string.bookshelf_bangumi_wish
+    2 -> R.string.bookshelf_bangumi_completed
+    3 -> R.string.bookshelf_bangumi_in_progress
+    4 -> R.string.bookshelf_bangumi_on_hold
+    5 -> R.string.bookshelf_bangumi_dropped
+    else -> null
 }
 
 @Composable

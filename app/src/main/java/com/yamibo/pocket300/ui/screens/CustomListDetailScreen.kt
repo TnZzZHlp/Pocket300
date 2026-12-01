@@ -65,9 +65,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.yamibo.pocket300.Pocket300Application
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.YamiboPostAuthor
 import com.yamibo.pocket300.api.GetThreadPostsInput
+import com.yamibo.pocket300.data.BangumiTrackingRepository
 import com.yamibo.pocket300.data.CustomListAutoDownloadCoordinator
 import com.yamibo.pocket300.data.CustomListDatabase
 import com.yamibo.pocket300.data.CustomListRefreshEvents
@@ -107,6 +109,7 @@ internal fun CustomListDetailScreen(
     openDownloadDialog: Boolean = false,
     onBack: () -> Unit,
     onEdit: () -> Unit,
+    onOpenSettings: () -> Unit,
     onThread: (CustomListThread) -> Unit,
 ) {
     val context = LocalContext.current
@@ -149,6 +152,7 @@ internal fun CustomListDetailScreen(
     var downloadDialogOpen by rememberSaveable(listId) {
         mutableStateOf(openDownloadDialog && canSyncAndEdit)
     }
+    var bangumiSheetOpen by rememberSaveable(listId) { mutableStateOf(false) }
     var selectionMode by remember(listId) { mutableStateOf(false) }
     var selectedThreadIds by remember(listId) { mutableStateOf(emptySet<Int>()) }
     var selectionActionsMenuExpanded by remember(listId) { mutableStateOf(false) }
@@ -194,6 +198,24 @@ internal fun CustomListDetailScreen(
                 loading = false
             }
         }
+    }
+
+    val binding = list?.bangumi
+    if (bangumiSheetOpen && binding != null) {
+        val session = (context.applicationContext as Pocket300Application).bangumiSession
+        val trackingRepository = remember(session, database) { BangumiTrackingRepository(session, database) }
+        BangumiTrackingSheet(
+            listId = listId,
+            binding = binding,
+            session = session,
+            repository = trackingRepository,
+            onCollectionChanged = { loadLocal() },
+            onOpenSettings = {
+                bangumiSheetOpen = false
+                onOpenSettings()
+            },
+            onDismiss = { bangumiSheetOpen = false },
+        )
     }
 
     suspend fun performSync(
@@ -734,6 +756,7 @@ internal fun CustomListDetailScreen(
                             onRefresh = { scope.launch { sync(target) } },
                             onDownload = { downloadDialogOpen = true },
                             onEdit = onEdit,
+                            onTrackBangumi = { bangumiSheetOpen = true },
                         )
                     }
                     target.bangumi

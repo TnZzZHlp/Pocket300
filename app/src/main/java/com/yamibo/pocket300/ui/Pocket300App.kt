@@ -303,6 +303,7 @@ fun Pocket300App() {
                     openDownloadDialog = backStack.arguments?.getBoolean("download") == true,
                     onBack = navController::navigateUp,
                     onEdit = { navController.navigate("custom-list/$listId/edit") },
+                    onOpenSettings = { navController.navigate("settings") },
                     onThread = { openThread(it.threadId, "thread/${it.threadId}") },
                 )
             }

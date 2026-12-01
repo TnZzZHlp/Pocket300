@@ -236,12 +236,14 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         volStatus: Int?,
         userRate: Int?,
         collectionSyncedAt: Long?,
+        expectedSubjectId: Int? = null,
     ) {
         writableDatabase.update(
             BANGUMI_TABLE,
             bangumiCollectionValues(collectionType, epStatus, volStatus, userRate, collectionSyncedAt),
-            "list_id = ?",
-            arrayOf(listId.toString()),
+            if (expectedSubjectId == null) "list_id = ?" else "list_id = ? AND subject_id = ?",
+            if (expectedSubjectId == null) arrayOf(listId.toString())
+            else arrayOf(listId.toString(), expectedSubjectId.toString()),
         )
     }
 

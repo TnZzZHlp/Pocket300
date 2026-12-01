@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yamibo.pocket300.BuildConfig
+import com.yamibo.pocket300.Pocket300Application
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.ui.AppColorTheme
 import com.yamibo.pocket300.ui.ReaderPreferencesStore
@@ -170,6 +171,7 @@ internal fun SettingsScreen(
                         )
                     }
                 }
+                BangumiAccountCard((context.applicationContext as Pocket300Application).bangumiSession)
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.large,
