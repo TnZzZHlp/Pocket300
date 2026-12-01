@@ -14,8 +14,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material3.HorizontalDivider
@@ -81,7 +81,7 @@ private data class Tab(val route: String, @param:StringRes val label: Int, val i
 
 private val tabs = listOf(
     Tab("home", R.string.tab_forum, Icons.Rounded.Forum),
-    Tab("list", R.string.tab_list, Icons.AutoMirrored.Rounded.List),
+    Tab("list", R.string.tab_list, Icons.Rounded.CollectionsBookmark),
     Tab("favorites", R.string.tab_favorites, Icons.Rounded.Favorite),
     Tab("profile", R.string.tab_profile, Icons.Rounded.AccountCircle),
 )
@@ -268,6 +268,7 @@ fun Pocket300App() {
                     canModifyAndSync = isAuthenticated,
                     onCreate = { navController.navigate("custom-list/new") },
                     onEdit = { navController.navigate("custom-list/$it/edit") },
+                    onDownload = { navController.navigate("custom-list/$it?download=true") },
                     onOpen = { navController.navigate("custom-list/$it") },
                 )
             }
@@ -284,8 +285,14 @@ fun Pocket300App() {
                 )
             }
             composable(
-                route = "custom-list/{listId}",
-                arguments = listOf(navArgument("listId") { type = NavType.LongType }),
+                route = "custom-list/{listId}?download={download}",
+                arguments = listOf(
+                    navArgument("listId") { type = NavType.LongType },
+                    navArgument("download") {
+                        type = NavType.BoolType
+                        defaultValue = false
+                    },
+                ),
             ) { backStack ->
                 val listId = backStack.arguments?.getLong("listId") ?: return@composable
                 CustomListDetailScreen(
@@ -293,6 +300,7 @@ fun Pocket300App() {
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = this,
                     canSyncAndEdit = isAuthenticated,
+                    openDownloadDialog = backStack.arguments?.getBoolean("download") == true,
                     onBack = navController::navigateUp,
                     onEdit = { navController.navigate("custom-list/$listId/edit") },
                     onThread = { openThread(it.threadId, "thread/${it.threadId}") },

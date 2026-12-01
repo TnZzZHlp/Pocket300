@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,7 +27,7 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MarkAsUnread
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
@@ -89,7 +90,6 @@ import com.yamibo.pocket300.ui.components.ThreadCardContent
 import com.yamibo.pocket300.ui.components.ThreadListLoadingSkeleton
 import com.yamibo.pocket300.ui.components.threadCardBorder
 import com.yamibo.pocket300.ui.components.threadCardColors
-import com.yamibo.pocket300.ui.theme.PocketSpacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
@@ -97,13 +97,14 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun CustomListDetailScreen(
     listId: Long,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     canSyncAndEdit: Boolean = true,
+    openDownloadDialog: Boolean = false,
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onThread: (CustomListThread) -> Unit,
@@ -145,6 +146,9 @@ internal fun CustomListDetailScreen(
     var error by remember(listId) { mutableStateOf<String?>(null) }
     var pendingExcludeThread by remember(listId) { mutableStateOf<CustomListThread?>(null) }
     var refreshMenuExpanded by remember(listId) { mutableStateOf(false) }
+    var downloadDialogOpen by rememberSaveable(listId) {
+        mutableStateOf(openDownloadDialog && canSyncAndEdit)
+    }
     var selectionMode by remember(listId) { mutableStateOf(false) }
     var selectedThreadIds by remember(listId) { mutableStateOf(emptySet<Int>()) }
     var selectionActionsMenuExpanded by remember(listId) { mutableStateOf(false) }
@@ -236,18 +240,21 @@ internal fun CustomListDetailScreen(
         selectedThreadIds = selectedThreadIds + threadId
     }
 
-    fun markSelectedRead() {
-        val targets = selectedThreads.filter { it.threadId !in histories }
+    fun markSelectedReadState(read: Boolean) {
+        val targets = selectedThreads.filter { (it.threadId in histories) != read }
         if (targets.isEmpty() || applyingSelectionAction) return
         applyingSelectionAction = true
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { historyDatabase.markRead(targets) }
+                withContext(Dispatchers.IO) {
+                    if (read) historyDatabase.markRead(targets)
+                    else historyDatabase.markUnread(targets.map(CustomListThread::threadId))
+                }
                 exitSelectionMode()
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
                 AppLogger.error(TAG, failure) {
-                    "Could not mark ${targets.size} selected custom-list threads as read"
+                    "Could not set read state ($read) for ${targets.size} selected custom-list threads"
                 }
                 error = failure.message ?: bulkActionFailedMessage
             } finally {
@@ -277,8 +284,7 @@ internal fun CustomListDetailScreen(
         }
     }
 
-    fun downloadSelected() {
-        val targets = selectedThreads
+    fun downloadThreads(targets: List<CustomListThread>, fromSelection: Boolean = false) {
         if (
             targets.isEmpty() ||
             applyingSelectionAction ||
@@ -344,9 +350,9 @@ internal fun CustomListDetailScreen(
                     if (result.failedCount > 0) Toast.LENGTH_LONG else Toast.LENGTH_SHORT,
                 ).show()
                 if (result.failedCount == 0) {
-                    exitSelectionMode()
+                    if (fromSelection) exitSelectionMode()
                 } else {
-                    selectedThreadIds = result.failedThreadIds
+                    if (fromSelection) selectedThreadIds = result.failedThreadIds
                     error = message
                 }
             } catch (failure: CancellationException) {
@@ -370,6 +376,7 @@ internal fun CustomListDetailScreen(
     LaunchedEffect(canSyncAndEdit) {
         if (!canSyncAndEdit) {
             refreshMenuExpanded = false
+            downloadDialogOpen = false
             pendingExcludeThread = null
             if (selectionMode && !applyingSelectionAction) exitSelectionMode()
         }
@@ -419,14 +426,14 @@ internal fun CustomListDetailScreen(
         title = if (selectionMode) {
             stringResource(R.string.custom_list_selected_count, selectedThreadIds.size)
         } else {
-            list?.name ?: stringResource(R.string.list_title)
+            list?.bookshelfTitle() ?: stringResource(R.string.list_title)
         },
         onBack = when {
             selectionMode && applyingSelectionAction -> null
             selectionMode -> ::exitSelectionMode
             else -> onBack
         },
-        onRefresh = if (selectionMode || !canSyncAndEdit) null else list?.let { target ->
+        onRefresh = if (selectionMode || applyingSelectionAction || !canSyncAndEdit) null else list?.let { target ->
             {
                 if (!syncing) {
                     syncing = true
@@ -462,7 +469,7 @@ internal fun CustomListDetailScreen(
                     enabled = downloadRepositoryReady &&
                         hasDownloadableSelectedThread &&
                         !applyingSelectionAction,
-                    onClick = ::downloadSelected,
+                    onClick = { downloadThreads(selectedThreads, fromSelection = true) },
                 ) {
                     val currentProgress = bulkDownloadProgress
                     if (currentProgress == null) {
@@ -512,7 +519,16 @@ internal fun CustomListDetailScreen(
                             enabled = selectedThreads.any { it.threadId !in histories },
                             onClick = {
                                 selectionActionsMenuExpanded = false
-                                markSelectedRead()
+                                markSelectedReadState(read = true)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.custom_list_mark_selected_unread)) },
+                            leadingIcon = { Icon(Icons.Rounded.MarkAsUnread, contentDescription = null) },
+                            enabled = selectedThreads.any { it.threadId in histories },
+                            onClick = {
+                                selectionActionsMenuExpanded = false
+                                markSelectedReadState(read = false)
                             },
                         )
                         DropdownMenuItem(
@@ -550,18 +566,9 @@ internal fun CustomListDetailScreen(
                     }
                 }
                 if (canSyncAndEdit) {
-                    IconButton(
-                        enabled = list != null,
-                        onClick = onEdit,
-                    ) {
-                        Icon(
-                            Icons.Rounded.Edit,
-                            contentDescription = stringResource(R.string.custom_list_edit),
-                        )
-                    }
                     Box {
                         IconButton(
-                            enabled = !syncing && list != null,
+                            enabled = list != null && !applyingSelectionAction,
                             onClick = { refreshMenuExpanded = true },
                         ) {
                             Icon(
@@ -583,6 +590,7 @@ internal fun CustomListDetailScreen(
                             )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.custom_list_full_refresh)) },
+                                enabled = !syncing,
                                 onClick = {
                                     refreshMenuExpanded = false
                                     scope.launch {
@@ -686,79 +694,116 @@ internal fun CustomListDetailScreen(
                         }
                     }
                 }
-                if (threads.isEmpty() && !syncing) {
-                    EmptyState(
-                        stringResource(R.string.custom_list_no_threads),
-                        stringResource(R.string.custom_list_no_threads_message),
-                        Modifier.weight(1f),
+                if (searchActive) {
+                    LocalSearchField(
+                        query = searchQuery,
+                        label = stringResource(R.string.custom_list_search_threads_hint),
+                        onQueryChange = { searchQuery = it },
                     )
-                } else {
-                    Column(Modifier.weight(1f)) {
-                        if (searchActive) {
-                            LocalSearchField(
-                                query = searchQuery,
-                                label = stringResource(R.string.custom_list_search_threads_hint),
-                                onQueryChange = { searchQuery = it },
-                            )
-                        }
-                        CustomListDisplayControls(
-                            readFilter = readFilter,
-                            onReadFilterChange = { readFilter = it },
-                            publicationOrder = publicationOrder,
-                            onPublicationOrderChange = { publicationOrder = it },
-                            counts = customListFilterCounts(threads, histories.keys),
+                }
+                if (!selectionMode) {
+                    bulkDownloadProgress?.let { downloadProgress ->
+                        Text(
+                            stringResource(
+                                R.string.custom_list_download_preparing_progress,
+                                downloadProgress.completedCount,
+                                downloadProgress.totalCount,
+                            ),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.bodySmall,
                         )
-                        if (displayedThreads.isEmpty() && !syncing) {
-                            val hasSearchQuery = searchActive && searchQuery.isNotBlank()
-                            EmptyState(
-                                stringResource(
-                                    if (hasSearchQuery) R.string.custom_list_search_empty_title
-                                    else R.string.custom_list_filter_empty_title,
-                                ),
-                                stringResource(
-                                    if (hasSearchQuery) R.string.custom_list_search_empty_message
-                                    else R.string.custom_list_filter_empty_message,
-                                ),
-                                Modifier.weight(1f),
-                            )
-                        } else {
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(bottom = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(0.dp),
-                            ) {
-                                items(
-                                    displayedThreads,
-                                    key = CustomListThread::threadId
-                                ) { thread ->
-                                    CustomListThreadCard(
-                                        thread = thread,
-                                        onClick = onThread,
-                                        selectionMode = selectionMode,
-                                        canModify = canSyncAndEdit,
-                                        selected = thread.threadId in selectedThreadIds,
-                                        onToggleSelection = {
-                                            toggleSelection(thread.threadId)
-                                        },
-                                        onStartSelection = {
-                                            startSelection(thread.threadId)
-                                        },
-                                        interactionEnabled = !applyingSelectionAction,
-                                        modifier = with(sharedTransitionScope) {
-                                            Modifier.sharedBounds(
-                                                rememberSharedContentState("thread-${thread.threadId}"),
-                                                animatedVisibilityScope,
-                                            )
-                                        },
-                                        onExclude = { pendingExcludeThread = thread },
-                                    )
-                                }
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+                val target = requireNotNull(list)
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    item(key = "bookshelf-header") {
+                        BookshelfDetailHeader(target)
+                    }
+                    item(key = "bookshelf-actions") {
+                        BookshelfDetailActions(
+                            bangumi = target.bangumi,
+                            canModify = canSyncAndEdit && !selectionMode && !applyingSelectionAction,
+                            canRefresh = canSyncAndEdit && !selectionMode && !syncing && !applyingSelectionAction,
+                            canDownload = canSyncAndEdit && !selectionMode && downloadRepositoryReady &&
+                                threads.isNotEmpty() && !applyingSelectionAction,
+                            onRefresh = { scope.launch { sync(target) } },
+                            onDownload = { downloadDialogOpen = true },
+                            onEdit = onEdit,
+                        )
+                    }
+                    target.bangumi
+                        ?.takeIf { it.summary.isNotBlank() || it.tags.isNotEmpty() }
+                        ?.let { bangumi ->
+                            item(key = "bookshelf-summary") { BookshelfBangumiSummary(bangumi) }
+                        }
+                    if (threads.isNotEmpty()) {
+                        stickyHeader(key = "bookshelf-thread-controls") {
+                            Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                                CustomListDisplayControls(
+                                    readFilter = readFilter,
+                                    onReadFilterChange = { readFilter = it },
+                                    publicationOrder = publicationOrder,
+                                    onPublicationOrderChange = { publicationOrder = it },
+                                    counts = customListFilterCounts(threads, histories.keys),
+                                )
                             }
                         }
                     }
+                    if (displayedThreads.isEmpty() && !syncing) {
+                        item(key = "bookshelf-empty") {
+                            val (title, message) = when {
+                                threads.isEmpty() ->
+                                    R.string.custom_list_no_threads to R.string.custom_list_no_threads_message
+                                searchActive && searchQuery.isNotBlank() ->
+                                    R.string.custom_list_search_empty_title to R.string.custom_list_search_empty_message
+                                else -> R.string.custom_list_filter_empty_title to R.string.custom_list_filter_empty_message
+                            }
+                            EmptyState(stringResource(title), stringResource(message))
+                        }
+                    }
+                    items(displayedThreads, key = CustomListThread::threadId) { thread ->
+                        CustomListThreadCard(
+                            thread = thread,
+                            onClick = onThread,
+                            selectionMode = selectionMode,
+                            canModify = canSyncAndEdit,
+                            selected = thread.threadId in selectedThreadIds,
+                            onToggleSelection = { toggleSelection(thread.threadId) },
+                            onStartSelection = { startSelection(thread.threadId) },
+                            interactionEnabled = !applyingSelectionAction,
+                            modifier = with(sharedTransitionScope) {
+                                Modifier.sharedBounds(
+                                    rememberSharedContentState("thread-${thread.threadId}"),
+                                    animatedVisibilityScope,
+                                )
+                            },
+                            onExclude = { pendingExcludeThread = thread },
+                        )
+                    }
                 }
             }
+        }
+        if (downloadDialogOpen && canSyncAndEdit && !loading && list != null) {
+            val unreadThreads = threads.filter { it.threadId !in histories }
+            BookshelfDownloadDialog(
+                unreadCount = unreadThreads.size,
+                totalCount = threads.size,
+                enabled = downloadRepositoryReady && !applyingSelectionAction,
+                onDownloadUnread = {
+                    downloadDialogOpen = false
+                    downloadThreads(unreadThreads)
+                },
+                onDownloadAll = {
+                    downloadDialogOpen = false
+                    downloadThreads(threads)
+                },
+                onDismiss = { downloadDialogOpen = false },
+            )
         }
         pendingExcludeThread?.let { target ->
             AlertDialog(

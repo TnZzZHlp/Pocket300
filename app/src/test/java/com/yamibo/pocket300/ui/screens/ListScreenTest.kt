@@ -2,6 +2,7 @@ package com.yamibo.pocket300.ui.screens
 
 import com.yamibo.pocket300.api.YamiboThreadSearchType
 import com.yamibo.pocket300.data.CustomThreadList
+import com.yamibo.pocket300.ui.CustomListOverviewSort
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
