@@ -122,14 +122,38 @@ class YamiboPostsApiTest {
     }
 
     @Test
-    fun parsesUploadedAttachmentIdAndImageUrl() {
-        val reply = "DISCUZUPLOAD|0|123|1|202607/08/image.jpg|0|photo.jpg|0"
+    fun parsesPerExtensionUploadLimitsAndSkipsDisallowedTypes() {
+        val variables = JSONObject(
+            """{"member_uid":"42","allowperm":{"uploadhash":"upload-token","allowupload":{"jpg":"2097152","png":-1,"gif":0,"WEBP":0}}}""",
+        )
+        assertEquals(
+            ReplyUploadPermission(
+                uid = 42,
+                hash = "upload-token",
+                allowedExtensions = mapOf("jpg" to 2_097_152L, "png" to null),
+            ),
+            parseReplyUploadPermission(variables),
+        )
+    }
+
+    @Test
+    fun rejectsWhenAllAllowUploadExtensionsAreZero() {
+        val variables = JSONObject(
+            """{"member_uid":"42","allowperm":{"uploadhash":"upload-token","allowupload":{"jpg":0,"png":"0"}}}""",
+        )
+        val error = assertThrows(ReplyImageException::class.java) { parseReplyUploadPermission(variables) }
+        assertEquals(ReplyImageFailure.Permission, error.failure)
+    }
+
+    @Test
+    fun parsesSuccessfulSimpleImageUploadWithLeadingImageFlag() {
+        val reply = "DISCUZUPLOAD|1|0|123|1|202607/08/image.jpg|photo.jpg|0"
         assertEquals(YamiboReplyImage(123, "$YAMIBO_ORIGIN/data/attachment/forum/202607/08/image.jpg"), parseReplyImageUpload(reply))
     }
 
     @Test
     fun preservesDiscuzUploadErrorCode() {
-        val error = assertThrows(ReplyImageException::class.java) { parseReplyImageUpload("DISCUZUPLOAD|7|0") }
+        val error = assertThrows(ReplyImageException::class.java) { parseReplyImageUpload("DISCUZUPLOAD|1|7|0|0|||0") }
         assertEquals(ReplyImageFailure.Rejected, error.failure)
         assertEquals("7", error.serverCode)
     }
@@ -137,7 +161,7 @@ class YamiboPostsApiTest {
     @Test
     fun rejectsUploadSuccessWithoutValidAttachmentPath() {
         val error = assertThrows(ReplyImageException::class.java) {
-            parseReplyImageUpload("DISCUZUPLOAD|0|123|1|../image.jpg|0|photo.jpg|0")
+            parseReplyImageUpload("DISCUZUPLOAD|1|0|123|1|../image.jpg|photo.jpg|0")
         }
         assertEquals(ReplyImageFailure.Response, error.failure)
     }

@@ -4,7 +4,12 @@ import org.json.JSONObject
 
 internal data class YamiboSmiley(val code: String, val imageUrl: String)
 internal data class YamiboReplyImage(val aid: Int, val imageUrl: String)
-internal data class ReplyUploadPermission(val uid: Int, val hash: String)
+internal data class ReplyUploadPermission(
+    val uid: Int,
+    val hash: String,
+    /** Lowercase extension -> max size in bytes (`null` = unlimited). Empty means server didn't specify a per-extension map. */
+    val allowedExtensions: Map<String, Long?> = emptyMap(),
+)
 
 internal enum class ReplyImageFailure { Permission, Response, Rejected }
 
@@ -27,9 +32,38 @@ internal fun parseSmileyGroups(variables: JSONObject?): List<List<YamiboSmiley>>
 internal fun parseReplyUploadPermission(variables: JSONObject?): ReplyUploadPermission {
     val uid = variables?.opt("member_uid")?.toString()?.toIntOrNull()?.takeIf { it > 0 }
     val permission = variables?.optJSONObject("allowperm")
-    val allowed = permission?.opt("allowupload")?.toString()?.lowercase()
+    val allowUploadValue = permission?.opt("allowupload")
     val hash = (permission?.opt("uploadhash") as? String)?.trim()?.takeIf(String::isNotEmpty)
-    if (uid == null || hash == null || allowed in setOf("0", "false", "", "null")) {
+    if (uid == null || hash == null) {
+        throw ReplyImageException(ReplyImageFailure.Permission)
+    }
+    if (allowUploadValue == null) {
+        return ReplyUploadPermission(uid, hash)
+    }
+    if (allowUploadValue === JSONObject.NULL) {
+        throw ReplyImageException(ReplyImageFailure.Permission)
+    }
+    if (allowUploadValue is JSONObject) {
+        val allowed = buildMap<String, Long?> {
+            val keys = allowUploadValue.keys()
+            while (keys.hasNext()) {
+                val rawKey = keys.next()
+                val ext = rawKey.trim().lowercase()
+                if (ext.isEmpty()) continue
+                val limit = allowUploadValue.opt(rawKey)?.toString()?.trim()?.toLongOrNull() ?: continue
+                when {
+                    limit < 0L -> put(ext, null)
+                    limit > 0L -> put(ext, limit)
+                }
+            }
+        }
+        if (allowed.isEmpty()) {
+            throw ReplyImageException(ReplyImageFailure.Permission)
+        }
+        return ReplyUploadPermission(uid, hash, allowed)
+    }
+    val allowedText = allowUploadValue.toString().lowercase()
+    if (allowedText in setOf("0", "false", "", "null")) {
         throw ReplyImageException(ReplyImageFailure.Permission)
     }
     return ReplyUploadPermission(uid, hash)
@@ -37,11 +71,13 @@ internal fun parseReplyUploadPermission(variables: JSONObject?): ReplyUploadPerm
 
 internal fun parseReplyImageUpload(body: String): YamiboReplyImage {
     val fields = body.trim().removePrefix("\uFEFF").split('|')
-    if (fields.firstOrNull() != "DISCUZUPLOAD") throw ReplyImageException(ReplyImageFailure.Response)
-    val code = fields.getOrNull(1)?.toIntOrNull() ?: throw ReplyImageException(ReplyImageFailure.Response)
+    if (fields.firstOrNull() != "DISCUZUPLOAD" || fields.getOrNull(1) != "1") {
+        throw ReplyImageException(ReplyImageFailure.Response)
+    }
+    val code = fields.getOrNull(2)?.toIntOrNull() ?: throw ReplyImageException(ReplyImageFailure.Response)
     if (code != 0) throw ReplyImageException(ReplyImageFailure.Rejected, code.toString())
-    val aid = fields.getOrNull(2)?.toIntOrNull()?.takeIf { it > 0 }
-    val path = replyMediaPath(fields.getOrNull(4))
+    val aid = fields.getOrNull(3)?.toIntOrNull()?.takeIf { it > 0 }
+    val path = replyMediaPath(fields.getOrNull(5))
     if (aid == null || path == null) throw ReplyImageException(ReplyImageFailure.Response)
     return YamiboReplyImage(aid, "$YAMIBO_ORIGIN/data/attachment/forum/$path")
 }

@@ -15,6 +15,13 @@ pre, blockquote { background: var(--panel); padding: 8px 12px; margin: 8px 0; wh
 blockquote { border-inline-start: 3px solid var(--accent); }
 img { max-width: 100%; height: auto; }
 .smiley { max-width: 4em; max-height: 2em; vertical-align: middle; }
+font[size="1"] { font-size: 10px; }
+font[size="2"] { font-size: 13px; }
+font[size="3"] { font-size: 16px; }
+font[size="4"] { font-size: 18px; }
+font[size="5"] { font-size: 24px; }
+font[size="6"] { font-size: 32px; }
+font[size="7"] { font-size: 48px; }
 </style>
 </head>
 <body>
@@ -45,12 +52,14 @@ function formatState() {
     const query = name => inEditor && document.queryCommandState(name);
     const value = name => inEditor ? document.queryCommandValue(name) : '';
     const alignment = inEditor ? getComputedStyle(element).textAlign : 'left';
+    const fontSizeNode = inEditor ? element.closest('font[size]') : null;
+    const detectedSize = Number(fontSizeNode?.getAttribute('size')) || Number(value('fontSize')) || 3;
     const state = JSON.stringify({
         bold: !!query('bold'), italic: !!query('italic'), underline: !!query('underline'),
         strike: !!query('strikeThrough'), quote: !!(inEditor && element.closest('blockquote')),
         list: query('insertOrderedList') ? 'ordered' : query('insertUnorderedList') ? 'unordered' : '',
         align: alignment.includes('center') ? 'center' : /right|end/.test(alignment) ? 'right' : 'left',
-        color: value('foreColor'), size: Number(value('fontSize')) || 3
+        color: value('foreColor'), size: detectedSize
     });
     if (state !== lastFormat && range) {
         lastFormat = state;
@@ -136,6 +145,24 @@ window.replyEditor = {
                 link.textContent = value;
                 document.execCommand('insertHTML', false, link.outerHTML);
             } else document.execCommand('createLink', false, value);
+        } else if (name === 'fontSize' && /^[1-7]$/.test(String(value))) {
+            const sizeStr = String(value);
+            const activeRange = currentRange();
+            if (activeRange && activeRange.collapsed) {
+                const font = document.createElement('font');
+                font.setAttribute('size', sizeStr);
+                const textNode = document.createTextNode('\u200B');
+                font.appendChild(textNode);
+                activeRange.insertNode(font);
+                const nextRange = document.createRange();
+                nextRange.setStart(textNode, 1);
+                nextRange.collapse(true);
+                selection.removeAllRanges();
+                selection.addRange(nextRange);
+                savedRange = nextRange.cloneRange();
+            } else {
+                document.execCommand('fontSize', false, sizeStr);
+            }
         } else if (commands.has(name)) {
             document.execCommand(name, false, value);
         }

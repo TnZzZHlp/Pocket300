@@ -30,6 +30,16 @@ private val smileyCode = Regex("""\{:[^{}:\s]+:\}""")
 private val hexColor = Regex("#[0-9a-fA-F]{6}")
 private val rgbColor = Regex("""rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)""", RegexOption.IGNORE_CASE)
 private val fontPixels = listOf(10, 13, 16, 18, 24, 32, 48)
+private val fontKeywords = mapOf(
+    "xx-small" to 1,
+    "x-small" to 1,
+    "small" to 2,
+    "medium" to 3,
+    "large" to 4,
+    "x-large" to 5,
+    "xx-large" to 6,
+    "xxx-large" to 7,
+)
 private val textAlignments = setOf("left", "center", "right")
 
 internal fun normalizedColor(color: String?): String? {
@@ -52,7 +62,7 @@ internal fun editorHttpUrl(value: String): String? = runCatching { URI(value) }.
 private fun bbcodeUrl(value: String): String? = editorHttpUrl(value)?.takeUnless { '[' in it || ']' in it }
 
 private fun EditorNode.hasContent(): Boolean = when (tag) {
-    "" -> value.isNotBlank()
+    "" -> value.replace("\u200b", "").isNotBlank()
     "img" -> attributes["data-aid"]?.toIntOrNull()?.let { it > 0 } == true ||
         attributes["data-smiley"]?.let(smileyCode::matches) == true || attributes["src"]?.let(::bbcodeUrl) != null
     else -> children.any(EditorNode::hasContent)
@@ -66,7 +76,7 @@ private fun StringBuilder.appendBbcode(node: EditorNode, inList: Boolean = false
     val tag = node.tag
     val attrs = node.attributes
     when (tag) {
-        "" -> { append(node.value.replace('\u00a0', ' ')); return }
+        "" -> { append(node.value.replace('\u00a0', ' ').replace("\u200b", "")); return }
         "br" -> { append('\n'); return }
         "img" -> {
             val aid = attrs["data-aid"]?.toIntOrNull()?.takeIf { it > 0 }
@@ -105,10 +115,12 @@ private fun StringBuilder.appendBbcode(node: EditorNode, inList: Boolean = false
         if (tag == "u" || "underline" in decoration) format("u")
         if (tag in setOf("s", "strike", "del") || "line-through" in decoration) format("s")
         normalizedColor(css["color"] ?: attrs["color"])?.let { format("color", it) }
-        val size = discuzSize(attrs["size"]) ?: css["font-size"]?.takeIf { it.endsWith("px") }
-            ?.removeSuffix("px")?.toIntOrNull()?.let { px ->
-                fontPixels.indices.minBy { kotlin.math.abs(fontPixels[it] - px) } + 1
-            }
+        val size = discuzSize(attrs["size"]) ?: css["font-size"]?.let { cssSize ->
+            fontKeywords[cssSize] ?: cssSize.takeIf { it.endsWith("px") }
+                ?.removeSuffix("px")?.toIntOrNull()?.let { px ->
+                    fontPixels.indices.minBy { kotlin.math.abs(fontPixels[it] - px) } + 1
+                }
+        }
         size?.let { format("size", it) }
         if (tag == "ul" || tag == "ol") format("list", if (tag == "ol") 1 else null)
     }

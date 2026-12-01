@@ -198,15 +198,18 @@ class YamiboPostsApi(private val client: YamiboClient) {
         parseSmileyGroups(response.variables)
     }
 
+    internal suspend fun getReplyUploadPermission(forumId: Int): ReplyUploadPermission {
+        require(forumId > 0)
+        val response = client.requestMobileApi(mapOf("module" to "checkpost", "fid" to forumId.toString()))
+        return parseReplyUploadPermission(response.variables)
+    }
+
     internal suspend fun uploadReplyImage(
-        forumId: Int,
+        permission: ReplyUploadPermission,
         bytes: ByteArray,
         filename: String,
         mediaType: String,
     ): YamiboReplyImage {
-        require(forumId > 0)
-        val response = client.requestMobileApi(mapOf("module" to "checkpost", "fid" to forumId.toString()))
-        val permission = parseReplyUploadPermission(response.variables)
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("uid", permission.uid.toString())
             .addFormDataPart("hash", permission.hash)
@@ -218,6 +221,18 @@ class YamiboPostsApi(private val client: YamiboClient) {
         )
         return parseReplyImageUpload(result)
     }
+
+    internal suspend fun uploadReplyImage(
+        forumId: Int,
+        bytes: ByteArray,
+        filename: String,
+        mediaType: String,
+    ): YamiboReplyImage = uploadReplyImage(
+        permission = getReplyUploadPermission(forumId),
+        bytes = bytes,
+        filename = filename,
+        mediaType = mediaType,
+    )
 
     suspend fun getThreadPosts(
         input: GetThreadPostsInput,

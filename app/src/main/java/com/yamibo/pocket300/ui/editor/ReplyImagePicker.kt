@@ -3,62 +3,134 @@ package com.yamibo.pocket300.ui.editor
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.ReplyImageException
 import com.yamibo.pocket300.api.ReplyImageFailure
+import com.yamibo.pocket300.api.ReplyUploadPermission
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import kotlin.math.roundToInt
 
 internal data class ReplyImageFile(val bytes: ByteArray, val filename: String, val mediaType: String)
 
-private const val MAX_UPLOAD_BYTES = 2 * 1024 * 1024
+internal data class PassthroughImageSpec(
+    val extension: String,
+    val mediaType: String,
+    val maxBytes: Int,
+)
+
+internal data class ConversionPlan(
+    val allowPng: Boolean,
+    val pngMaxBytes: Int,
+    val allowJpeg: Boolean,
+    val jpegMaxBytes: Int,
+)
+
+internal const val MAX_UPLOAD_BYTES = 2 * 1024 * 1024
 private const val MAX_DECODE_DIMENSION = 2048
 private const val MAX_ORIGINAL_DIMENSION = 4096
-private val imageExtensions = mapOf(
+
+private val defaultPassthroughExtensions = setOf("jpg", "jpeg", "png", "gif")
+private val mimeToExtension = mapOf(
     "image/jpeg" to "jpg",
+    "image/jpg" to "jpg",
     "image/png" to "png",
     "image/gif" to "gif",
     "image/webp" to "webp",
 )
 
-internal suspend fun readReplyImage(resolver: ContentResolver, uri: Uri): ReplyImageFile = withContext(Dispatchers.IO) {
+internal fun resolvePassthroughSpec(
+    mimeType: String?,
+    allowedExtensions: Map<String, Long?>,
+): PassthroughImageSpec? {
+    val normalizedMime = mimeType?.trim()?.lowercase() ?: return null
+    val extension = mimeToExtension[normalizedMime] ?: return null
+    val maxBytes = effectiveMaxBytesForExtension(extension, allowedExtensions) ?: return null
+    val canonicalMime = if (normalizedMime == "image/jpg") "image/jpeg" else normalizedMime
+    return PassthroughImageSpec(extension = extension, mediaType = canonicalMime, maxBytes = maxBytes)
+}
+
+internal fun resolveConversionPlan(allowedExtensions: Map<String, Long?>): ConversionPlan {
+    val jpegLimit = effectiveMaxBytesForExtension("jpg", allowedExtensions)
+    val pngLimit = effectiveMaxBytesForExtension("png", allowedExtensions)
+    return if (jpegLimit == null && pngLimit == null) {
+        ConversionPlan(
+            allowPng = false,
+            pngMaxBytes = MAX_UPLOAD_BYTES,
+            allowJpeg = true,
+            jpegMaxBytes = MAX_UPLOAD_BYTES,
+        )
+    } else {
+        ConversionPlan(
+            allowPng = pngLimit != null,
+            pngMaxBytes = pngLimit ?: MAX_UPLOAD_BYTES,
+            allowJpeg = jpegLimit != null,
+            jpegMaxBytes = jpegLimit ?: MAX_UPLOAD_BYTES,
+        )
+    }
+}
+
+private fun effectiveMaxBytesForExtension(
+    extension: String,
+    allowedExtensions: Map<String, Long?>,
+): Int? {
+    val candidates = if (extension == "jpg" || extension == "jpeg") {
+        listOf("jpg", "jpeg")
+    } else {
+        listOf(extension)
+    }
+    if (allowedExtensions.isEmpty()) {
+        return if (candidates.any { it in defaultPassthroughExtensions }) MAX_UPLOAD_BYTES else null
+    }
+    val matchedKey = candidates.firstOrNull { it in allowedExtensions } ?: return null
+    val serverLimit = allowedExtensions[matchedKey]
+    return when {
+        serverLimit == null -> MAX_UPLOAD_BYTES
+        serverLimit <= 0L -> null
+        else -> serverLimit.coerceAtMost(MAX_UPLOAD_BYTES.toLong()).toInt()
+    }
+}
+
+internal suspend fun readReplyImage(
+    resolver: ContentResolver,
+    uri: Uri,
+    permission: ReplyUploadPermission? = null,
+    forceJpeg: Boolean = false,
+): ReplyImageFile = withContext(Dispatchers.IO) {
+    val allowedExtensions = permission?.allowedExtensions.orEmpty()
     try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw UnreadableReplyImage()
-        val extension = imageExtensions[bounds.outMimeType]
-        if (extension != null && maxSide <= MAX_ORIGINAL_DIMENSION) {
-            val bytes = resolver.openInputStream(uri)?.use { stream ->
-                val output = ByteArrayOutputStream()
-                val buffer = ByteArray(16 * 1024)
-                var count = stream.read(buffer)
-                while (count > 0 && output.size() + count <= MAX_UPLOAD_BYTES) {
-                    output.write(buffer, 0, count)
-                    count = stream.read(buffer)
-                }
-                if (count < 0 && output.size() > 0) output.toByteArray() else null
+        val detectedMime = bounds.outMimeType ?: resolver.getType(uri)
+        val passthrough = if (forceJpeg) null else resolvePassthroughSpec(detectedMime, allowedExtensions)
+        if (passthrough != null && bounds.outWidth > 0 && bounds.outHeight > 0 && maxSide <= MAX_ORIGINAL_DIMENSION) {
+            val bytes = readBoundedBytes(resolver, uri, passthrough.maxBytes)
+            if (bytes != null) {
+                return@withContext ReplyImageFile(
+                    bytes = bytes,
+                    filename = "image.${passthrough.extension}",
+                    mediaType = passthrough.mediaType,
+                )
             }
-            if (bytes != null) return@withContext ReplyImageFile(bytes, "image.$extension", bounds.outMimeType)
         }
-        val sample = BitmapFactory.Options().apply {
-            inSampleSize = 1
-            while (maxSide / inSampleSize > MAX_DECODE_DIMENSION) inSampleSize *= 2
-        }
-        val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, sample) }
+        val bitmap = decodeForConversion(resolver, uri, bounds.outWidth, bounds.outHeight)
             ?: throw UnreadableReplyImage()
         try {
-            val output = ByteArrayOutputStream()
-            for (quality in listOf(90, 78, 64, 48)) {
-                output.reset()
-                if (bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output) && output.size() <= MAX_UPLOAD_BYTES) {
-                    return@withContext ReplyImageFile(output.toByteArray(), "image.jpg", "image/jpeg")
-                }
+            val plan = if (forceJpeg) {
+                val base = resolveConversionPlan(allowedExtensions)
+                ConversionPlan(allowPng = false, pngMaxBytes = base.pngMaxBytes, allowJpeg = true, jpegMaxBytes = base.jpegMaxBytes)
+            } else {
+                resolveConversionPlan(allowedExtensions)
             }
-            throw UnreadableReplyImage()
+            encodeConvertedBitmap(bitmap, plan)
         } finally {
             bitmap.recycle()
         }
@@ -66,10 +138,140 @@ internal suspend fun readReplyImage(resolver: ContentResolver, uri: Uri): ReplyI
         throw UnreadableReplyImage()
     } catch (_: SecurityException) {
         throw UnreadableReplyImage()
+    } catch (_: RuntimeException) {
+        throw UnreadableReplyImage()
     }
 }
 
+private fun readBoundedBytes(resolver: ContentResolver, uri: Uri, maxBytes: Int): ByteArray? =
+    resolver.openInputStream(uri)?.use { stream ->
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        var count = stream.read(buffer)
+        while (count > 0 && output.size() + count <= maxBytes) {
+            output.write(buffer, 0, count)
+            count = stream.read(buffer)
+        }
+        if (count < 0 && output.size() > 0) output.toByteArray() else null
+    }
+
+private fun decodeForConversion(
+    resolver: ContentResolver,
+    uri: Uri,
+    knownWidth: Int,
+    knownHeight: Int,
+): Bitmap? {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val source = ImageDecoder.createSource(resolver, uri)
+        return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val width = info.size.width
+            val height = info.size.height
+            val maxSide = maxOf(width, height)
+            if (maxSide > MAX_DECODE_DIMENSION) {
+                val scale = MAX_DECODE_DIMENSION.toFloat() / maxSide.toFloat()
+                decoder.setTargetSize(
+                    (width * scale).roundToInt().coerceAtLeast(1),
+                    (height * scale).roundToInt().coerceAtLeast(1),
+                )
+            }
+        }
+    }
+    if (knownWidth <= 0 || knownHeight <= 0) return null
+    val maxSide = maxOf(knownWidth, knownHeight)
+    val sample = BitmapFactory.Options().apply {
+        inSampleSize = 1
+        while (maxSide / inSampleSize > MAX_DECODE_DIMENSION) inSampleSize *= 2
+    }
+    return resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, sample) }
+}
+
+private fun encodeConvertedBitmap(bitmap: Bitmap, plan: ConversionPlan): ReplyImageFile {
+    val output = ByteArrayOutputStream()
+    if (bitmap.hasAlpha() && plan.allowPng) {
+        output.reset()
+        if (bitmap.compress(Bitmap.CompressFormat.PNG, 100, output) && output.size() <= plan.pngMaxBytes) {
+            return ReplyImageFile(output.toByteArray(), "image.png", "image/png")
+        }
+    }
+    if (plan.allowJpeg) {
+        val jpegBitmap = if (bitmap.hasAlpha()) flattenOnWhite(bitmap) else bitmap
+        try {
+            encodeJpegWithinLimit(jpegBitmap, plan.jpegMaxBytes)?.let { return it }
+        } finally {
+            if (jpegBitmap !== bitmap) jpegBitmap.recycle()
+        }
+    }
+    if (plan.allowPng) {
+        encodePngWithinLimit(bitmap, plan.pngMaxBytes)?.let { return it }
+    }
+    throw UnreadableReplyImage()
+}
+
+private fun encodeJpegWithinLimit(source: Bitmap, maxBytes: Int): ReplyImageFile? {
+    val output = ByteArrayOutputStream()
+    var current = source
+    var ownsCurrent = false
+    try {
+        repeat(3) { attempt ->
+            for (quality in listOf(90, 78, 64, 48, 36)) {
+                output.reset()
+                if (current.compress(Bitmap.CompressFormat.JPEG, quality, output) && output.size() <= maxBytes) {
+                    return ReplyImageFile(output.toByteArray(), "image.jpg", "image/jpeg")
+                }
+            }
+            if (attempt < 2) {
+                val nextW = (current.width * 0.7f).roundToInt().coerceAtLeast(1)
+                val nextH = (current.height * 0.7f).roundToInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(current, nextW, nextH, true)
+                if (ownsCurrent) current.recycle()
+                current = scaled
+                ownsCurrent = scaled !== source
+            }
+        }
+        return null
+    } finally {
+        if (ownsCurrent) current.recycle()
+    }
+}
+
+private fun encodePngWithinLimit(source: Bitmap, maxBytes: Int): ReplyImageFile? {
+    val output = ByteArrayOutputStream()
+    var current = source
+    var ownsCurrent = false
+    try {
+        repeat(4) { attempt ->
+            output.reset()
+            if (current.compress(Bitmap.CompressFormat.PNG, 100, output) && output.size() <= maxBytes) {
+                return ReplyImageFile(output.toByteArray(), "image.png", "image/png")
+            }
+            if (attempt < 3) {
+                val nextW = (current.width * 0.7f).roundToInt().coerceAtLeast(1)
+                val nextH = (current.height * 0.7f).roundToInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(current, nextW, nextH, true)
+                if (ownsCurrent) current.recycle()
+                current = scaled
+                ownsCurrent = scaled !== source
+            }
+        }
+        return null
+    } finally {
+        if (ownsCurrent) current.recycle()
+    }
+}
+
+private fun flattenOnWhite(source: Bitmap): Bitmap {
+    val flattened = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(flattened)
+    canvas.drawColor(Color.WHITE)
+    canvas.drawBitmap(source, 0f, 0f, null)
+    return flattened
+}
+
 internal class UnreadableReplyImage : Exception()
+
+internal fun isUnsupportedReplyImageTypeError(error: ReplyImageException): Boolean =
+    error.failure == ReplyImageFailure.Rejected && error.serverCode in setOf("1", "4", "7", "-102", "-104")
 
 internal fun replyUploadErrorMessage(error: Exception): Int = when (error) {
     is UnreadableReplyImage -> R.string.reply_editor_image_unreadable

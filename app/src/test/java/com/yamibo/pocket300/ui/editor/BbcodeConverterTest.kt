@@ -60,6 +60,18 @@ class BbcodeConverterTest {
     }
 
     @Test
+    fun roundTripsPrivateAttachmentPreviewWithoutLeakingItsUrlIntoSource() {
+        val name = "bd323a67-f10e-4ded-ad74-929b152788f1.jpg"
+        val path = "/attachment-previews/$name"
+        val preview = "$REPLY_EDITOR_ORIGIN$path"
+        val code = "[attach]123[/attach]"
+        val html = BbcodeConverter.bbcodeToHtml(code, attachmentUrlById = mapOf(123 to preview))
+        assertEquals(name, replyAttachmentPreviewName(path))
+        assertTrue(html.contains("src=\"$preview\""))
+        assertEquals(code, BbcodeConverter.htmlToBbcode(html))
+    }
+
+    @Test
     fun extractsDistinctPositiveAttachmentsButNotInsideCode() {
         val code = "[attach]9[/attach][quote][ATTACH] 3 [/ATTACH][/quote][attach]9[/attach]" +
             "[attach]0[/attach][attach]-7[/attach][attach]99999999999[/attach][code][attach]4[/attach][/code]"
@@ -86,6 +98,13 @@ class BbcodeConverterTest {
         assertEquals("&lt;em&gt;文字&lt;/em&gt;链接[b]未关闭", html)
         assertFalse(html.contains("href"))
         assertEquals("正文", BbcodeConverter.htmlToBbcode("<script>discard</script><style>discard</style>正文"))
+    }
+
+    @Test
+    fun stripsZeroWidthPlaceholderAndMapsCssKeywordFontSizes() {
+        assertEquals("", BbcodeConverter.htmlToBbcode("<font size=\"5\">\u200B</font>"))
+        assertEquals("[size=5]大号字[/size]", BbcodeConverter.htmlToBbcode("<font size=\"5\">\u200B大号字</font>"))
+        assertEquals("[size=5]关键词[/size]", BbcodeConverter.htmlToBbcode("<span style=\"font-size: x-large\">关键词</span>"))
     }
 
     private fun roundTrip(code: String): String = BbcodeConverter.htmlToBbcode(BbcodeConverter.bbcodeToHtml(code))
