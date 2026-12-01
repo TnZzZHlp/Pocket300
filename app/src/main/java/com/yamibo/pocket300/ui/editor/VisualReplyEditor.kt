@@ -1,0 +1,354 @@
+package com.yamibo.pocket300.ui.editor
+
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.mapSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.yamibo.pocket300.Pocket300Application
+import com.yamibo.pocket300.R
+import com.yamibo.pocket300.api.ReplyImageException
+import com.yamibo.pocket300.api.YamiboPostsApi
+import com.yamibo.pocket300.api.YamiboSmiley
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+internal class VisualReplyDraft(initialText: String = "", initialPreviews: Map<Int, String> = emptyMap()) {
+    var text by mutableStateOf(initialText)
+    var previews by mutableStateOf(initialPreviews)
+
+    fun clear() {
+        text = ""
+        previews = emptyMap()
+    }
+
+    companion object {
+        val Saver = mapSaver(
+            save = { draft: VisualReplyDraft -> draft.previews.mapKeys { it.key.toString() } + ("text" to draft.text) },
+            restore = { values ->
+                val previews = values.mapNotNull { (id, url) -> id.toIntOrNull()?.let { it to (url as String) } }.toMap()
+                VisualReplyDraft(values["text"] as? String ?: "", previews)
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun VisualReplyEditor(
+    posts: YamiboPostsApi,
+    threadId: Int,
+    forumId: Int,
+    subject: String,
+    draft: VisualReplyDraft,
+    submitting: Boolean,
+    threadClosed: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (String, List<Int>) -> Unit,
+) {
+    val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val scope = rememberCoroutineScope()
+    val page = remember { ReplyEditorPage() }
+    var sourceMode by rememberSaveable { mutableStateOf(false) }
+    var visualEntryText by remember { mutableStateOf(draft.text) }
+    var smileysOpen by rememberSaveable { mutableStateOf(false) }
+    var linkOpen by rememberSaveable { mutableStateOf(false) }
+    var pendingImage by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var uploading by remember { mutableStateOf(false) }
+    var uploadError by remember { mutableStateOf<Exception?>(null) }
+    var syncing by remember { mutableStateOf(false) }
+    var smileyGroups by remember { mutableStateOf<List<List<YamiboSmiley>>?>(null) }
+    var smileyLoadFailed by remember { mutableStateOf(false) }
+    var smileyLoadAttempt by remember { mutableIntStateOf(0) }
+    val smileyUrls = remember(smileyGroups) { smileyGroups.orEmpty().flatten().associate { it.code to it.imageUrl } }
+    val verificationVisible by Pocket300Application.wafGate.interactiveVerificationVisible.collectAsState()
+    val imeVisible = WindowInsets.isImeVisible
+    val busy = uploading || submitting || syncing
+    val editable = forumId > 0 && !threadClosed && !submitting
+
+    LaunchedEffect(posts, smileyLoadAttempt, threadClosed) {
+        if (threadClosed) return@LaunchedEffect
+        smileyLoadFailed = false
+        try {
+            smileyGroups = posts.getSmileyGroups()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            smileyLoadFailed = true
+        }
+    }
+
+    val pickImage = rememberLauncherForActivityResult(PickVisualMedia()) { pendingImage = it }
+    val canUpload = editable && !sourceMode && page.ready && !busy
+    LaunchedEffect(pendingImage, canUpload) {
+        val uri = pendingImage ?: return@LaunchedEffect
+        if (!canUpload) return@LaunchedEffect
+        pendingImage = null
+        uploading = true
+        scope.launch {
+            try {
+                val file = readReplyImage(context.contentResolver, uri)
+                val uploaded = posts.uploadReplyImage(forumId, file.bytes, file.filename, file.mediaType)
+                draft.previews = draft.previews + (uploaded.aid to uploaded.imageUrl)
+                page.insertImage("attachment", uploaded.aid.toString(), uploaded.imageUrl)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                uploadError = error
+            } finally {
+                uploading = false
+            }
+        }
+    }
+    uploadError?.let { error ->
+        val label = replyUploadErrorMessage(error)
+        val message = if (label == R.string.reply_editor_upload_rejected) {
+            stringResource(label, (error as ReplyImageException).serverCode.orEmpty())
+        } else stringResource(label)
+        LaunchedEffect(error, message) {
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            uploadError = null
+        }
+    }
+
+    fun hideKeyboard() {
+        page.hideKeyboard()
+        keyboard?.hide()
+    }
+
+    fun reviewVisualContent(next: (String) -> Unit) {
+        if (uploading || submitting || syncing) return
+        if (sourceMode || !page.ready) {
+            next(draft.text)
+        } else {
+            syncing = true
+            page.snapshot { html ->
+                draft.text = html?.let(BbcodeConverter::htmlToBbcode) ?: visualEntryText
+                syncing = false
+                next(draft.text)
+            }
+        }
+    }
+
+    fun dismiss() = reviewVisualContent {
+        hideKeyboard()
+        onDismiss()
+    }
+
+    BackHandler(enabled = !verificationVisible) {
+        when {
+            imeVisible -> hideKeyboard()
+            smileysOpen -> smileysOpen = false
+            else -> dismiss()
+        }
+    }
+
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.statusBarsPadding().displayCutoutPadding().navigationBarsPadding().imePadding()) {
+            ReplyEditorHeader(
+                subject = subject,
+                sourceMode = sourceMode,
+                canClose = !busy,
+                canToggle = !busy && editable,
+                canSubmit = !busy && editable && draft.text.isNotBlank() && (sourceMode || page.ready),
+                submitting = submitting,
+                onClose = ::dismiss,
+                onToggle = {
+                    reviewVisualContent {
+                        hideKeyboard()
+                        if (sourceMode) visualEntryText = draft.text
+                        sourceMode = !sourceMode
+                        smileysOpen = false
+                    }
+                },
+                onSend = {
+                    reviewVisualContent { text ->
+                        if (text.isNotBlank()) {
+                            hideKeyboard()
+                            onSubmit(text, BbcodeConverter.extractAttachmentIds(text))
+                        }
+                    }
+                },
+            )
+            HorizontalDivider()
+            when {
+                threadClosed -> Box(Modifier.fillMaxWidth().weight(1f).padding(16.dp)) {
+                    Text(stringResource(R.string.thread_reply_closed), color = MaterialTheme.colorScheme.error)
+                }
+                sourceMode -> OutlinedTextField(
+                    value = draft.text,
+                    onValueChange = { draft.text = it },
+                    placeholder = { Text(stringResource(R.string.thread_reply_hint)) },
+                    modifier = Modifier.fillMaxWidth().weight(1f).padding(12.dp),
+                    enabled = editable,
+                )
+                else -> {
+                    Box(Modifier.fillMaxWidth().weight(1f)) {
+                        ReplyEditorWebView(
+                            page = page,
+                            initialHtml = { BbcodeConverter.bbcodeToHtml(visualEntryText, smileyUrls, draft.previews) },
+                            onContent = { html -> draft.text = html?.let(BbcodeConverter::htmlToBbcode) ?: visualEntryText },
+                            enabled = editable,
+                            smileys = smileyUrls,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        if (page.failed) {
+                            Surface(Modifier.fillMaxSize()) {
+                                Text(stringResource(R.string.reply_editor_visual_failed), Modifier.padding(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            if (uploading) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(
+                    stringResource(R.string.reply_editor_uploading),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (!sourceMode && !threadClosed) {
+                HorizontalDivider()
+                ReplyEditorToolbar(
+                    page = page,
+                    enabled = page.ready && editable && !busy,
+                    smileysOpen = smileysOpen,
+                    onSmileys = {
+                        if (!smileysOpen) hideKeyboard()
+                        smileysOpen = !smileysOpen
+                    },
+                    onLink = { hideKeyboard(); linkOpen = true },
+                    onImage = {
+                        hideKeyboard()
+                        smileysOpen = false
+                        pickImage.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+                    },
+                )
+                if (smileysOpen && !imeVisible && editable) {
+                    ReplySmileyPanel(threadId, smileyGroups, smileyLoadFailed, { smileyLoadAttempt++ }) { smiley ->
+                        page.insertImage("smiley", smiley.code, smiley.imageUrl)
+                    }
+                }
+            }
+        }
+    }
+    if (linkOpen && !sourceMode && editable) {
+        ReplyLinkDialog(onDismiss = { linkOpen = false }) { url ->
+            linkOpen = false
+            page.command("link", url)
+        }
+    }
+}
+
+@Composable
+private fun ReplyEditorHeader(
+    subject: String,
+    sourceMode: Boolean,
+    canClose: Boolean,
+    canToggle: Boolean,
+    canSubmit: Boolean,
+    submitting: Boolean,
+    onClose: () -> Unit,
+    onToggle: () -> Unit,
+    onSend: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onClose, enabled = canClose) {
+            Icon(Icons.Rounded.Close, stringResource(R.string.thread_composer_close))
+        }
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            Text(stringResource(R.string.thread_reply_title), style = MaterialTheme.typography.titleMedium)
+            if (subject.isNotBlank()) {
+                Text(subject, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        TextButton(onClick = onToggle, enabled = canToggle) {
+            Text(stringResource(if (sourceMode) R.string.reply_editor_visual else R.string.reply_editor_source))
+        }
+        IconButton(onClick = onSend, enabled = canSubmit) {
+            if (submitting) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            } else {
+                Icon(Icons.AutoMirrored.Rounded.Send, stringResource(R.string.thread_reply_action))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReplyLinkDialog(onDismiss: () -> Unit, onInsert: (String) -> Unit) {
+    var field by rememberSaveable { mutableStateOf("") }
+    val url = editorHttpUrl(field.trim())?.takeUnless { '[' in it || ']' in it }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.reply_editor_link)) },
+        text = {
+            OutlinedTextField(
+                value = field,
+                onValueChange = { field = it },
+                label = { Text(stringResource(R.string.reply_editor_link_url)) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                singleLine = true,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { url?.let(onInsert) }, enabled = url != null) {
+                Text(stringResource(R.string.reply_editor_insert))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.thread_reply_cancel)) }
+        },
+    )
+}

@@ -6,6 +6,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import kotlin.math.ceil
 
 data class GetThreadPostsInput(
@@ -24,6 +27,7 @@ data class ReplyToThreadInput(
     val forumId: Int,
     val threadId: Int,
     val message: String,
+    val attachmentIds: List<Int> = emptyList(),
 )
 
 data class CommentOnPostInput(
@@ -179,6 +183,42 @@ class YamiboPostsApi(private val client: YamiboClient) {
         clockMillis = client.clockMillis,
     )
 
+    private val smileyCache = ApiTtlLruCache<Unit, List<List<YamiboSmiley>>>(
+        maxEntries = 1,
+        ttlMillis = 24 * 60 * 60 * 1_000L,
+        clockMillis = client.clockMillis,
+    )
+
+    internal suspend fun getSmileyGroups(): List<List<YamiboSmiley>> = smileyCache.getOrFetch(
+        lockKey = Unit,
+        keyProvider = { Unit },
+        forceRefresh = false,
+    ) {
+        val response = client.requestMobileApi(mapOf("module" to "smiley"))
+        parseSmileyGroups(response.variables)
+    }
+
+    internal suspend fun uploadReplyImage(
+        forumId: Int,
+        bytes: ByteArray,
+        filename: String,
+        mediaType: String,
+    ): YamiboReplyImage {
+        require(forumId > 0)
+        val response = client.requestMobileApi(mapOf("module" to "checkpost", "fid" to forumId.toString()))
+        val permission = parseReplyUploadPermission(response.variables)
+        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("uid", permission.uid.toString())
+            .addFormDataPart("hash", permission.hash)
+            .addFormDataPart("Filedata", filename, bytes.toRequestBody(mediaType.toMediaType()))
+            .build()
+        val result = client.requestMobileMultipart(
+            mapOf("module" to "forumupload", "operation" to "upload", "type" to "image", "simple" to "2"),
+            body,
+        )
+        return parseReplyImageUpload(result)
+    }
+
     suspend fun getThreadPosts(
         input: GetThreadPostsInput,
         forceRefresh: Boolean = false,
@@ -229,7 +269,7 @@ class YamiboPostsApi(private val client: YamiboClient) {
 
         val response = client.requestMobileApi(
             parameters = replyToThreadParameters(input),
-            form = replyToThreadForm(session.formHash, message),
+            form = replyToThreadForm(session.formHash, message, input.attachmentIds),
         )
         val result = parseReplyResult(response, input.threadId)
         invalidateThreadCache(input.threadId)
@@ -447,10 +487,15 @@ internal fun replyToThreadParameters(input: ReplyToThreadInput): Map<String, Str
     "tid" to input.threadId.toString(),
 )
 
-internal fun replyToThreadForm(formHash: String, message: String): Map<String, String> = mapOf(
-    "formhash" to formHash,
-    "message" to message,
-)
+internal fun replyToThreadForm(
+    formHash: String,
+    message: String,
+    attachmentIds: List<Int> = emptyList(),
+): Map<String, String> = buildMap {
+    put("formhash", formHash)
+    put("message", message)
+    attachmentIds.filter { it > 0 }.distinct().forEach { aid -> put("attachnew[$aid][description]", "") }
+}
 
 internal const val POST_COMMENT_MAX_LENGTH = 200
 

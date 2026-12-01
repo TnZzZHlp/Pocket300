@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-reply-editor'; style-src 'unsafe-inline'; img-src https:; base-uri 'none'; form-action 'none'">
+<style>
+:root { --surface: #fff; --ink: #202124; --muted: #616161; --accent: #485b8a; --panel: #eee; }
+html, body { margin: 0; min-height: 100%; background: var(--surface); color: var(--ink); }
+#editor { box-sizing: border-box; min-height: 100vh; padding: 16px; outline: none; font: 16px/1.5 sans-serif; overflow-wrap: anywhere; white-space: pre-wrap; }
+#editor:empty::before { content: attr(data-hint); color: var(--muted); pointer-events: none; }
+a { color: var(--accent); }
+pre, blockquote { background: var(--panel); padding: 8px 12px; margin: 8px 0; white-space: pre-wrap; }
+blockquote { border-inline-start: 3px solid var(--accent); }
+img { max-width: 100%; height: auto; }
+.smiley { max-width: 4em; max-height: 2em; vertical-align: middle; }
+</style>
+</head>
+<body>
+<div id="editor" contenteditable="false" role="textbox" aria-multiline="true"></div>
+<script nonce="reply-editor">
+'use strict';
+const editor = document.getElementById('editor');
+const selection = window.getSelection();
+let savedRange = null;
+let lastHtml = '';
+let originalHtml = '';
+let lastFormat = '';
+const commands = new Set(['bold', 'italic', 'underline', 'strikeThrough', 'foreColor', 'fontSize',
+    'justifyLeft', 'justifyCenter', 'justifyRight', 'insertUnorderedList', 'insertOrderedList', 'undo', 'redo']);
+
+function currentRange() {
+    if (!selection.rangeCount) return null;
+    const range = selection.getRangeAt(0);
+    return editor.contains(range.commonAncestorContainer) ? range : null;
+}
+
+function formatState() {
+    const range = currentRange();
+    if (range) savedRange = range.cloneRange();
+    const active = selection.focusNode;
+    const element = active?.nodeType === Node.ELEMENT_NODE ? active : active?.parentElement;
+    const inEditor = element && editor.contains(element);
+    const query = name => inEditor && document.queryCommandState(name);
+    const value = name => inEditor ? document.queryCommandValue(name) : '';
+    const alignment = inEditor ? getComputedStyle(element).textAlign : 'left';
+    const state = JSON.stringify({
+        bold: !!query('bold'), italic: !!query('italic'), underline: !!query('underline'),
+        strike: !!query('strikeThrough'), quote: !!(inEditor && element.closest('blockquote')),
+        list: query('insertOrderedList') ? 'ordered' : query('insertUnorderedList') ? 'unordered' : '',
+        align: alignment.includes('center') ? 'center' : /right|end/.test(alignment) ? 'right' : 'left',
+        color: value('foreColor'), size: Number(value('fontSize')) || 3
+    });
+    if (state !== lastFormat && range) {
+        lastFormat = state;
+        ReplyEditor.formatChanged(state);
+    }
+}
+
+function update() {
+    const html = editor.innerHTML;
+    if (lastHtml !== html) {
+        lastHtml = html;
+        ReplyEditor.contentChanged(html, html === originalHtml);
+    }
+    formatState();
+}
+
+function restoreSelection() {
+    const range = savedRange && editor.contains(savedRange.commonAncestorContainer)
+        ? savedRange : document.createRange();
+    if (range !== savedRange) {
+        range.selectNodeContents(editor);
+        range.collapse(false);
+    }
+    if (document.activeElement !== editor) editor.focus({preventScroll: true});
+    const active = currentRange();
+    if (active && active.startContainer === range.startContainer && active.startOffset === range.startOffset &&
+        active.endContainer === range.endContainer && active.endOffset === range.endOffset) return;
+    selection.removeAllRanges();
+    selection.addRange(range);
+}
+
+function imageMarkup(kind, id, url) {
+    const img = document.createElement('img');
+    img.className = kind;
+    if (kind === 'smiley') { img.dataset.smiley = id; img.alt = id; }
+    else { img.dataset.aid = id; img.alt = editor.dataset.imageLabel; }
+    img.src = url;
+    return img.outerHTML;
+}
+
+window.replyEditor = {
+    load(html) {
+        editor.innerHTML = html;
+        originalHtml = lastHtml = editor.innerHTML;
+        savedRange = null;
+    },
+    setTheme(colors) {
+        for (const name of ['surface', 'ink', 'muted', 'accent', 'panel']) {
+            document.documentElement.style.setProperty('--' + name, colors[name]);
+        }
+    },
+    configure(hint, imageLabel, enabled) {
+        editor.dataset.hint = hint;
+        editor.dataset.imageLabel = imageLabel;
+        editor.setAttribute('aria-label', hint);
+        editor.contentEditable = String(enabled);
+    },
+    hydrateSmilies(urls) {
+        if (editor.innerHTML !== lastHtml) update();
+        const unchanged = lastHtml === originalHtml;
+        for (const span of editor.querySelectorAll('[data-smiley-pending]')) {
+            const code = span.dataset.smileyPending;
+            if (Object.prototype.hasOwnProperty.call(urls, code) && span.textContent === code && /^https:\/\//i.test(urls[code])) {
+                span.outerHTML = imageMarkup('smiley', code, urls[code]);
+            }
+        }
+        lastHtml = editor.innerHTML;
+        if (unchanged) originalHtml = lastHtml;
+    },
+    editedHtml() { return editor.innerHTML === originalHtml ? null : editor.innerHTML; },
+    command(name, value) {
+        if (!editor.isContentEditable) return;
+        restoreSelection();
+        if (name === 'quote') {
+            const active = selection.focusNode;
+            const block = (active?.nodeType === Node.ELEMENT_NODE ? active : active?.parentElement)?.closest('blockquote');
+            if (block) document.execCommand('formatBlock', false, 'div');
+            else document.execCommand('formatBlock', false, 'blockquote');
+        } else if (name === 'link' && /^https?:\/\//i.test(value)) {
+            if (selection.isCollapsed) {
+                const link = document.createElement('a');
+                link.href = value;
+                link.textContent = value;
+                document.execCommand('insertHTML', false, link.outerHTML);
+            } else document.execCommand('createLink', false, value);
+        } else if (commands.has(name)) {
+            document.execCommand(name, false, value);
+        }
+        update();
+    },
+    insertImage(kind, id, url) {
+        if (!editor.isContentEditable || !/^https:\/\//i.test(url)) return;
+        restoreSelection();
+        document.execCommand('insertHTML', false, imageMarkup(kind, id, url));
+        update();
+    }
+};
+
+const pasteTags = new Set(['b', 'strong', 'i', 'em', 'u', 's', 'strike', 'del', 'span', 'font', 'a',
+    'ul', 'ol', 'li', 'p', 'div', 'br', 'blockquote', 'pre', 'center']);
+const discardTags = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'IFRAME', 'OBJECT', 'SVG', 'MATH', 'HEAD']);
+const stylePatterns = {
+    color: /^(?:#[0-9a-f]{3}(?:[0-9a-f]{3})?|rgb\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\))$/i,
+    fontWeight: /^(?:bold|[6-9]00)$/i, fontStyle: /^(?:italic|oblique)$/i,
+    textDecorationLine: /^(?:underline|line-through)(?: (?:underline|line-through))?$/i,
+    fontSize: /^\d{1,2}px$/i, textAlign: /^(?:left|center|right)$/i
+};
+
+function copyPasteNode(source, target, depth = 0) {
+    if (depth >= 64) return;
+    if (source.nodeType === Node.TEXT_NODE) { target.append(document.createTextNode(source.data)); return; }
+    if (source.nodeType !== Node.ELEMENT_NODE || discardTags.has(source.tagName)) return;
+    const tag = source.localName;
+    let dest = target;
+    if (pasteTags.has(tag)) {
+        dest = document.createElement(tag);
+        target.append(dest);
+        for (const [style, pattern] of Object.entries(stylePatterns)) {
+            const value = source.style[style];
+            if (pattern.test(value)) dest.style[style] = value;
+        }
+        for (const [attr, pattern] of [['align', stylePatterns.textAlign], ['color', stylePatterns.color], ['size', /^[1-7]$/]]) {
+            const value = source.getAttribute(attr);
+            if (value && pattern.test(value)) dest.setAttribute(attr, value);
+        }
+        const href = source.getAttribute('href');
+        if (tag === 'a' && href && /^https?:\/\//i.test(href)) dest.setAttribute('href', href);
+    }
+    for (const child of source.childNodes) copyPasteNode(child, dest, depth + 1);
+}
+
+editor.addEventListener('paste', event => {
+    event.preventDefault();
+    if (!editor.isContentEditable || !event.clipboardData) return;
+    const html = event.clipboardData.getData('text/html');
+    if (html) {
+        const template = document.createElement('template');
+        template.innerHTML = html;
+        const safe = document.createElement('div');
+        for (const child of template.content.childNodes) copyPasteNode(child, safe);
+        if (safe.innerHTML) {
+            document.execCommand('insertHTML', false, safe.innerHTML);
+            return;
+        }
+    }
+    document.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
+});
+editor.addEventListener('drop', event => event.preventDefault());
+editor.addEventListener('click', event => { if (event.target.closest('a')) event.preventDefault(); });
+editor.addEventListener('input', update);
+document.addEventListener('selectionchange', formatState);
+</script>
+</body>
+</html>

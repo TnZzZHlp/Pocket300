@@ -1,7 +1,11 @@
 package com.yamibo.pocket300.ui
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -21,6 +25,17 @@ class PostHtmlRendererTest {
 
         assertEquals(listOf("First", "Linked", "Last"), paragraphs.map { it.text })
         assertEquals(link, paragraphs[1].getLinkAnnotations(0, paragraphs[1].length).single().item)
+    }
+
+    @Test
+    fun convertsRichTextAndLinkDecorationToComposeSpanStyle() {
+        val color = Color(0xff123456)
+        val style = PostTextFormat(bold = true, italic = true, strike = true).spanStyle(color, linked = true)
+
+        assertEquals(color, style.color)
+        assertEquals(FontWeight.Bold, style.fontWeight)
+        assertEquals(FontStyle.Italic, style.fontStyle)
+        assertEquals(TextDecoration.Underline + TextDecoration.LineThrough, style.textDecoration)
     }
 
     @Test

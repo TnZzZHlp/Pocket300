@@ -1,10 +1,15 @@
 package com.yamibo.pocket300.ui
 
+import android.graphics.Typeface
 import android.text.Html
 import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.text.style.ImageSpan
 import android.text.style.QuoteSpan
+import android.text.style.StrikethroughSpan
+import android.text.style.StyleSpan
 import android.text.style.URLSpan
+import android.text.style.UnderlineSpan
 import android.util.LruCache
 import android.webkit.CookieManager
 import androidx.compose.foundation.background
@@ -40,6 +45,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -49,8 +57,10 @@ import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -65,9 +75,22 @@ import com.yamibo.pocket300.logging.AppLogger
 
 internal sealed interface PostHtmlPart {
     val quoted: Boolean
-    data class Text(val value: String, val url: String? = null, override val quoted: Boolean = false) : PostHtmlPart
+    data class Text(
+        val value: String,
+        val url: String? = null,
+        override val quoted: Boolean = false,
+        val format: PostTextFormat = PostTextFormat(),
+    ) : PostHtmlPart
     data class Image(val url: String, override val quoted: Boolean = false) : PostHtmlPart
 }
+
+internal data class PostTextFormat(
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val strike: Boolean = false,
+    val color: Int? = null,
+)
 
 private sealed interface PostRenderPart {
     val quoted: Boolean
@@ -277,27 +300,25 @@ private fun PostInlineHtml(
     allowRemoteImages: Boolean,
     paragraphSpacing: Dp?,
 ) {
-    val linkStyle = SpanStyle(
-        color = MaterialTheme.colorScheme.primary,
-        textDecoration = TextDecoration.Underline,
-    )
+    val scheme = MaterialTheme.colorScheme
+    val smileyLabel = stringResource(R.string.post_smiley_description)
     val text = buildAnnotatedString {
         parts.forEachIndexed { index, part ->
             when (part) {
-                is PostHtmlPart.Text -> if (part.url == null) {
-                    append(part.value)
-                } else {
-                    pushLink(
-                        LinkAnnotation.Url(
-                            part.url,
-                            styles = TextLinkStyles(style = linkStyle),
-                            linkInteractionListener = { onLink(part.url) },
-                        ),
-                    )
-                    append(part.value)
-                    pop()
+                is PostHtmlPart.Text -> {
+                    val url = part.url
+                    val background = if (part.quoted) scheme.surfaceContainerLow else scheme.surface
+                    val color = part.format.color?.let { readablePostColor(Color(it), background, scheme.onSurface) }
+                        ?: if (url != null) scheme.primary else Color.Unspecified
+                    withStyle(part.format.spanStyle(color, linked = url != null)) {
+                        if (url != null) {
+                            pushLink(LinkAnnotation.Url(url, linkInteractionListener = { onLink(url) }))
+                        }
+                        append(part.value)
+                        if (url != null) pop()
+                    }
                 }
-                is PostHtmlPart.Image -> appendInlineContent("smiley-$index", "表情")
+                is PostHtmlPart.Image -> appendInlineContent("smiley-$index", smileyLabel)
             }
         }
     }
@@ -324,7 +345,7 @@ private fun PostInlineHtml(
                                 threadId,
                             ),
 
-                            contentDescription = "表情",
+                            contentDescription = smileyLabel,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -343,6 +364,36 @@ private fun PostInlineHtml(
             }
         }
     }
+}
+
+internal fun PostTextFormat.spanStyle(color: Color, linked: Boolean): SpanStyle {
+    val decorations = buildList {
+        if (underline || linked) add(TextDecoration.Underline)
+        if (strike) add(TextDecoration.LineThrough)
+    }
+    return SpanStyle(
+        color = color,
+        fontWeight = FontWeight.Bold.takeIf { bold },
+        fontStyle = FontStyle.Italic.takeIf { italic },
+        textDecoration = decorations.takeIf { it.isNotEmpty() }?.let(TextDecoration::combine),
+    )
+}
+
+private fun readablePostColor(color: Color, background: Color, onBackground: Color): Color {
+    val backgroundLuminance = background.luminance()
+    fun contrast(foreground: Color): Float {
+        val foregroundLuminance = foreground.luminance()
+        return (maxOf(foregroundLuminance, backgroundLuminance) + 0.05f) /
+            (minOf(foregroundLuminance, backgroundLuminance) + 0.05f)
+    }
+    if (contrast(color) >= 4.5f) return color
+    var lower = 0f
+    var upper = 1f
+    repeat(7) {
+        val blend = (lower + upper) / 2
+        if (contrast(lerp(color, onBackground, blend)) >= 4.5f) upper = blend else lower = blend
+    }
+    return lerp(color, onBackground, upper)
 }
 
 private val postLineBreaks = Regex("\\n+")
@@ -517,8 +568,10 @@ private fun addPostText(parts: MutableList<PostHtmlPart>, spanned: Spanned, star
     val boundaries = buildSet {
         add(start)
         add(end)
-        val spans = spanned.getSpans(start, end, URLSpan::class.java).toList() +
-            spanned.getSpans(start, end, QuoteSpan::class.java).toList()
+        val spans = spanned.getSpans(start, end, Any::class.java).filter { span ->
+            span is URLSpan || span is QuoteSpan || span is StyleSpan || span is UnderlineSpan ||
+                span is StrikethroughSpan || span is ForegroundColorSpan
+        }
         spans.forEach { span ->
             add(spanned.getSpanStart(span).coerceIn(start, end))
             add(spanned.getSpanEnd(span).coerceIn(start, end))
@@ -534,15 +587,26 @@ private fun addPostText(parts: MutableList<PostHtmlPart>, spanned: Spanned, star
             val url = spanned.getSpans(from, to, URLSpan::class.java).firstOrNull { span ->
                 spanned.getSpanStart(span) < to && spanned.getSpanEnd(span) > from
             }?.url?.let(::decodePostHtmlEntities)
-            parts += PostHtmlPart.Text(text, url, isQuoted(spanned, from, to))
+            val typeface = spanned.textSpans<StyleSpan>(from, to).fold(0) { style, span -> style or span.style }
+            val color = spanned.textSpans<ForegroundColorSpan>(from, to)
+                .minByOrNull { spanned.getSpanEnd(it) - spanned.getSpanStart(it) }?.foregroundColor
+            val format = PostTextFormat(
+                bold = typeface and Typeface.BOLD != 0,
+                italic = typeface and Typeface.ITALIC != 0,
+                underline = spanned.textSpans<UnderlineSpan>(from, to).isNotEmpty(),
+                strike = spanned.textSpans<StrikethroughSpan>(from, to).isNotEmpty(),
+                color = color,
+            )
+            parts += PostHtmlPart.Text(text, url, isQuoted(spanned, from, to), format)
         }
     }
 }
 
+private inline fun <reified T> Spanned.textSpans(start: Int, end: Int): List<T> =
+    getSpans(start, end, T::class.java).filter { getSpanStart(it) < end && getSpanEnd(it) > start }
+
 private fun isQuoted(spanned: Spanned, start: Int, end: Int): Boolean =
-    spanned.getSpans(start, end, QuoteSpan::class.java).any { span ->
-        spanned.getSpanStart(span) < end && spanned.getSpanEnd(span) > start
-    }
+    spanned.textSpans<QuoteSpan>(start, end).isNotEmpty()
 
 internal fun normalizePostImageUrl(source: String): String {
     val value = source.trim().replace("&amp;", "&")

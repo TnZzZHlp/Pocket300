@@ -32,6 +32,25 @@ class PostHtmlRendererTest {
     }
 
     @Test
+    fun preservesOverlappingStyleSpansWithoutLeakingIntoPlainText() {
+        val parts = parsePostHtml(
+            """甲<b>乙<i><u><s><font color="#123456">丙</font></s></u></i>丁</b>戊""",
+        ).filterIsInstance<PostHtmlPart.Text>()
+
+        assertEquals(listOf("甲", "乙", "丙", "丁", "戊"), parts.map { it.value })
+        assertEquals(
+            listOf(
+                PostTextFormat(),
+                PostTextFormat(bold = true),
+                PostTextFormat(bold = true, italic = true, underline = true, strike = true, color = 0xff123456.toInt()),
+                PostTextFormat(bold = true),
+                PostTextFormat(),
+            ),
+            parts.map { it.format },
+        )
+    }
+
+    @Test
     fun adjacentNormalLinksDoNotInheritQuoteFormatting() {
         val parts = parsePostHtml(
             """<blockquote>引用</blockquote><a href="https://bbs.yamibo.com/">正文链接</a>""",

@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.FormBody
 import okhttp3.HttpUrl
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Cookie
@@ -153,14 +154,7 @@ class YamiboClient(
         parameters: Map<String, String>,
         form: Map<String, String>? = null,
     ): DiscuzResponse = withContext(Dispatchers.IO) {
-        val url = HttpUrl.Builder()
-            .scheme("https")
-            .host("bbs.yamibo.com")
-            .addPathSegments("api/mobile/index.php")
-            .addQueryParameter("version", "4")
-            .apply { parameters.forEach { (key, value) -> addQueryParameter(key, value) } }
-            .build()
-        val request = Request.Builder().url(url).apply {
+        val request = Request.Builder().url(mobileApiUrl(parameters)).apply {
             if (form != null) {
                 val body = FormBody.Builder().apply {
                     form.forEach { (key, value) -> add(key, value) }
@@ -202,6 +196,19 @@ class YamiboClient(
             }
         }
     }
+
+    internal suspend fun requestMobileMultipart(
+        parameters: Map<String, String>,
+        body: MultipartBody,
+    ): String = withContext(Dispatchers.IO) {
+        execute(Request.Builder().url(mobileApiUrl(parameters)).post(body).build(), expectJson = false).body
+    }
+
+    private fun mobileApiUrl(parameters: Map<String, String>): HttpUrl = "$YAMIBO_ORIGIN/api/mobile/index.php"
+        .toHttpUrl().newBuilder()
+        .addQueryParameter("version", "4")
+        .apply { parameters.forEach { (key, value) -> addQueryParameter(key, value) } }
+        .build()
 
     suspend fun requestPage(
         path: String,
