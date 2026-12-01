@@ -1,0 +1,155 @@
+name: Temporary Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "可选版本号（如 1.7.2-rc.1，留空则使用默认版本）"
+        required: false
+        default: ""
+        type: string
+      retention_days:
+        description: "APK 产物保留天数（1-90）"
+        required: false
+        default: "7"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: temp-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  temp-release:
+    name: Build temporary release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+      RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+      RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS || 'pocket300' }}
+      RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+      BANGUMI_APP_SECRET: ${{ secrets.BANGUMI_APP_SECRET }}
+      BANGUMI_APP_ID: ${{ secrets.BANGUMI_APP_ID || 'bgm77946b0e9af1c3c11' }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Validate inputs and signing secrets
+        id: meta
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_RETENTION_DAYS: ${{ inputs.retention_days }}
+        shell: bash
+        run: |
+          for name in RELEASE_KEYSTORE_BASE64 RELEASE_STORE_PASSWORD RELEASE_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "Missing repository secret: $name" >&2
+              exit 1
+            fi
+          done
+
+          if [[ -n "$INPUT_VERSION_NAME" && ! "$INPUT_VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)(\.[0-9]+)?)?$ ]]; then
+            echo "version_name must look like 1.2.3 or 1.2.3-rc.1" >&2
+            exit 1
+          fi
+
+          if [[ ! "$INPUT_RETENTION_DAYS" =~ ^[0-9]+$ ]] || (( INPUT_RETENTION_DAYS < 1 || INPUT_RETENTION_DAYS > 90 )); then
+            echo "retention_days must be an integer between 1 and 90" >&2
+            exit 1
+          fi
+
+          short_sha="${GITHUB_SHA:0:7}"
+          if [[ -n "$INPUT_VERSION_NAME" ]]; then
+            label="v${INPUT_VERSION_NAME}-${short_sha}"
+          else
+            label="${short_sha}"
+          fi
+          echo "version_name=$INPUT_VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "retention_days=$INPUT_RETENTION_DAYS" >> "$GITHUB_OUTPUT"
+          echo "apk_name=Pocket300-temp-release-${label}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache Android SDK 36.1
+        id: android-sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/platforms/android-36.1
+            ${{ env.ANDROID_HOME }}/build-tools/36.1.0
+          key: android-sdk-${{ runner.os }}-36.1-36.1.0
+
+      - name: Install Android SDK 36.1
+        if: steps.android-sdk-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          if [[ ! -d "$ANDROID_HOME/platforms/android-36.1" || ! -d "$ANDROID_HOME/build-tools/36.1.0" ]]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" "build-tools;36.1.0"
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+          cache-read-only: true
+
+      - name: Restore signing keystore
+        shell: bash
+        run: |
+          keystore_path="$RUNNER_TEMP/pocket300-release.jks"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
+          echo "RELEASE_KEYSTORE_PATH=$keystore_path" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        env:
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+        shell: bash
+        run: |
+          args=(assembleRelease --stacktrace)
+          if [[ -n "$VERSION_NAME" ]]; then
+            args+=("-PversionName=$VERSION_NAME")
+          fi
+          ./gradlew "${args[@]}"
+
+      - name: Verify and prepare APK
+        env:
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+        shell: bash
+        run: |
+          apk="app/build/outputs/apk/release/app-release.apk"
+          "$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose --print-certs "$apk"
+          cp "$apk" "$APK_NAME"
+
+      - name: Upload temporary release APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.meta.outputs.apk_name }}
+          archive: false
+          if-no-files-found: error
+          retention-days: ${{ steps.meta.outputs.retention_days }}
+
+      - name: Write job summary
+        env:
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          RETENTION_DAYS: ${{ steps.meta.outputs.retention_days }}
+        shell: bash
+        run: |
+          {
+            echo "### Temporary Release APK"
+            echo ""
+            echo "- **Ref**: \`$GITHUB_REF_NAME\`"
+            echo "- **Commit**: \`${GITHUB_SHA:0:7}\`"
+            echo "- **Version override**: \`${VERSION_NAME:-default}\`"
+            echo "- **APK**: \`$APK_NAME\`"
+            echo "- **Retention**: ${RETENTION_DAYS} days"
+          } >> "$GITHUB_STEP_SUMMARY"

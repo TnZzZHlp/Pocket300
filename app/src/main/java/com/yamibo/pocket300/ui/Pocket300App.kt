@@ -15,9 +15,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
-import androidx.compose.material.icons.rounded.CollectionsBookmark
+import com.yamibo.pocket300.ui.icons.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Forum
+import com.yamibo.pocket300.ui.icons.Forum
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme

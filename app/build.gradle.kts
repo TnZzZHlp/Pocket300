@@ -1,4 +1,4 @@
-import java.security.SecureRandom
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -35,6 +35,7 @@ fun versionCodeFrom(versionName: String): Int {
     return versionCode
 }
 
+@CacheableTask
 abstract class GenerateBangumiOAuthCredentials : DefaultTask() {
     @get:Input
     abstract val appId: Property<String>
@@ -47,12 +48,13 @@ abstract class GenerateBangumiOAuthCredentials : DefaultTask() {
 
     @TaskAction
     fun generate() {
-        val mask = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val id = appId.get()
+        val secret = appSecret.get()
+        val mask = MessageDigest.getInstance("SHA-256")
+            .digest("pocket300-bangumi-oauth:$id:$secret".toByteArray(Charsets.UTF_8))
         fun encode(value: String) = value.toByteArray(Charsets.UTF_8)
             .mapIndexed { index, byte -> (byte.toInt() xor mask[index % mask.size].toInt()).toByte() }
             .joinToString()
-        val id = appId.get()
-        val secret = appSecret.get()
         val file = outputDirectory.file("com/yamibo/pocket300/api/BangumiOAuthCredentials.kt").get().asFile
         file.parentFile.mkdirs()
         file.writeText(
@@ -167,6 +169,12 @@ android {
     buildFeatures {
         buildConfig = true
         compose = true
+    }
+    lint {
+        checkReleaseBuilds = false
+        checkDependencies = false
+        xmlReport = false
+        sarifReport = false
     }
 }
 

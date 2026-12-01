@@ -12,9 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Comment
-import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Visibility
+import com.yamibo.pocket300.ui.icons.Comment
+import com.yamibo.pocket300.ui.icons.PushPin
+import com.yamibo.pocket300.ui.icons.Visibility
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
