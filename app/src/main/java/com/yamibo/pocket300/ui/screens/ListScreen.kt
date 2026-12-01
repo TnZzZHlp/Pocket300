@@ -79,7 +79,12 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private data class BulkRefreshProgress(val index: Int, val total: Int, val list: CustomThreadList)
+internal data class BulkRefreshProgress(val index: Int, val total: Int, val list: CustomThreadList)
+
+internal fun shouldShowBookshelfPullRefreshIndicator(
+    refreshingLists: Boolean,
+    bulkRefreshProgress: BulkRefreshProgress?,
+): Boolean = refreshingLists && bulkRefreshProgress == null
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -140,6 +145,7 @@ internal fun ListScreen(
         val lists = (state as? LoadState.Ready)?.value.orEmpty().map { it.list }
         if (!canModifyAndSync || refreshingLists || refreshingSingleListId != null || lists.isEmpty()) return
         refreshingLists = true
+        bulkRefreshProgress = BulkRefreshProgress(1, lists.size, lists.first())
         refreshErrorMessage = null
         scope.launch {
             try {
@@ -203,7 +209,7 @@ internal fun ListScreen(
     ScreenScaffold(
         title = stringResource(R.string.list_title),
         onRefresh = if (canModifyAndSync) ::refreshAll else null,
-        isRefreshing = refreshingLists,
+        isRefreshing = shouldShowBookshelfPullRefreshIndicator(refreshingLists, bulkRefreshProgress),
         onTopBarDoubleClick = { scope.launch { gridState.animateScrollToItem(0) } },
         actions = {
             IconButton(onClick = { if (searchActive) closeSearch() else searchActive = true }) {

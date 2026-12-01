@@ -4,6 +4,8 @@ import com.yamibo.pocket300.api.YamiboThreadSearchType
 import com.yamibo.pocket300.data.CustomThreadList
 import com.yamibo.pocket300.ui.CustomListOverviewSort
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ListScreenTest {
@@ -43,6 +45,16 @@ class ListScreenTest {
             listOf(2L, 1L, 3L),
             sortCustomListOverviewItems(items, readIds, CustomListOverviewSort.NAME_ASC).map { it.list.id },
         )
+    }
+
+    @Test
+    fun hidesPullToRefreshSpinnerWhileBulkRefreshStatusBarIsVisible() {
+        val list = overviewItem(id = 1L, name = "Alpha", lastSyncedAt = 100L, threadIds = emptySet()).list
+        val progress = BulkRefreshProgress(index = 1, total = 3, list = list)
+
+        assertFalse(shouldShowBookshelfPullRefreshIndicator(refreshingLists = false, bulkRefreshProgress = null))
+        assertFalse(shouldShowBookshelfPullRefreshIndicator(refreshingLists = true, bulkRefreshProgress = progress))
+        assertTrue(shouldShowBookshelfPullRefreshIndicator(refreshingLists = true, bulkRefreshProgress = null))
     }
 
     private fun overviewItem(
