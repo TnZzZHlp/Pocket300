@@ -107,6 +107,10 @@ internal class ReplyEditorPage {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = when {
                     request.isForMainFrame && request.url == editorUri ->
                         WebResourceResponse("text/html", "UTF-8", context.assets.open("reply_editor.html"))
+                    !request.isForMainFrame && request.method == "GET" &&
+                        request.url.scheme == "https" && request.url.authority == EDITOR_HOST ->
+                        replyAttachmentPreview(context.cacheDir, request.url.path)
+                            ?: WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(byteArrayOf()))
                     request.isForMainFrame || request.url.scheme != "https" || request.url.host == EDITOR_HOST ->
                         WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(byteArrayOf()))
                     else -> null
@@ -178,7 +182,8 @@ internal class ReplyEditorPage {
 }
 
 private const val EDITOR_HOST = "reply-editor.pocket300.invalid"
-private const val EDITOR_URL = "https://$EDITOR_HOST/reply_editor.html"
+internal const val REPLY_EDITOR_ORIGIN = "https://$EDITOR_HOST"
+private const val EDITOR_URL = "$REPLY_EDITOR_ORIGIN/reply_editor.html"
 private val editorUri = EDITOR_URL.toUri()
 private const val BRIDGE_NAME = "ReplyEditor"
 

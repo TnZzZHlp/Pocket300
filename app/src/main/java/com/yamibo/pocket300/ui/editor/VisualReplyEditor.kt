@@ -137,10 +137,21 @@ internal fun VisualReplyEditor(
         uploading = true
         scope.launch {
             try {
-                val file = readReplyImage(context.contentResolver, uri)
-                val uploaded = posts.uploadReplyImage(forumId, file.bytes, file.filename, file.mediaType)
-                draft.previews = draft.previews + (uploaded.aid to uploaded.imageUrl)
-                page.insertImage("attachment", uploaded.aid.toString(), uploaded.imageUrl)
+                val permission = posts.getReplyUploadPermission(forumId)
+                var file = readReplyImage(context.contentResolver, uri, permission)
+                val uploaded = try {
+                    posts.uploadReplyImage(permission, file.bytes, file.filename, file.mediaType)
+                } catch (error: ReplyImageException) {
+                    if (isUnsupportedReplyImageTypeError(error) && file.mediaType != "image/jpeg") {
+                        file = readReplyImage(context.contentResolver, uri, permission, forceJpeg = true)
+                        posts.uploadReplyImage(permission, file.bytes, file.filename, file.mediaType)
+                    } else {
+                        throw error
+                    }
+                }
+                val preview = cacheReplyAttachmentPreview(context.cacheDir, file) ?: uploaded.imageUrl
+                draft.previews = draft.previews + (uploaded.aid to preview)
+                page.insertImage("attachment", uploaded.aid.toString(), preview)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
