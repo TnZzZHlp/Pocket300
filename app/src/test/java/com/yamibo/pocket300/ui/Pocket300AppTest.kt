@@ -25,17 +25,14 @@ class Pocket300AppTest {
     }
 
     @Test
-    fun hidesFavoritesAndEmptyListTabsWhenUnauthenticated() {
-        assertTrue(isTabVisible("home", isAuthenticated = false, hasLocalCustomLists = false))
-        assertFalse(isTabVisible("list", isAuthenticated = false, hasLocalCustomLists = false))
-        assertFalse(isTabVisible("favorites", isAuthenticated = false, hasLocalCustomLists = false))
-        assertTrue(isTabVisible("profile", isAuthenticated = false, hasLocalCustomLists = false))
+    fun keepsBookshelfVisibleWhileHidingFavoritesWhenUnauthenticated() {
+        assertTrue(isTabVisible("home", isAuthenticated = false))
+        assertTrue(isTabVisible("list", isAuthenticated = false))
+        assertFalse(isTabVisible("favorites", isAuthenticated = false))
+        assertTrue(isTabVisible("profile", isAuthenticated = false))
 
-        assertTrue(isTabVisible("list", isAuthenticated = false, hasLocalCustomLists = true))
-        assertFalse(isTabVisible("favorites", isAuthenticated = false, hasLocalCustomLists = true))
-
-        assertTrue(isTabVisible("favorites", isAuthenticated = true, hasLocalCustomLists = false))
-        assertTrue(isTabVisible("list", isAuthenticated = true, hasLocalCustomLists = false))
+        assertTrue(isTabVisible("favorites", isAuthenticated = true))
+        assertTrue(isTabVisible("list", isAuthenticated = true))
     }
 
     @Test
@@ -46,7 +43,8 @@ class Pocket300AppTest {
         assertTrue(shouldRedirectUnauthorizedRoute("custom-list/{listId}/edit", isAuthenticated = false, hasLocalCustomLists = true))
         assertTrue(shouldRedirectUnauthorizedRoute("ratings/{threadId}/{postId}", isAuthenticated = false, hasLocalCustomLists = true))
 
-        assertTrue(shouldRedirectUnauthorizedRoute("list", isAuthenticated = false, hasLocalCustomLists = false))
+        assertFalse(shouldRedirectUnauthorizedRoute("list", isAuthenticated = false, hasLocalCustomLists = false))
+        assertFalse(shouldRedirectUnauthorizedRoute("bookshelf/import-bangumi", isAuthenticated = false, hasLocalCustomLists = false))
         assertTrue(shouldRedirectUnauthorizedRoute("custom-list/{listId}", isAuthenticated = false, hasLocalCustomLists = false))
         assertFalse(shouldRedirectUnauthorizedRoute("list", isAuthenticated = false, hasLocalCustomLists = true))
         assertFalse(shouldRedirectUnauthorizedRoute("custom-list/{listId}", isAuthenticated = false, hasLocalCustomLists = true))

@@ -51,10 +51,12 @@ import androidx.navigation.navArgument
 import com.yamibo.pocket300.Pocket300Application
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.GetThreadPostsInput
+import com.yamibo.pocket300.data.BangumiCollectionImporter
 import com.yamibo.pocket300.data.CustomListDatabase
 import com.yamibo.pocket300.data.ThreadAuthorRepository
 import com.yamibo.pocket300.data.ReadingHistoryDatabase
 import com.yamibo.pocket300.data.download.ThreadDownloadManager
+import com.yamibo.pocket300.ui.screens.BangumiImportScreen
 import com.yamibo.pocket300.ui.screens.CustomListDetailScreen
 import com.yamibo.pocket300.ui.screens.CustomListEditorScreen
 import com.yamibo.pocket300.ui.screens.DownloadsScreen
@@ -128,8 +130,8 @@ fun Pocket300App() {
         var updateBannerDismissed by rememberSaveable { mutableStateOf(false) }
         val entry by navController.currentBackStackEntryAsState()
         val route = entry?.destination?.route.orEmpty()
-        val visibleTabs = remember(isAuthenticated, hasLocalCustomLists) {
-            tabs.filter { isTabVisible(it.route, isAuthenticated, hasLocalCustomLists) }
+        val visibleTabs = remember(isAuthenticated) {
+            tabs.filter { isTabVisible(it.route, isAuthenticated) }
         }
         val isTopLevel = visibleTabs.any { it.route == route }
 
@@ -267,9 +269,23 @@ fun Pocket300App() {
                     scrollToTopTrigger = listScrollToTop,
                     canModifyAndSync = isAuthenticated,
                     onCreate = { navController.navigate("custom-list/new") },
+                    onImportBangumi = { navController.navigate("bookshelf/import-bangumi") },
                     onEdit = { navController.navigate("custom-list/$it/edit") },
                     onDownload = { navController.navigate("custom-list/$it?download=true") },
                     onOpen = { navController.navigate("custom-list/$it") },
+                )
+            }
+            composable("bookshelf/import-bangumi") {
+                val session = (context.applicationContext as Pocket300Application).bangumiSession
+                val importer = remember(session, customListDatabase) {
+                    BangumiCollectionImporter(session, customListDatabase)
+                }
+                BangumiImportScreen(
+                    session = session,
+                    importer = importer,
+                    onBack = navController::navigateUp,
+                    onOpenSettings = { navController.navigate("settings") },
+                    onImported = { navController.navigateUp() },
                 )
             }
             composable("custom-list/new") {

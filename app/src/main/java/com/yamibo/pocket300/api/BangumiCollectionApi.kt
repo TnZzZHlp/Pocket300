@@ -21,10 +21,71 @@ internal data class BangumiCollectionUpdate(
     val comment: String? = null,
 )
 
+internal data class BangumiCollectionItem(
+    val subjectId: Int,
+    val collectionType: Int?,
+    val epStatus: Int?,
+    val volStatus: Int?,
+    val rate: Int?,
+    val subject: BangumiCollectionSubject,
+)
+
+internal data class BangumiCollectionSubject(
+    val id: Int,
+    val type: Int,
+    val name: String,
+    val nameCn: String,
+    val shortSummary: String,
+    val coverUrl: String?,
+    val score: Double?,
+    val rank: Int?,
+    val totalEps: Int,
+    val totalVolumes: Int,
+    val date: String?,
+)
+
+internal data class BangumiCollectionPage(
+    val total: Int,
+    val limit: Int,
+    val offset: Int,
+    val data: List<BangumiCollectionItem>,
+    private val entriesRead: Int = data.size,
+) {
+    val hasMore: Boolean get() = offset.toLong() + data.size < total
+
+    internal val nextOffset: Int?
+        get() = (offset.toLong() + entriesRead)
+            .takeIf { hasMore && entriesRead > 0 && it < total }
+            ?.toInt()
+}
+
 internal class BangumiCollectionApi(private val http: BangumiHttp = BangumiHttp()) {
     suspend fun getCurrentUser(accessToken: String): BangumiUser {
         val url = baseUrl.newBuilder().addPathSegment("me").build()
         return http.execute(authenticatedRequest(accessToken).url(url).build(), parse = ::parseBangumiUser)
+    }
+
+    suspend fun listUserCollections(
+        username: String,
+        subjectType: Int? = 1,
+        collectionType: Int? = 3,
+        limit: Int = 30,
+        offset: Int = 0,
+        accessToken: String,
+    ): BangumiCollectionPage {
+        val url = baseUrl.newBuilder().addPathSegment("users").addPathSegment(username)
+            .addPathSegment("collections")
+            .apply {
+                subjectType?.let { addQueryParameter("subject_type", it.toString()) }
+                collectionType?.let { addQueryParameter("type", it.toString()) }
+            }
+            .addQueryParameter("limit", limit.toString())
+            .addQueryParameter("offset", offset.toString())
+            .build()
+        return http.execute(
+            authenticatedRequest(accessToken).url(url).build(),
+            parse = ::parseBangumiCollectionPage,
+        )
     }
 
     suspend fun getUserCollection(

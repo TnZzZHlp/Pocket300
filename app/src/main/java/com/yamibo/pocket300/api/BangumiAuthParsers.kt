@@ -37,12 +37,57 @@ internal fun parseBangumiUserCollection(json: String): BangumiUserCollection {
         ?: throw JSONException("Missing or invalid Bangumi collection type")
     return BangumiUserCollection(
         type = type,
-        rate = body.optInt("rate", -1).takeIf { it in 0..10 },
-        epStatus = body.optInt("ep_status", -1).takeIf { it >= 0 },
-        volStatus = body.optInt("vol_status", -1).takeIf { it >= 0 },
+        rate = body.collectionRate(),
+        epStatus = body.nonNegativeInt("ep_status"),
+        volStatus = body.nonNegativeInt("vol_status"),
         comment = body.opt("comment") as? String,
     )
 }
+
+internal fun parseBangumiCollectionPage(json: String): BangumiCollectionPage {
+    val body = JSONObject(json)
+    val entries = body.optJSONArray("data")
+    val entriesRead = entries?.length() ?: 0
+    val offset = body.nonNegativeInt("offset") ?: 0
+    val data = entries.objects().mapNotNull { entry ->
+        val nestedSubject = entry.optJSONObject("subject")
+        val nestedId = nestedSubject?.positiveInt("id")
+        val id = entry.positiveInt("subject_id") ?: nestedId ?: return@mapNotNull null
+        val subject = nestedSubject?.takeIf { nestedId == null || nestedId == id } ?: JSONObject()
+        BangumiCollectionItem(
+            subjectId = id,
+            collectionType = entry.optInt("type").takeIf { it in 1..5 },
+            epStatus = entry.nonNegativeInt("ep_status"),
+            volStatus = entry.nonNegativeInt("vol_status"),
+            rate = entry.collectionRate(),
+            subject = BangumiCollectionSubject(
+                id = id,
+                type = subject.positiveInt("type") ?: entry.positiveInt("subject_type") ?: 0,
+                name = subject.text("name").orEmpty(),
+                nameCn = subject.text("name_cn").orEmpty(),
+                shortSummary = subject.text("short_summary").orEmpty(),
+                coverUrl = subject.coverUrl(),
+                score = subject.score(),
+                rank = subject.rank(),
+                totalEps = subject.totalEps(),
+                totalVolumes = subject.totalVolumes(),
+                date = subject.text("date"),
+            ),
+        )
+    }.toList()
+    val endOffset = (offset.toLong() + entriesRead).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    return BangumiCollectionPage(
+        total = body.nonNegativeInt("total") ?: endOffset,
+        limit = body.positiveInt("limit") ?: entriesRead,
+        offset = offset,
+        data = data,
+        entriesRead = entriesRead,
+    )
+}
+
+private fun JSONObject.nonNegativeInt(key: String): Int? = optInt(key, -1).takeIf { it >= 0 }
+
+private fun JSONObject.collectionRate(): Int? = nonNegativeInt("rate")?.takeIf { it <= 10 }
 
 internal class BangumiOAuthCallback(val state: String, val code: String?, val error: String?) {
     fun matchesState(pendingState: String?): Boolean =

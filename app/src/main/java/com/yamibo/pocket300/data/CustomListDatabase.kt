@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+internal class BangumiSubjectAlreadyBoundException : IllegalStateException()
+
 class CustomListDatabase internal constructor(context: Context, databaseName: String = DATABASE_NAME) :
     SQLiteOpenHelper(context, databaseName, null, DATABASE_VERSION) {
 
@@ -133,7 +135,11 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         autoDeleteAfterImageReading: Boolean,
         bangumi: BangumiSubjectBinding?,
         now: Long = System.currentTimeMillis(),
+        requireUnboundBangumiSubject: Boolean = false,
     ): Long = writableDatabase.transaction {
+        if (requireUnboundBangumiSubject && bangumi != null && this.hasBangumiSubject(bangumi.subjectId)) {
+            throw BangumiSubjectAlreadyBoundException()
+        }
         val id = if (listId == null) {
             val values = listValues(
                 name, keywords, searchType, now, autoRefreshIntervalHours, autoDownloadNewThreads,
@@ -218,6 +224,23 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         "$LIST_SELECT WHERE l.id = ?",
         arrayOf(id.toString()),
     ).use { cursor -> if (cursor.moveToFirst()) cursor.toCustomList() else null }
+
+    internal fun getBoundBangumiSubjectIds(): Set<Int> = readableDatabase.rawQuery(
+        "SELECT DISTINCT subject_id FROM $BANGUMI_TABLE",
+        null,
+    ).use { cursor ->
+        buildSet {
+            while (cursor.moveToNext()) add(cursor.getInt(0))
+        }
+    }
+
+    internal fun hasBangumiSubject(subjectId: Int): Boolean =
+        readableDatabase.hasBangumiSubject(subjectId)
+
+    private fun SQLiteDatabase.hasBangumiSubject(subjectId: Int): Boolean = rawQuery(
+        "SELECT 1 FROM $BANGUMI_TABLE WHERE subject_id = ? LIMIT 1",
+        arrayOf(subjectId.toString()),
+    ).use { it.moveToFirst() }
 
     fun upsertBangumiBinding(listId: Long, binding: BangumiSubjectBinding) {
         writableDatabase.insertWithOnConflict(

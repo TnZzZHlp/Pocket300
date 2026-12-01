@@ -9,15 +9,8 @@ internal fun navigationContentBottomPadding(isTopLevel: Boolean, navigationBarPa
 internal fun shouldScrollTabToTopOnClick(currentRoute: String, targetRoute: String): Boolean =
     currentRoute == targetRoute
 
-internal fun isTabVisible(
-    route: String,
-    isAuthenticated: Boolean,
-    hasLocalCustomLists: Boolean,
-): Boolean = when (route) {
-    "favorites" -> isAuthenticated
-    "list" -> isAuthenticated || hasLocalCustomLists
-    else -> true
-}
+internal fun isTabVisible(route: String, isAuthenticated: Boolean): Boolean =
+    route != "favorites" || isAuthenticated
 
 internal fun shouldRedirectUnauthorizedRoute(
     currentRoute: String,
@@ -31,8 +24,7 @@ internal fun shouldRedirectUnauthorizedRoute(
         currentRoute == "custom-list/new" -> true
         currentRoute.startsWith("custom-list/") && currentRoute.endsWith("/edit") -> true
         currentRoute.startsWith("ratings/") -> true
-        !hasLocalCustomLists &&
-            (currentRoute == "list" || currentRoute.startsWith("custom-list/")) -> true
+        !hasLocalCustomLists && currentRoute.startsWith("custom-list/") -> true
         else -> false
     }
 }

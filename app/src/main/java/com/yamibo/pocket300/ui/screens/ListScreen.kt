@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,12 +24,15 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -85,6 +89,7 @@ internal fun ListScreen(
     scrollToTopTrigger: Int = 0,
     canModifyAndSync: Boolean = true,
     onCreate: () -> Unit,
+    onImportBangumi: () -> Unit,
     onEdit: (Long) -> Unit,
     onDownload: (Long) -> Unit,
     onOpen: (Long) -> Unit,
@@ -109,6 +114,8 @@ internal fun ListScreen(
     val preferences = remember(context) { BookshelfPreferences(context) }
     var settings by remember(preferences) { mutableStateOf(preferences.load()) }
     var displaySheetOpen by rememberSaveable { mutableStateOf(false) }
+    var createMenuOpen by remember { mutableStateOf(false) }
+    val listCount by database.listCount.collectAsState()
     var searchActive by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val gridState = rememberLazyGridState()
@@ -181,7 +188,7 @@ internal fun ListScreen(
     }
 
     BackHandler(enabled = searchActive, onBack = ::closeSearch)
-    LaunchedEffect(reload) { state = load { loadOverview() } }
+    LaunchedEffect(reload, listCount) { state = load { loadOverview() } }
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger > 0) gridState.animateScrollToItem(0)
     }
@@ -212,8 +219,27 @@ internal fun ListScreen(
                 IconButton(onClick = ::refreshAll, enabled = canRefresh && hasLists) {
                     Icon(Icons.Rounded.Refresh, stringResource(R.string.bookshelf_refresh_all))
                 }
-                IconButton(onClick = onCreate) {
+            }
+            Box {
+                IconButton(onClick = { createMenuOpen = true }) {
                     Icon(Icons.Rounded.Add, stringResource(R.string.custom_list_create))
+                }
+                DropdownMenu(expanded = createMenuOpen, onDismissRequest = { createMenuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.bangumi_import_manual_create)) },
+                        enabled = canModifyAndSync,
+                        onClick = {
+                            createMenuOpen = false
+                            onCreate()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.bangumi_import_title)) },
+                        onClick = {
+                            createMenuOpen = false
+                            onImportBangumi()
+                        },
+                    )
                 }
             }
         },
@@ -281,6 +307,13 @@ internal fun ListScreen(
                         actionLabel = stringResource(
                             if (noMatches) R.string.bookshelf_reset_filters else R.string.custom_list_create,
                         ),
+                        secondaryAction = {
+                            if (!noMatches) {
+                                TextButton(onClick = onImportBangumi) {
+                                    Text(stringResource(R.string.bangumi_import_title))
+                                }
+                            }
+                        },
                     )
                 } else {
                     val columns = if (settings.layoutMode == BookshelfLayoutMode.LIST) 1 else settings.gridColumns

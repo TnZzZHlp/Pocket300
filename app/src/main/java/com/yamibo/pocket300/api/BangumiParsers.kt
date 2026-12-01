@@ -42,9 +42,9 @@ internal fun parseBangumiSubjectDetail(json: String): BangumiSubjectDetail {
     )
 }
 
-private fun JSONObject.totalEps(): Int = positiveInt("total_episodes") ?: positiveInt("eps") ?: 0
+internal fun JSONObject.totalEps(): Int = positiveInt("total_episodes") ?: positiveInt("eps") ?: 0
 
-private fun JSONObject.totalVolumes(): Int = positiveInt("volumes") ?: 0
+internal fun JSONObject.totalVolumes(): Int = positiveInt("volumes") ?: 0
 
 private fun JSONObject.tags(): List<String> = optJSONArray("tags").objects()
     .mapNotNull { tag -> tag.text("name")?.let { it to tag.optInt("count") } }
@@ -68,21 +68,21 @@ private fun JSONObject.aliases(): List<String> = optJSONArray("infobox").objects
     .distinct()
     .toList()
 
-private fun JSONArray?.objects(): Sequence<JSONObject> =
+internal fun JSONArray?.objects(): Sequence<JSONObject> =
     if (this == null) emptySequence() else (0 until length()).asSequence().mapNotNull(::optJSONObject)
 
-private fun JSONObject.text(key: String): String? =
+internal fun JSONObject.text(key: String): String? =
     (opt(key) as? String)?.trim()?.takeIf(String::isNotEmpty)
 
-private fun JSONObject.positiveInt(key: String): Int? = optInt(key).takeIf { it > 0 }
+internal fun JSONObject.positiveInt(key: String): Int? = optInt(key).takeIf { it > 0 }
 
-private fun JSONObject.coverUrl(): String? = optJSONObject("images")?.let { images ->
+internal fun JSONObject.coverUrl(): String? = optJSONObject("images")?.let { images ->
     listOf("large", "common", "medium", "grid").firstNotNullOfOrNull { images.text(it) }
 }
 
-private fun JSONObject.score(): Double? =
+internal fun JSONObject.score(): Double? =
     (optJSONObject("rating")?.optDouble("score") ?: optDouble("score"))
         .takeIf { it.isFinite() && it > 0.0 && it <= 10.0 }
 
-private fun JSONObject.rank(): Int? =
+internal fun JSONObject.rank(): Int? =
     optJSONObject("rating")?.positiveInt("rank") ?: positiveInt("rank")
