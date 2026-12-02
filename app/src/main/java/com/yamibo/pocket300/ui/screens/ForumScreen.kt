@@ -1,25 +1,35 @@
 package com.yamibo.pocket300.ui.screens
 
-import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import com.yamibo.pocket300.ui.icons.ExpandLess
@@ -30,15 +40,16 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -50,14 +61,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.GetForumThreadsInput
+import com.yamibo.pocket300.api.YamiboForumChild
 import com.yamibo.pocket300.api.YamiboForumThreadSort
 import com.yamibo.pocket300.api.YamiboForumThreadsPage
 import com.yamibo.pocket300.api.YamiboThread
+import com.yamibo.pocket300.api.YamiboThreadType
 import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.LoadState
@@ -65,7 +81,6 @@ import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.components.AutoLoadNextPage
 import com.yamibo.pocket300.ui.components.ListFooter
-import com.yamibo.pocket300.ui.components.SectionLabel
 import com.yamibo.pocket300.ui.components.ThreadCard
 import com.yamibo.pocket300.ui.components.ThreadListLoadingSkeleton
 import com.yamibo.pocket300.ui.load
@@ -94,6 +109,9 @@ internal fun clearForumSnapshots() {
 internal const val STICKY_THREADS_INITIAL_EXPANDED = false
 
 internal fun isStickyThread(stickyLevel: Int): Boolean = stickyLevel > 0
+
+internal fun shouldShowForumTypeFilterBar(threadTypes: List<YamiboThreadType>): Boolean =
+    threadTypes.isNotEmpty()
 
 
 @OptIn(
@@ -130,7 +148,6 @@ internal fun ForumScreen(
     var stickyThreadsExpanded by rememberSaveable(forumId) {
         mutableStateOf(STICKY_THREADS_INITIAL_EXPANDED)
     }
-    var sortMenuExpanded by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     LaunchedEffect(authStateVersion) {
@@ -193,6 +210,7 @@ internal fun ForumScreen(
         }
         refreshingThreads = false
     }
+    val readyPage = (state as? LoadState.Ready)?.value?.page
     ScreenScaffold(
         modifier = with(sharedTransitionScope) {
             Modifier.sharedBounds(
@@ -200,18 +218,26 @@ internal fun ForumScreen(
                 animatedVisibilityScope
             )
         },
-        title = (state as? LoadState.Ready)?.value?.page?.forum?.name ?: stringResource(R.string.forum_title),
+        title = readyPage?.forum?.name ?: stringResource(R.string.forum_title),
         onBack = onBack,
         onSearch = onSearch,
         onRefresh = { refreshingThreads = true; pageNumber = 1; reload++ },
         isRefreshing = refreshingThreads,
         onTopBarDoubleClick = { coroutineScope.launch { listState.animateScrollToItem(0) } },
+        collapseTopBarOnScroll = true,
+        showTopBarDividerOnOverlap = !shouldShowForumTypeFilterBar(readyPage?.threadTypes.orEmpty()),
+        actions = {
+            ForumSortAction(sort = sort, onSort = {
+                sort = it
+                pageNumber = 1
+            })
+        },
     ) { padding ->
         LoadContent(
             state,
             padding,
             onRetry = { reload++ },
-            loading = { ThreadListLoadingSkeleton(showFilters = true) },
+            loading = { ThreadListLoadingSkeleton(showFilters = true, compactFilters = true) },
         ) { content ->
             val page = content.page
             val (stickyThreads, regularThreads) = remember(content.threads) {
@@ -226,90 +252,22 @@ internal fun ForumScreen(
                 hasNextPage = page.pagination.hasNextPage && !content.isLoadingMore && loadMoreError == null,
                 onLoadMore = { pageNumber = page.pagination.page + 1 },
             )
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(0.dp),
-            ) {
+            ForumThreadList(state = listState, isRefreshing = refreshingThreads) {
                 if (page.subforums.isNotEmpty()) {
-                    item {
-                        Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                            SectionLabel(stringResource(R.string.forum_subforums))
-                        }
-                    }
-                    item {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(page.subforums, key = { it.id }) { subforum ->
-                                AssistChip(
-                                    onClick = { onForum(subforum.id) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Rounded.Forum,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    },
-                                    label = { Text(stringResource(R.string.forum_subforum_summary, subforum.name, subforum.threadCount)) },
-                                )
-                            }
-                        }
+                    item(key = "subforums") {
+                        ForumSubforums(subforums = page.subforums, onForum = onForum)
                     }
                 }
-                stickyHeader(key = "thread-filters") {
-                    Surface(
-                        color = MaterialTheme.colorScheme.background,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                LazyRow(
-                                    modifier = Modifier.weight(1f),
-                                    contentPadding = PaddingValues(start = 16.dp, end = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    item {
-                                        FilterChip(
-                                            selected = selectedTypeId == null,
-                                            onClick = { selectedTypeId = null; pageNumber = 1 },
-                                            label = { Text(stringResource(R.string.forum_filter_all)) },
-                                        )
-                                    }
-                                    items(page.threadTypes, key = { it.id }) { type ->
-                                        FilterChip(
-                                            selected = selectedTypeId == type.id,
-                                            onClick = { selectedTypeId = type.id; pageNumber = 1 },
-                                            label = { Text(type.name) },
-                                        )
-                                    }
-                                }
-                                Box(Modifier.padding(end = 8.dp)) {
-                                    TextButton(onClick = { sortMenuExpanded = true }) {
-                                        Text(stringResource(forumSortLabel(sort)), style = MaterialTheme.typography.labelMedium)
-                                        Icon(Icons.Rounded.ExpandMore, contentDescription = stringResource(R.string.forum_sort), modifier = Modifier.size(16.dp))
-                                    }
-                                    ForumSortMenu(
-                                        expanded = sortMenuExpanded,
-                                        sort = sort,
-                                        onDismiss = { sortMenuExpanded = false },
-                                        onSort = {
-                                            sort = it
-                                            pageNumber = 1
-                                            sortMenuExpanded = false
-                                        },
-                                    )
-                                }
-                            }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                            AnimatedVisibility(visible = refreshingThreads) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            }
-                        }
+                if (shouldShowForumTypeFilterBar(page.threadTypes)) {
+                    stickyHeader(key = "thread-filters") {
+                        ForumTypeFilterBar(
+                            threadTypes = page.threadTypes,
+                            selectedTypeId = selectedTypeId,
+                            onSelectType = {
+                                selectedTypeId = it
+                                pageNumber = 1
+                            },
+                        )
                     }
                 }
                 threadLoadError?.let { message ->
@@ -454,6 +412,139 @@ internal fun ForumScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ForumThreadList(
+    state: LazyListState,
+    isRefreshing: Boolean,
+    content: LazyListScope.() -> Unit,
+) {
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            state = state,
+            contentPadding = PaddingValues(bottom = 16.dp),
+            content = content,
+        )
+        AnimatedVisibility(
+            visible = isRefreshing,
+            modifier = Modifier.align(Alignment.TopCenter),
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun ForumSubforums(subforums: List<YamiboForumChild>, onForum: (Int) -> Unit) {
+    Column {
+        Text(
+            text = stringResource(R.string.forum_subforums),
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(start = 12.dp, top = 6.dp, end = 12.dp),
+        )
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(subforums, key = { it.id }) { subforum ->
+                    AssistChip(
+                        onClick = { onForum(subforum.id) },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Forum, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = {
+                            Text(stringResource(R.string.forum_subforum_summary, subforum.name, subforum.threadCount))
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForumTypeFilterBar(
+    threadTypes: List<YamiboThreadType>,
+    selectedTypeId: Int?,
+    onSelectType: (Int?) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            item(key = "all-types") {
+                ForumTypeTag(
+                    label = stringResource(R.string.forum_filter_all),
+                    selected = selectedTypeId == null,
+                    onClick = { onSelectType(null) },
+                )
+            }
+            items(threadTypes, key = { it.id }) { type ->
+                ForumTypeTag(
+                    label = type.name,
+                    selected = selectedTypeId == type.id,
+                    onClick = { onSelectType(type.id) },
+                )
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    }
+}
+
+@Composable
+private fun ForumTypeTag(label: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (selected) colors.secondaryContainer else colors.surfaceContainer)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .heightIn(min = 28.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun ForumSortAction(sort: YamiboForumThreadSort, onSort: (YamiboForumThreadSort) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TextButton(
+            onClick = { expanded = true },
+            contentPadding = PaddingValues(horizontal = 8.dp),
+        ) {
+            Text(stringResource(forumSortLabel(sort)), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            Icon(
+                Icons.Rounded.ExpandMore,
+                contentDescription = stringResource(R.string.forum_sort),
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        ForumSortMenu(
+            expanded = expanded,
+            sort = sort,
+            onDismiss = { expanded = false },
+            onSort = {
+                onSort(it)
+                expanded = false
+            },
+        )
     }
 }
 

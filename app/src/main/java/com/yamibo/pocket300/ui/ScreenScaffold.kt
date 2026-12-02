@@ -82,6 +82,12 @@ internal fun pullRefreshIndicatorMode(
 internal fun screenTopBarContainerColor(baseColor: Color, transparent: Boolean): Color =
     if (transparent) baseColor.copy(alpha = 0f) else baseColor
 
+internal fun shouldShowScreenTopBarDivider(
+    transparentTopBar: Boolean,
+    overlappedFraction: Float,
+    collapsedFraction: Float,
+): Boolean = !transparentTopBar && overlappedFraction > 0.01f && collapsedFraction < 0.99f
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ScreenScaffold(
@@ -95,23 +101,40 @@ internal fun ScreenScaffold(
     onSettings: (() -> Unit)? = null,
     onTopBarDoubleClick: (() -> Unit)? = null,
     transparentTopBar: Boolean = false,
+    collapseTopBarOnScroll: Boolean = false,
+    showTopBarDividerOnOverlap: Boolean = true,
     actions: @Composable RowScope.() -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
     floatingActionButton: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val scrollBehavior = if (collapseTopBarOnScroll) {
+        TopAppBarDefaults.enterAlwaysScrollBehavior()
+    } else {
+        TopAppBarDefaults.pinnedScrollBehavior()
+    }
     val showTopBarDivider by remember(scrollBehavior, transparentTopBar) {
-        derivedStateOf { !transparentTopBar && scrollBehavior.state.overlappedFraction > 0.01f }
+        derivedStateOf {
+            shouldShowScreenTopBarDivider(
+                transparentTopBar = transparentTopBar,
+                overlappedFraction = scrollBehavior.state.overlappedFraction,
+                collapsedFraction = scrollBehavior.state.collapsedFraction,
+            )
+        }
     }
     val topBarContainerColor = screenTopBarContainerColor(
         baseColor = MaterialTheme.colorScheme.surface,
         transparent = transparentTopBar,
     )
-    val topBarScrolledContainerColor = screenTopBarContainerColor(
-        baseColor = MaterialTheme.colorScheme.surfaceContainer,
-        transparent = transparentTopBar,
-    )
+    val topBarScrolledContainerColor = if (collapseTopBarOnScroll) {
+        topBarContainerColor
+    } else {
+        screenTopBarContainerColor(
+            baseColor = MaterialTheme.colorScheme.surfaceContainer,
+            transparent = transparentTopBar,
+        )
+    }
+    val currentTopBarDoubleClick by rememberUpdatedState(onTopBarDoubleClick)
     val topBarTitleAlpha by animateFloatAsState(
         targetValue = if (transparentTopBar) 0f else 1f,
         label = "topBarTitleAlpha",
@@ -124,8 +147,14 @@ internal fun ScreenScaffold(
                     modifier = if (onTopBarDoubleClick == null) {
                         Modifier
                     } else {
-                        Modifier.pointerInput(onTopBarDoubleClick) {
-                            detectTapGestures(onDoubleTap = { onTopBarDoubleClick() })
+                        Modifier.pointerInput(scrollBehavior, collapseTopBarOnScroll) {
+                            detectTapGestures(onDoubleTap = {
+                                if (collapseTopBarOnScroll) {
+                                    scrollBehavior.state.heightOffset = 0f
+                                    scrollBehavior.state.contentOffset = 0f
+                                }
+                                currentTopBarDoubleClick?.invoke()
+                            })
                         }
                     },
                     title = {
@@ -159,7 +188,7 @@ internal fun ScreenScaffold(
                     ),
                     scrollBehavior = scrollBehavior,
                 )
-                if (showTopBarDivider) {
+                if (showTopBarDividerOnOverlap && showTopBarDivider) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }

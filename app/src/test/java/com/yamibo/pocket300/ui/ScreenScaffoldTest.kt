@@ -3,9 +3,33 @@ package com.yamibo.pocket300.ui
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScreenScaffoldTest {
+    @Test
+    fun hidesOverlappedTopBarDividerAtCollapseThreshold() {
+        assertFalse(
+            shouldShowScreenTopBarDivider(
+                transparentTopBar = false,
+                overlappedFraction = 1f,
+                collapsedFraction = 0.99f,
+            ),
+        )
+    }
+
+    @Test
+    fun showsOverlappedTopBarDividerBelowCollapseThreshold() {
+        assertTrue(
+            shouldShowScreenTopBarDivider(
+                transparentTopBar = false,
+                overlappedFraction = 1f,
+                collapsedFraction = 0.98f,
+            ),
+        )
+    }
+
     @Test
     fun hidesRefreshingIndicatorWhenScreenProvidesItsOwnProgress() {
         assertEquals(
