@@ -1,6 +1,7 @@
 package com.yamibo.pocket300.ui.editor
 
 import java.net.URI
+import java.util.regex.Pattern
 
 object BbcodeConverter {
     fun htmlToBbcode(html: String): String {
@@ -26,10 +27,14 @@ object BbcodeConverter {
     }.toList()
 }
 
-private val smileyCode = Regex("""\{:[^{}:\s]+:\}""")
-private val hexColor = Regex("#[0-9a-fA-F]{6}")
-private val rgbColor = Regex("""rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)""", RegexOption.IGNORE_CASE)
-private val fontPixels = listOf(10, 13, 16, 18, 24, 32, 48)
+private val smileyCode = Pattern.compile("""\{:[^{}:\s]+:\}""")
+private const val HEX_DIGITS = "0123456789abcdef"
+private val unicodeRgbColor = Pattern.compile(
+    """rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)""",
+    Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE,
+)
+private val rgbVerticalTabIsSpace = unicodeRgbColor.matcher("rgb(\u000b0,0,0)").matches()
+private val fontPixels = intArrayOf(10, 13, 16, 18, 24, 32, 48)
 private val fontKeywords = mapOf(
     "xx-small" to 1,
     "x-small" to 1,
@@ -43,28 +48,87 @@ private val fontKeywords = mapOf(
 private val textAlignments = setOf("left", "center", "right")
 
 internal fun normalizedColor(color: String?): String? {
-    if (color == null) return null
-    if (hexColor.matches(color)) return color.lowercase()
-    if (Regex("#[0-9a-fA-F]{3}").matches(color)) {
-        return "#" + color.drop(1).lowercase().map { "$it$it" }.joinToString("")
+    if (color.isNullOrEmpty()) return null
+    if (color[0] == '#') {
+        val short = color.length == 4
+        if (!short && color.length != 7) return null
+        var packed = 0
+        var uppercase = false
+        for (index in 1 until color.length) {
+            val ch = color[index]
+            val digit = when (ch) {
+                in '0'..'9' -> ch - '0'
+                in 'a'..'f' -> ch - 'a' + 10
+                in 'A'..'F' -> {
+                    uppercase = true
+                    ch - 'A' + 10
+                }
+                else -> return null
+            }
+            packed = if (short) (packed shl 8) or (digit * 17) else (packed shl 4) or digit
+        }
+        return if (short || uppercase) rgbHex(packed) else color
     }
-    val rgb = rgbColor.matchEntire(color)?.groupValues?.drop(1)?.map(String::toInt) ?: return null
-    return rgb.takeIf { it.all { channel -> channel <= 255 } }
-        ?.joinToString("", prefix = "#") { it.toString(16).padStart(2, '0') }
+    if (color.length < 10 || color.last() != ')' || !color.startsWith("rgb(", ignoreCase = true)) return null
+    val end = color.lastIndex
+    var cursor = 4
+    var packed = 0
+    var inRange = true
+    for (channel in 0..2) {
+        while (cursor < end && color[cursor].isRgbSpace()) cursor++
+        val start = cursor
+        var value = 0
+        while (cursor < end && color[cursor] in '0'..'9') {
+            if (cursor - start == 3) return null
+            value = value * 10 + (color[cursor++] - '0')
+        }
+        val hasDigits = cursor != start
+        while (cursor < end && color[cursor].isRgbSpace()) cursor++
+        if (color[cursor] > '\u007f') return normalizeUnicodeRgb(color)
+        if (!hasDigits || color[cursor] != (if (channel == 2) ')' else ',')) return null
+        cursor++
+        if (value > 255) inRange = false
+        packed = (packed shl 8) or value
+    }
+    return if (cursor == color.length && inRange) rgbHex(packed) else null
+}
+
+private fun Char.isRgbSpace(): Boolean =
+    this == ' ' || (this in '\t'..'\r' && (this != '\u000b' || rgbVerticalTabIsSpace))
+
+private fun normalizeUnicodeRgb(color: String): String? {
+    val matcher = unicodeRgbColor.matcher(color)
+    if (!matcher.matches()) return null
+    val red = matcher.group(1)!!.toInt()
+    val green = matcher.group(2)!!.toInt()
+    val blue = matcher.group(3)!!.toInt()
+    return if (red <= 255 && green <= 255 && blue <= 255) rgbHex((red shl 16) or (green shl 8) or blue) else null
+}
+
+private fun rgbHex(packed: Int): String {
+    val chars = CharArray(7)
+    chars[0] = '#'
+    for (index in 1..6) chars[index] = HEX_DIGITS[(packed ushr ((6 - index) * 4)) and 15]
+    return chars.concatToString()
 }
 
 private fun discuzSize(size: String?): Int? = size?.toIntOrNull()?.takeIf { it in 1..7 }
 
 internal fun editorHttpUrl(value: String): String? = runCatching { URI(value) }.getOrNull()
-    ?.takeIf { it.scheme?.lowercase() in setOf("https", "http") && it.host != null && it.userInfo == null }
+    ?.takeIf {
+        (it.scheme.equals("https", ignoreCase = true) || it.scheme.equals("http", ignoreCase = true)) &&
+            it.host != null && it.userInfo == null
+    }
     ?.let { value }
 
-private fun bbcodeUrl(value: String): String? = editorHttpUrl(value)?.takeUnless { '[' in it || ']' in it }
+private fun bbcodeUrl(value: String): String? = if ('[' in value || ']' in value) null else editorHttpUrl(value)
+
+private fun isSmiley(value: String): Boolean = smileyCode.matcher(value).matches()
 
 private fun EditorNode.hasContent(): Boolean = when (tag) {
-    "" -> value.replace("\u200b", "").isNotBlank()
+    "" -> value.any { it != '\u200b' && !it.isWhitespace() }
     "img" -> attributes["data-aid"]?.toIntOrNull()?.let { it > 0 } == true ||
-        attributes["data-smiley"]?.let(smileyCode::matches) == true || attributes["src"]?.let(::bbcodeUrl) != null
+        attributes["data-smiley"]?.let(::isSmiley) == true || attributes["src"]?.let(::bbcodeUrl) != null
     else -> children.any(EditorNode::hasContent)
 }
 
@@ -80,60 +144,92 @@ private fun StringBuilder.appendBbcode(node: EditorNode, inList: Boolean = false
         "br" -> { append('\n'); return }
         "img" -> {
             val aid = attrs["data-aid"]?.toIntOrNull()?.takeIf { it > 0 }
-            val smiley = attrs["data-smiley"]?.takeIf(smileyCode::matches)
-            val url = attrs["src"]?.let(::bbcodeUrl)
-            when {
-                aid != null -> append("[attach]$aid[/attach]")
-                smiley != null -> append(smiley)
-                url != null -> append("[img]$url[/img]")
+            if (aid != null) append("[attach]").append(aid).append("[/attach]")
+            else {
+                val smiley = attrs["data-smiley"]?.takeIf(::isSmiley)
+                if (smiley != null) append(smiley)
+                else attrs["src"]?.let(::bbcodeUrl)?.let { append("[img]").append(it).append("[/img]") }
             }
             return
         }
         "pre" -> {
             append("[code]")
-            node.children.forEach { append(it.plainText()) }
+            node.appendPlainTextTo(this)
             append("[/code]")
             return
         }
     }
-    val css = attrs["style"].orEmpty().split(';').mapNotNull {
-        val colon = it.indexOf(':')
-        if (colon < 0) null else it.take(colon).trim().lowercase() to it.substring(colon + 1).trim().lowercase()
-    }.toMap()
-    val decoration = css["text-decoration"].orEmpty() + " " + css["text-decoration-line"].orEmpty()
-    val formats = buildList {
-        fun format(name: String, value: Any? = null) { add(name to value) }
-        when (tag) {
-            "blockquote" -> format("quote")
-            "a" -> attrs["href"]?.let(::bbcodeUrl)?.let { format("url", it) }
-        }
-        (attrs["align"]?.lowercase() ?: css["text-align"] ?: "center".takeIf { tag == "center" })
-            ?.takeIf { it in textAlignments }?.let { format("align", it) }
-        if (tag in setOf("b", "strong") || css["font-weight"] == "bold" ||
-            (css["font-weight"]?.toIntOrNull() ?: 0) >= 600) format("b")
-        if (tag in setOf("i", "em") || css["font-style"] in setOf("italic", "oblique")) format("i")
-        if (tag == "u" || "underline" in decoration) format("u")
-        if (tag in setOf("s", "strike", "del") || "line-through" in decoration) format("s")
-        normalizedColor(css["color"] ?: attrs["color"])?.let { format("color", it) }
-        val size = discuzSize(attrs["size"]) ?: css["font-size"]?.let { cssSize ->
-            fontKeywords[cssSize] ?: cssSize.takeIf { it.endsWith("px") }
-                ?.removeSuffix("px")?.toIntOrNull()?.let { px ->
-                    fontPixels.indices.minBy { kotlin.math.abs(fontPixels[it] - px) } + 1
-                }
-        }
-        size?.let { format("size", it) }
-        if (tag == "ul" || tag == "ol") format("list", if (tag == "ol") 1 else null)
+    val css = attrs["style"]?.let(::parseCss)
+    val quote = tag == "blockquote"
+    val url = if (tag == "a") attrs["href"]?.let(::bbcodeUrl) else null
+    val align = (attrs["align"]?.lowercase() ?: css?.get("text-align") ?: "center".takeIf { tag == "center" })
+        ?.takeIf { it in textAlignments }
+    val weight = css?.get("font-weight")
+    val bold = tag == "b" || tag == "strong" || weight == "bold" || (weight?.toIntOrNull() ?: 0) >= 600
+    val style = css?.get("font-style")
+    val italic = tag == "i" || tag == "em" || style == "italic" || style == "oblique"
+    val decoration = css?.get("text-decoration")
+    val decorationLine = css?.get("text-decoration-line")
+    val underline = tag == "u" || decoration?.contains("underline") == true || decorationLine?.contains("underline") == true
+    val strike = tag == "s" || tag == "strike" || tag == "del" ||
+        decoration?.contains("line-through") == true || decorationLine?.contains("line-through") == true
+    val color = normalizedColor(css?.get("color") ?: attrs["color"])
+    val size = discuzSize(attrs["size"]) ?: css?.get("font-size")?.let { cssSize ->
+        fontKeywords[cssSize] ?: cssSize.takeIf { it.endsWith("px") }
+            ?.removeSuffix("px")?.toIntOrNull()?.let { px ->
+                fontPixels.indices.minBy { kotlin.math.abs(fontPixels[it] - px) } + 1
+            }
     }
-    val block = tag in setOf("p", "div", "center") && formats.none { it.first == "align" }
+    val list = tag == "ul" || tag == "ol"
+    val block = align == null && (tag == "p" || tag == "div" || tag == "center")
+    val item = tag == "li"
     if (block) breakLine()
     val start = length
-    if (tag == "li" && inList) append("[*]")
-    formats.forEach { (name, value) -> append(if (value == null) "[$name]" else "[$name=$value]") }
+    if (item && inList) append("[*]")
+    val formatStart = length
+    if (quote) append("[quote]")
+    if (url != null) append("[url=").append(url).append(']')
+    if (align != null) append("[align=").append(align).append(']')
+    if (bold) append("[b]")
+    if (italic) append("[i]")
+    if (underline) append("[u]")
+    if (strike) append("[s]")
+    if (color != null) append("[color=").append(color).append(']')
+    if (size != null) append("[size=").append(size).append(']')
+    if (list) append(if (tag == "ol") "[list=1]" else "[list]")
     val contentStart = length
-    node.children.forEach { appendBbcode(it, inList || tag == "ul" || tag == "ol") }
-    if (length == contentStart && (formats.isNotEmpty() || tag != "li")) setLength(start)
-    else formats.asReversed().forEach { (name, _) -> append("[/$name]") }
+    node.children.forEach { appendBbcode(it, inList || list) }
+    if (length == contentStart && (contentStart != formatStart || !item)) setLength(start)
+    else {
+        if (list) append("[/list]")
+        if (size != null) append("[/size]")
+        if (color != null) append("[/color]")
+        if (strike) append("[/s]")
+        if (underline) append("[/u]")
+        if (italic) append("[/i]")
+        if (bold) append("[/b]")
+        if (align != null) append("[/align]")
+        if (url != null) append("[/url]")
+        if (quote) append("[/quote]")
+    }
     if (block) breakLine()
+}
+
+private fun parseCss(style: String): Map<String, String>? {
+    var css: MutableMap<String, String>? = null
+    var start = 0
+    while (start < style.length) {
+        val separator = style.indexOf(';', start)
+        val end = if (separator < 0) style.length else separator
+        var colon = start
+        while (colon < end && style[colon] != ':') colon++
+        if (colon < end) {
+            val values = css ?: HashMap<String, String>().also { css = it }
+            values[style.substring(start, colon).trim().lowercase()] = style.substring(colon + 1, end).trim().lowercase()
+        }
+        start = end + 1
+    }
+    return css
 }
 
 private class BbcodeHtml(
@@ -153,22 +249,38 @@ private class BbcodeHtml(
             "" -> appendText(arg)
             "b", "i", "u", "s" -> wrap("<${node.tag}>", "</${node.tag}>")
             "quote" -> wrap("<blockquote>", "</blockquote>")
-            "code" -> append("<pre><code>${htmlEscape(arg)}</code></pre>")
+            "code" -> {
+                append("<pre><code>")
+                appendEscapedHtml(arg)
+                append("</code></pre>")
+            }
             "color" -> normalizedColor(arg)?.let { wrap("<font color=\"$it\">", "</font>") } ?: wrap("", "")
             "size" -> discuzSize(arg)?.let { wrap("<font size=\"$it\">", "</font>") } ?: wrap("", "")
             "align" -> arg.lowercase().takeIf { it in textAlignments }
                 ?.let { wrap("<div style=\"text-align:$it\">", "</div>") } ?: wrap("", "")
             "url" -> {
                 val url = bbcodeUrl(arg.ifEmpty { node.plainText() })
-                if (url != null) wrap("<a href=\"${htmlEscape(url)}\">", "</a>") else wrap("", "")
+                if (url != null) {
+                    append("<a href=\"")
+                    appendEscapedHtml(url)
+                    wrap("\">", "</a>")
+                } else wrap("", "")
             }
-            "img" -> bbcodeUrl(arg)?.let { append("<img src=\"${htmlEscape(it)}\">") }
-                ?: appendText("[img]$arg[/img]")
+            "img" -> {
+                val url = bbcodeUrl(arg)
+                if (url != null) {
+                    append("<img src=\"")
+                    appendEscapedHtml(url)
+                    append("\">")
+                } else appendText("[img]$arg[/img]")
+            }
             "attach" -> {
                 val aid = arg.toIntOrNull()?.takeIf { it > 0 }
                 val url = attachments[aid]?.let(::editorHttpUrl)
                 if (aid != null && url != null) {
-                    append("<img class=\"attachment\" data-aid=\"$aid\" src=\"${htmlEscape(url)}\">")
+                    append("<img class=\"attachment\" data-aid=\"").append(aid).append("\" src=\"")
+                    appendEscapedHtml(url)
+                    append("\">")
                 } else appendText("[attach]$arg[/attach]")
             }
             "list" -> {
@@ -194,28 +306,58 @@ private class BbcodeHtml(
     }
 
     private fun StringBuilder.appendText(value: String) {
-        var start = 0
-        smileyCode.findAll(value).forEach { match ->
-            if (match.range.first > start) append(htmlEscape(value.substring(start, match.range.first)).replace("\n", "<br>"))
-            val code = htmlEscape(match.value)
-            val url = smileys[match.value]?.let(::editorHttpUrl)
-            if (url == null) append("<span data-smiley-pending=\"$code\">$code</span>")
-            else append("<img class=\"smiley\" data-smiley=\"$code\" src=\"${htmlEscape(url)}\">")
-            start = match.range.last + 1
+        if ("{:" !in value) {
+            appendEscapedHtml(value, lineBreaks = true)
+            return
         }
-        append(htmlEscape(value.substring(start)).replace("\n", "<br>"))
+        val matcher = smileyCode.matcher(value)
+        var start = 0
+        while (matcher.find()) {
+            val from = matcher.start()
+            val to = matcher.end()
+            appendEscapedHtml(value, start, from, lineBreaks = true)
+            val url = smileys[matcher.group()]?.let(::editorHttpUrl)
+            if (url == null) {
+                append("<span data-smiley-pending=\"")
+                appendEscapedHtml(value, from, to)
+                append("\">")
+                appendEscapedHtml(value, from, to)
+                append("</span>")
+            } else {
+                append("<img class=\"smiley\" data-smiley=\"")
+                appendEscapedHtml(value, from, to)
+                append("\" src=\"")
+                appendEscapedHtml(url)
+                append("\">")
+            }
+            start = to
+        }
+        appendEscapedHtml(value, start, lineBreaks = true)
     }
 }
 
-internal fun htmlEscape(value: String): String = buildString {
-    value.forEach {
-        append(when (it) {
+internal fun htmlEscape(value: String): String = buildString(value.length) { appendEscapedHtml(value) }
+
+private fun StringBuilder.appendEscapedHtml(
+    value: String,
+    start: Int = 0,
+    end: Int = value.length,
+    lineBreaks: Boolean = false,
+) {
+    var runStart = start
+    for (index in start until end) {
+        val escaped = when (value[index]) {
             '&' -> "&amp;"
             '<' -> "&lt;"
             '>' -> "&gt;"
             '"' -> "&quot;"
             '\'' -> "&#39;"
-            else -> it.toString()
-        })
+            '\n' -> if (lineBreaks) "<br>" else continue
+            else -> continue
+        }
+        if (index > runStart) append(value, runStart, index)
+        append(escaped)
+        runStart = index + 1
     }
+    if (runStart < end) append(value, runStart, end)
 }

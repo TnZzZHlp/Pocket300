@@ -219,33 +219,67 @@ internal fun buildThreadSearchQueryParameters(
     add("searchsubmit" to "yes")
 }
 
+private val SEARCH_INPUT_PATTERN =
+    Regex("""(<input(?=[^>]*\bname=["']srchtxt["'])[^>]*+>)""", RegexOption.IGNORE_CASE)
+private val SEARCH_VALUE_PATTERN =
+    Regex("""\bvalue=["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+private val SEARCH_TOTAL_PATTERN =
+    Regex("""相关内容\s*([\d,]+)\s*个""", RegexOption.IGNORE_CASE)
+private val SEARCH_EXPLICIT_PAGES_PATTERN =
+    Regex("""title=["']共\s*(\d+)\s*页["']""", RegexOption.IGNORE_CASE)
+private val SEARCH_THREAD_ID_PATTERN =
+    Regex("""viewthread(?:&amp;|&)tid=(\d+)""", RegexOption.IGNORE_CASE)
+private val SEARCH_UID_PATTERN =
+    Regex("""space(?:&amp;|&)uid=(\d+)""", RegexOption.IGNORE_CASE)
+private val SEARCH_AUTHOR_MMC_PATTERN =
+    Regex("""<a[^>]*class=["']mmc["'][^>]*+>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
+private val SEARCH_AUTHOR_MUSER_PATTERN =
+    Regex("""<div[^>]*class=["']muser["'][^>]*+>[\s\S]*?<h3[^>]*+>([\s\S]*?)</h3>""", RegexOption.IGNORE_CASE)
+private val SEARCH_AVATAR_PATTERN =
+    Regex("""<a[^>]*class=["']mimg["'][^>]*+>\s*<img[^>]*src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+private val SEARCH_MTIME_PATTERN =
+    Regex("""<span[^>]*class=["']mtime["'][^>]*+>([\s\S]*?)</span>""", RegexOption.IGNORE_CASE)
+private val SEARCH_TITLE_PATTERN =
+    Regex("""<div[^>]*class=["'][^"']*\bthreadlist_tit\b[^"']*["'][^>]*+>([\s\S]*?)</div>""", RegexOption.IGNORE_CASE)
+private val SEARCH_EXCERPT_PATTERN =
+    Regex("""<div[^>]*class=["'][^"']*\bthreadlist_mes\b[^"']*["'][^>]*+>([\s\S]*?)</div>""", RegexOption.IGNORE_CASE)
+private val SEARCH_FORUM_ID_PATTERN =
+    Regex("""forumdisplay(?:&amp;|&)fid=(\d+)""", RegexOption.IGNORE_CASE)
+private val SEARCH_FORUM_NAME_PATTERN =
+    Regex("""<a[^>]*href=["'][^"']*forumdisplay(?:&amp;|&)fid=\d+[^"']*["'][^>]*+>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
+private val SEARCH_VIEWS_PATTERN =
+    Regex("""class=["']dm-eye-fill["'][^>]*+></i>\s*([\d,]+)""", RegexOption.IGNORE_CASE)
+private val SEARCH_REPLIES_PATTERN =
+    Regex("""class=["']dm-chat-s-fill["'][^>]*+></i>\s*([\d,]+)""", RegexOption.IGNORE_CASE)
+private val SEARCH_IMAGE_CONTAINER_PATTERN =
+    Regex("""<div[^>]*class=["'][^"']*\bthreadlist_imgs\d*\b[^"']*["'][^>]*+>[\s\S]*?</div>""", RegexOption.IGNORE_CASE)
+private val SEARCH_IMAGE_SRC_PATTERN =
+    Regex("""<img[^>]*src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+private val SEARCH_ITEM_START_PATTERN =
+    Regex("""<li\s+class=["']list["']\s*>""", RegexOption.IGNORE_CASE)
+private val SEARCH_ID_PATTERN =
+    Regex("""searchid=(\d+)""", RegexOption.IGNORE_CASE)
+private val SEARCH_TIP_PATTERN =
+    Regex("""<div[^>]*class=["']jump_c["'][^>]*+>([\s\S]*?)</div>""", RegexOption.IGNORE_CASE)
+private val SEARCH_TIP_P_PATTERN =
+    Regex("""<p[^>]*+>([\s\S]*?)</p>""", RegexOption.IGNORE_CASE)
+private val SEARCH_BR_PATTERN = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
+private val SEARCH_TAG_PATTERN = Regex("""<[^>]*+>""")
+private val SEARCH_SPACE_BEFORE_LF_PATTERN = Regex("""(?<![ \t])[ \t]++\n""")
+private val SEARCH_SPACE_AFTER_LF_PATTERN = Regex("""\n[ \t]++""")
+private val SEARCH_ENTITY_PATTERN = Regex("""&(?:#(\d+)|#x([\da-f]+)|([a-z]+));""", RegexOption.IGNORE_CASE)
+private val SEARCH_BASE_URI = URI("$YAMIBO_ORIGIN/")
+
 fun parseSearchPage(html: String, context: ParseSearchPageContext): YamiboSearchPage {
     throwForSearchTip(html)
     val keyword = context.keywordOverride ?: run {
-        val input = requiredSearchMatch(
-            html,
-            Regex("""(<input(?=[^>]*\bname=["']srchtxt["'])[^>]*>)""", RegexOption.IGNORE_CASE),
-            "搜索框",
-        )
-        searchText(
-            requiredSearchMatch(
-                input,
-                Regex("""\bvalue=["']([^"']*)["']""", RegexOption.IGNORE_CASE),
-                "搜索关键字"
-            )
-        )
+        val input = requiredSearchMatch(html, SEARCH_INPUT_PATTERN, "搜索框")
+        searchText(requiredSearchMatch(input, SEARCH_VALUE_PATTERN, "搜索关键字"))
     }
-    val total = searchCount(
-        requiredSearchMatch(
-            html,
-            Regex("""相关内容\s*([\d,]+)\s*个""", RegexOption.IGNORE_CASE),
-            "结果总数"
-        ), "结果总数"
-    )
-    val threads = splitSearchItems(html).map(::parseSearchThread)
+    val total = searchCount(requiredSearchMatch(html, SEARCH_TOTAL_PATTERN, "结果总数"), "结果总数")
+    val threads = parseSearchItems(html)
     if (total > 0 && threads.isEmpty()) searchInvalid("百合会搜索结果数量与主题列表不一致")
-    val explicitPages = Regex("""title=["']共\s*(\d+)\s*页["']""", RegexOption.IGNORE_CASE)
-        .find(html)?.groupValues?.get(1)
+    val explicitPages = SEARCH_EXPLICIT_PAGES_PATTERN.find(html)?.groupValues?.get(1)
     val totalPages = explicitPages?.let { searchCount(it, "总页数") } ?: ceil(total / 20.0).toInt()
     return YamiboSearchPage(
         context.forumId,
@@ -264,104 +298,25 @@ fun parseSearchPage(html: String, context: ParseSearchPageContext): YamiboSearch
 }
 
 private fun parseSearchThread(item: String): YamiboSearchThread {
-    val id = positiveSearchCount(
-        requiredSearchMatch(
-            item,
-            Regex("""viewthread(?:&amp;|&)tid=(\d+)""", RegexOption.IGNORE_CASE),
-            "tid"
-        ), "tid"
-    )
-    val rawUid = Regex(
-        """space(?:&amp;|&)uid=(\d+)""",
-        RegexOption.IGNORE_CASE
-    ).find(item)?.groupValues?.get(1)
+    val id = positiveSearchCount(requiredSearchMatch(item, SEARCH_THREAD_ID_PATTERN, "tid"), "tid")
+    val rawUid = SEARCH_UID_PATTERN.find(item)?.groupValues?.get(1)
     val uid = rawUid?.let { searchCount(it, "uid") }?.takeIf { it > 0 }
-    val authorRaw =
-        Regex("""<a[^>]*class=["']mmc["'][^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
-            .find(item)?.groupValues?.get(1)
-            ?: Regex(
-                """<div[^>]*class=["']muser["'][^>]*>[\s\S]*?<h3[^>]*>([\s\S]*?)</h3>""",
-                RegexOption.IGNORE_CASE
-            )
-                .find(item)?.groupValues?.get(1)
-            ?: searchInvalid("百合会搜索结果缺少有效的作者")
+    val authorRaw = SEARCH_AUTHOR_MMC_PATTERN.find(item)?.groupValues?.get(1)
+        ?: SEARCH_AUTHOR_MUSER_PATTERN.find(item)?.groupValues?.get(1)
+        ?: searchInvalid("百合会搜索结果缺少有效的作者")
     val authorName = searchText(authorRaw)
-    val avatar = Regex(
-        """<a[^>]*class=["']mimg["'][^>]*>\s*<img[^>]*src=["']([^"']+)["']""",
-        RegexOption.IGNORE_CASE
-    )
-        .find(item)?.groupValues?.get(1)
-    val created = searchText(
-        requiredSearchMatch(
-            item,
-            Regex(
-                """<span[^>]*class=["']mtime["'][^>]*>([\s\S]*?)</span>""",
-                RegexOption.IGNORE_CASE
-            ),
-            "发布时间"
-        )
-    )
-    val subject = searchText(
-        requiredSearchMatch(
-            item,
-            Regex(
-                """<div[^>]*class=["'][^"']*\bthreadlist_tit\b[^"']*["'][^>]*>([\s\S]*?)</div>""",
-                RegexOption.IGNORE_CASE
-            ),
-            "标题"
-        )
-    )
-    val excerptRaw = Regex(
-        """<div[^>]*class=["'][^"']*\bthreadlist_mes\b[^"']*["'][^>]*>([\s\S]*?)</div>""",
-        RegexOption.IGNORE_CASE
-    )
-        .find(item)?.groupValues?.get(1).orEmpty()
-    val forumId = positiveSearchCount(
-        requiredSearchMatch(
-            item,
-            Regex("""forumdisplay(?:&amp;|&)fid=(\d+)""", RegexOption.IGNORE_CASE),
-            "fid"
-        ), "fid"
-    )
-    val forumName = searchText(
-        requiredSearchMatch(
-            item,
-            Regex(
-                """<a[^>]*href=["'][^"']*forumdisplay(?:&amp;|&)fid=\d+[^"']*["'][^>]*>([\s\S]*?)</a>""",
-                RegexOption.IGNORE_CASE
-            ),
-            "板块名"
-        )
-    ).removePrefix("#")
-    val views = searchCount(
-        requiredSearchMatch(
-            item,
-            Regex("""class=["']dm-eye-fill["'][^>]*></i>\s*([\d,]+)""", RegexOption.IGNORE_CASE),
-            "浏览数"
-        ), "浏览数"
-    )
-    val replies = searchCount(
-        requiredSearchMatch(
-            item,
-            Regex("""class=["']dm-chat-s-fill["'][^>]*></i>\s*([\d,]+)""", RegexOption.IGNORE_CASE),
-            "回复数"
-        ), "回复数"
-    )
-    val images = Regex(
-        """<div[^>]*class=["'][^"']*\bthreadlist_imgs\d*\b[^"']*["'][^>]*>[\s\S]*?</div>""",
-        RegexOption.IGNORE_CASE
-    )
-        .findAll(item).flatMap { container ->
-            Regex("""<img[^>]*src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-                .findAll(container.value).map { normalizeSearchUrl(it.groupValues[1]) }
-        }.toList()
-    if (listOf(
-            authorName,
-            created,
-            subject,
-            forumName
-        ).any(String::isEmpty)
-    ) searchInvalid("百合会搜索结果包含空的必要文本字段")
+    val avatar = SEARCH_AVATAR_PATTERN.find(item)?.groupValues?.get(1)
+    val created = searchText(requiredSearchMatch(item, SEARCH_MTIME_PATTERN, "发布时间"))
+    val subject = searchText(requiredSearchMatch(item, SEARCH_TITLE_PATTERN, "标题"))
+    val excerptRaw = SEARCH_EXCERPT_PATTERN.find(item)?.groupValues?.get(1).orEmpty()
+    val forumId = positiveSearchCount(requiredSearchMatch(item, SEARCH_FORUM_ID_PATTERN, "fid"), "fid")
+    val forumName = searchText(requiredSearchMatch(item, SEARCH_FORUM_NAME_PATTERN, "板块名")).removePrefix("#")
+    val views = searchCount(requiredSearchMatch(item, SEARCH_VIEWS_PATTERN, "浏览数"), "浏览数")
+    val replies = searchCount(requiredSearchMatch(item, SEARCH_REPLIES_PATTERN, "回复数"), "回复数")
+    val images = parseSearchImages(item)
+    if (authorName.isEmpty() || created.isEmpty() || subject.isEmpty() || forumName.isEmpty()) {
+        searchInvalid("百合会搜索结果包含空的必要文本字段")
+    }
     return YamiboSearchThread(
         YamiboSearchAuthor(avatar?.let(::normalizeSearchUrl), uid, authorName),
         created,
@@ -380,18 +335,38 @@ private fun parseSearchThread(item: String): YamiboSearchThread {
     )
 }
 
-private fun splitSearchItems(html: String): List<String> {
-    val starts = Regex("""<li\s+class=["']list["']\s*>""", RegexOption.IGNORE_CASE).findAll(html)
-        .map { it.range.first }.toList()
-    return starts.mapIndexed { index, start ->
-        val end = starts.getOrNull(index + 1) ?: listOf(
-            html.indexOf("<div class=\"pg\">", start),
-            html.indexOf("<div id=\"mask\"", start),
-            html.length
-        )
-            .filter { it >= 0 }.min()
-        html.substring(start, end)
+private fun parseSearchImages(item: String): List<String> {
+    if (!item.contains("threadlist_imgs", ignoreCase = true)) return emptyList()
+    val containerMatcher = SEARCH_IMAGE_CONTAINER_PATTERN.toPattern().matcher(item)
+    if (!containerMatcher.find()) return emptyList()
+    val imageMatcher = SEARCH_IMAGE_SRC_PATTERN.toPattern().matcher(item)
+    val images = ArrayList<String>(4)
+    do {
+        imageMatcher.region(containerMatcher.start(), containerMatcher.end())
+        while (imageMatcher.find()) {
+            images.add(normalizeSearchUrl(imageMatcher.group(1)!!))
+        }
+    } while (containerMatcher.find())
+    return images
+}
+
+private fun parseSearchItems(html: String): List<YamiboSearchThread> {
+    val matcher = SEARCH_ITEM_START_PATTERN.toPattern().matcher(html)
+    if (!matcher.find()) return emptyList()
+    val results = ArrayList<YamiboSearchThread>(20)
+    var previousStart = matcher.start()
+    while (matcher.find()) {
+        val nextStart = matcher.start()
+        results.add(parseSearchThread(html.substring(previousStart, nextStart)))
+        previousStart = nextStart
     }
+    var end = html.length
+    val pgIndex = html.indexOf("<div class=\"pg\">", previousStart)
+    if (pgIndex in 0 until end) end = pgIndex
+    val maskIndex = html.indexOf("<div id=\"mask\"", previousStart)
+    if (maskIndex in 0 until end) end = maskIndex
+    results.add(parseSearchThread(html.substring(previousStart, end)))
+    return results
 }
 
 private fun parseSearchId(html: String, responseUrl: String): Int? {
@@ -401,7 +376,7 @@ private fun parseSearchId(html: String, responseUrl: String): Int? {
             if (parts.firstOrNull() == "searchid") decodeSearchQuery(parts.getOrElse(1) { "" }) else null
         }
     }.getOrElse { searchInvalid("百合会搜索返回了无效的页面地址") }
-        ?: Regex("""searchid=(\d+)""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+        ?: SEARCH_ID_PATTERN.find(html)?.groupValues?.get(1)
         ?: return null
     return positiveSearchCount(raw, "searchid")
 }
@@ -410,15 +385,9 @@ private fun parseSearchId(html: String, responseUrl: String): Int? {
 private fun decodeSearchQuery(value: String): String = URLDecoder.decode(value, StandardCharsets.UTF_8.name())
 
 private fun throwForSearchTip(html: String) {
-    val tip =
-        Regex("""<div[^>]*class=["']jump_c["'][^>]*>([\s\S]*?)</div>""", RegexOption.IGNORE_CASE)
-            .find(html)?.groupValues?.get(1) ?: return
-    val message = searchText(
-        Regex(
-            """<p[^>]*>([\s\S]*?)</p>""",
-            RegexOption.IGNORE_CASE
-        ).find(tip)?.groupValues?.get(1) ?: tip
-    )
+    if (!html.contains("jump_c", ignoreCase = true)) return
+    val tip = SEARCH_TIP_PATTERN.find(html)?.groupValues?.get(1) ?: return
+    val message = searchText(SEARCH_TIP_P_PATTERN.find(tip)?.groupValues?.get(1) ?: tip)
     when {
         "10 秒内只能进行一次搜索" in message -> throw YamiboSearchException(
             YamiboSearchErrorCode.RATE_LIMITED,
@@ -441,40 +410,54 @@ private fun requiredSearchMatch(value: String, regex: Regex, field: String): Str
     regex.find(value)?.groupValues?.getOrNull(1)?.takeIf(String::isNotEmpty)
         ?: searchInvalid("百合会搜索结果缺少有效的 $field")
 
-private fun searchText(value: String): String = decodeSearchEntities(
-    value.replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
-        .replace(Regex("""<[^>]*>"""), "").replace("\r", ""),
-).replace(Regex("""[ \t]+\n"""), "\n").replace(Regex("""\n[ \t]+"""), "\n").trim()
+private fun searchText(value: String): String {
+    var text = value
+    if ('<' in text) {
+        text = SEARCH_BR_PATTERN.replace(text, "\n")
+        text = SEARCH_TAG_PATTERN.replace(text, "")
+    }
+    if ('\r' in text) text = text.replace("\r", "")
+    text = decodeSearchEntities(text)
+    if ('\n' in text) {
+        text = SEARCH_SPACE_BEFORE_LF_PATTERN.replace(text, "\n")
+        text = SEARCH_SPACE_AFTER_LF_PATTERN.replace(text, "\n")
+    }
+    return text.trim()
+}
 
-private fun decodeSearchEntities(value: String): String =
-    Regex("""&(?:#(\d+)|#x([\da-f]+)|([a-z]+));""", RegexOption.IGNORE_CASE)
-        .replace(value) { match ->
-            val decimal = match.groupValues[1]
-            val hex = match.groupValues[2]
-            if (decimal.isNotEmpty() || hex.isNotEmpty()) {
-                runCatching {
-                    (if (decimal.isNotEmpty()) decimal.toInt() else hex.toInt(16)).let(
-                        Character::toChars
-                    ).concatToString()
-                }.getOrDefault(match.value)
-            } else mapOf(
-                "amp" to "&",
-                "apos" to "'",
-                "gt" to ">",
-                "lt" to "<",
-                "nbsp" to "\u00a0",
-                "quot" to "\""
-            )[match.groupValues[3].lowercase()] ?: match.value
+private fun decodeSearchEntities(value: String): String {
+    if ('&' !in value) return value
+    return SEARCH_ENTITY_PATTERN.replace(value) { match ->
+        val decimal = match.groupValues[1]
+        val hex = match.groupValues[2]
+        if (decimal.isNotEmpty() || hex.isNotEmpty()) {
+            runCatching {
+                (if (decimal.isNotEmpty()) decimal.toInt() else hex.toInt(16)).let(
+                    Character::toChars
+                ).concatToString()
+            }.getOrDefault(match.value)
+        } else {
+            when (match.groupValues[3].lowercase()) {
+                "amp" -> "&"
+                "apos" -> "'"
+                "gt" -> ">"
+                "lt" -> "<"
+                "nbsp" -> "\u00a0"
+                "quot" -> "\""
+                else -> match.value
+            }
         }
+    }
+}
 
 private fun normalizeSearchUrl(raw: String): String {
     val value = decodeSearchEntities(raw.trim())
     if (value.startsWith("//")) return "https:$value"
-    return URI("$YAMIBO_ORIGIN/").resolve(value).toString()
+    return SEARCH_BASE_URI.resolve(value).toString()
 }
 
 private fun searchCount(raw: String, field: String): Int =
-    raw.replace(",", "").toIntOrNull()?.takeIf { it >= 0 }
+    (if (',' in raw) raw.replace(",", "") else raw).toIntOrNull()?.takeIf { it >= 0 }
         ?: searchInvalid("百合会搜索结果包含无效的 $field")
 
 private fun positiveSearchCount(raw: String, field: String) =

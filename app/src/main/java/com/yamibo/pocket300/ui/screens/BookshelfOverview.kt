@@ -27,6 +27,35 @@ internal fun filterBookshelfItems(
     BookshelfFilter.BANGUMI_UNBOUND -> items.filter { it.list.bangumi == null }
 }
 
+private class UnreadKey(val item: CustomListOverviewItem, val count: Int)
+private class NameKey(val item: CustomListOverviewItem, val title: String)
+
+private val unreadDescendingComparator = Comparator<UnreadKey> { left, right ->
+    val count = right.count.compareTo(left.count)
+    if (count != 0) return@Comparator count
+    val sync = compareValues(right.item.list.lastSyncedAt, left.item.list.lastSyncedAt)
+    if (sync != 0) return@Comparator sync
+    left.item.list.id.compareTo(right.item.list.id)
+}
+
+private val recentSyncComparator = Comparator<CustomListOverviewItem> { left, right ->
+    val sync = compareValues(right.list.lastSyncedAt, left.list.lastSyncedAt)
+    if (sync != 0) return@Comparator sync
+    val updated = right.list.updatedAt.compareTo(left.list.updatedAt)
+    if (updated != 0) return@Comparator updated
+    left.list.id.compareTo(right.list.id)
+}
+
+private val nameAscendingComparator = Comparator<NameKey> { left, right ->
+    val title = left.title.compareTo(right.title)
+    if (title != 0) title else left.item.list.id.compareTo(right.item.list.id)
+}
+
+private val scoreDescendingComparator = Comparator<CustomListOverviewItem> { left, right ->
+    val score = compareValues(right.list.bangumi?.score, left.list.bangumi?.score)
+    if (score != 0) score else left.list.id.compareTo(right.list.id)
+}
+
 internal fun sortCustomListOverviewItems(
     items: List<CustomListOverviewItem>,
     readThreadIds: Set<Int>,
@@ -34,26 +63,18 @@ internal fun sortCustomListOverviewItems(
 ): List<CustomListOverviewItem> = when (sort) {
     CustomListOverviewSort.DEFAULT -> items
     CustomListOverviewSort.UNREAD_DESC -> items
-        .map { it to unreadCustomListThreadCount(it.threadIds, readThreadIds) }
-        .sortedWith(
-            compareByDescending<Pair<CustomListOverviewItem, Int>> { it.second }
-                .thenByDescending { it.first.list.lastSyncedAt }
-                .thenBy { it.first.list.id },
-        )
-        .map { it.first }
-    CustomListOverviewSort.RECENT_SYNC -> items.sortedWith(
-        compareByDescending<CustomListOverviewItem> { it.list.lastSyncedAt }
-            .thenByDescending { it.list.updatedAt }
-            .thenBy { it.list.id },
-    )
-    CustomListOverviewSort.NAME_ASC -> items.sortedWith(
-        compareBy<CustomListOverviewItem> { it.list.bookshelfTitle().lowercase() }
-            .thenBy { it.list.id },
-    )
-    CustomListOverviewSort.SCORE_DESC -> items.sortedWith(
-        compareByDescending<CustomListOverviewItem> { it.list.bangumi?.score }
-            .thenBy { it.list.id },
-    )
+        .mapTo(ArrayList(items.size)) { UnreadKey(it, unreadCustomListThreadCount(it.threadIds, readThreadIds)) }
+        .apply { sortWith(unreadDescendingComparator) }
+        .map { it.item }
+    CustomListOverviewSort.RECENT_SYNC -> items.sortedWith(recentSyncComparator)
+    CustomListOverviewSort.NAME_ASC -> if (items.size < 2) {
+        items.toList()
+    } else {
+        items.mapTo(ArrayList(items.size)) { NameKey(it, it.list.bookshelfTitle().lowercase()) }
+            .apply { sortWith(nameAscendingComparator) }
+            .map { it.item }
+    }
+    CustomListOverviewSort.SCORE_DESC -> items.sortedWith(scoreDescendingComparator)
 }
 
 internal fun unreadCustomListThreadCount(

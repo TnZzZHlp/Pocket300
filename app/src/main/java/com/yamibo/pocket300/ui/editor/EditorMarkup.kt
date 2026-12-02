@@ -1,23 +1,43 @@
 package com.yamibo.pocket300.ui.editor
 
+import java.util.regex.Pattern
+
 internal class EditorNode(
     val tag: String,
     val value: String = "",
     val attributes: Map<String, String> = emptyMap(),
-    val children: MutableList<EditorNode> = mutableListOf(),
     val opening: String = "",
 ) {
+    private var childNodes: MutableList<EditorNode>? = null
+    val children: List<EditorNode> get() = childNodes ?: emptyList()
+
+    private fun mutableChildren(): MutableList<EditorNode> =
+        childNodes ?: ArrayList<EditorNode>().also { childNodes = it }
+
+    fun addChild(node: EditorNode) { mutableChildren().add(node) }
+
+    fun addChildren(nodes: List<EditorNode>) {
+        if (nodes.isNotEmpty()) mutableChildren().addAll(nodes)
+    }
+
     fun plainText(): String = when (tag) {
         "" -> value
         "br" -> "\n"
-        else -> children.joinToString("") { it.plainText() }
+        else -> buildString { appendPlainTextTo(this) }
+    }
+
+    fun appendPlainTextTo(out: StringBuilder) {
+        when (tag) {
+            "" -> out.append(value)
+            "br" -> out.append('\n')
+            else -> childNodes?.forEach { it.appendPlainTextTo(out) }
+        }
     }
 }
 
 private const val MAX_NESTING = 64
-private val htmlToken = Regex("""<!--[\s\S]*?(?:-->|$)|</?[a-zA-Z][\w:-]*(?:[^>"']++|"[^"]*"|'[^']*')*+>""")
-private val htmlTag = Regex("""^<(/?)([\w:-]+)""")
-private val htmlAttribute = Regex("""([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
+private val htmlToken = Pattern.compile("""<!--[\s\S]*?(?:-->|$)|<(/?)([a-zA-Z][\w:-]*)(?:[^>"']++|"[^"]*"|'[^']*')*+>""")
+private val htmlAttribute = Pattern.compile("""([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
 private val voidElements = setOf("img", "br", "hr", "input", "meta", "link", "area", "base", "col", "embed", "param", "source", "track", "wbr")
 private val nonContent = Regex(
     """<(script|style|noscript|iframe|object|svg|template)\b[^>]*>[\s\S]*?(?:</\1\s*>|$)""",
@@ -29,32 +49,41 @@ internal fun parseEditorHtml(html: String): List<EditorNode> {
     val input = nonContent.replace(html, "")
     val root = EditorNode("root")
     val stack = mutableListOf(root)
+    val token = htmlToken.matcher(input)
+    val attribute = htmlAttribute.matcher(input)
     var cursor = 0
-    fun text(end: Int) {
-        if (end > cursor) stack.last().children += EditorNode("", decodeEditorEntities(input.substring(cursor, end)))
+    fun text(start: Int, end: Int) {
+        if (end > start) stack.last().addChild(EditorNode("", decodeEditorEntities(input.substring(start, end))))
     }
-    htmlToken.findAll(input).forEach { match ->
-        text(match.range.first)
-        cursor = match.range.last + 1
-        val prefix = htmlTag.find(match.value) ?: return@forEach
-        val tag = prefix.groupValues[2].lowercase()
-        if (prefix.groupValues[1].isNotEmpty()) {
+    while (token.find()) {
+        text(cursor, token.start())
+        cursor = token.end()
+        val tagEnd = token.end(2)
+        if (tagEnd < 0) continue
+        val tag = token.group(2)!!.lowercase()
+        if (token.start(1) != token.end(1)) {
             val open = stack.indexOfLast { it.tag == tag }
             if (open > 0) stack.subList(open, stack.size).clear()
         } else if (stack.size <= MAX_NESTING) {
-            val attrs = htmlAttribute.findAll(match.value, prefix.value.length).associate {
-                it.groupValues[1].lowercase() to decodeEditorEntities(it.groups[2]?.value ?: it.groups[3]?.value ?: it.groupValues[4])
+            var attrs: MutableMap<String, String>? = null
+            if (tagEnd < cursor - 1) {
+                attribute.region(tagEnd, cursor)
+                while (attribute.find()) {
+                    val values = attrs ?: LinkedHashMap<String, String>().also { attrs = it }
+                    val value = attribute.group(2) ?: attribute.group(3) ?: attribute.group(4) ?: ""
+                    values[attribute.group(1)!!.lowercase()] = decodeEditorEntities(value)
+                }
             }
-            val node = EditorNode(tag, attributes = attrs)
-            stack.last().children += node
+            val node = EditorNode(tag, attributes = attrs ?: emptyMap())
+            stack.last().addChild(node)
             if (tag !in voidElements) stack += node
         }
     }
-    text(input.length)
+    text(cursor, input.length)
     return root.children
 }
 
-private fun decodeEditorEntities(value: String): String = htmlEntity.replace(value) { match ->
+private fun decodeEditorEntities(value: String): String = if ('&' !in value) value else htmlEntity.replace(value) { match ->
     when (match.groupValues[3]) {
         "amp" -> "&"
         "lt" -> "<"
@@ -70,7 +99,7 @@ private fun decodeEditorEntities(value: String): String = htmlEntity.replace(val
     }
 }
 
-private val bbToken = Regex("""\[(/?)([a-zA-Z]+|\*)(?:=([^\]\r\n]*))?\]""")
+private val bbToken = Pattern.compile("""\[(/?)([a-zA-Z]+|\*)(?:=([^\]\r\n]*))?\]""")
 private val bbPlainTags = setOf("b", "i", "u", "s", "quote")
 private val bbOptionTags = setOf("url", "color", "size", "align", "list")
 private val bbRawTags = setOf("code", "img", "attach")
@@ -78,47 +107,48 @@ private val bbRawTags = setOf("code", "img", "attach")
 internal fun parseBbcode(bbcode: String): List<EditorNode> {
     val root = EditorNode("root")
     val stack = mutableListOf(root)
-    val missingRawEnd = mutableSetOf<String>()
+    var missingRawEnd: MutableSet<String>? = null
+    val token = bbToken.matcher(bbcode)
     var cursor = 0
-    fun text(value: String) { if (value.isNotEmpty()) stack.last().children += EditorNode("", value) }
-    var match = bbToken.find(bbcode)
-    while (match != null) {
-        text(bbcode.substring(cursor, match.range.first))
-        cursor = match.range.last + 1
-        val (_, slash, originalTag, arg) = match.groupValues
-        val tag = originalTag.lowercase()
-        val hasArg = match.groups[3] != null
+    fun text(value: String) { if (value.isNotEmpty()) stack.last().addChild(EditorNode("", value)) }
+    while (token.find()) {
+        val start = token.start()
+        if (cursor < start) text(bbcode.substring(cursor, start))
+        cursor = token.end()
+        val tag = token.group(2)!!.lowercase()
+        val hasArg = token.start(3) >= 0
         when {
-            slash.isNotEmpty() -> {
+            token.start(1) != token.end(1) -> {
                 if (!hasArg && stack.size > 1 && stack.last().tag == tag) {
                     val node = stack.removeAt(stack.lastIndex)
-                    stack.last().children += node
-                } else text(match.value)
+                    stack.last().addChild(node)
+                } else text(token.group())
             }
             !hasArg && tag in bbRawTags -> {
                 val closing = "[/$tag]"
-                val end = if (tag in missingRawEnd) -1 else bbcode.indexOf(closing, cursor, ignoreCase = true)
+                val end = if (missingRawEnd?.contains(tag) == true) -1 else bbcode.indexOf(closing, cursor, ignoreCase = true)
                 if (end != -1) {
                     val raw = bbcode.substring(cursor, end)
-                    stack.last().children += EditorNode(tag, if (tag == "code") raw else raw.trim())
+                    stack.last().addChild(EditorNode(tag, if (tag == "code") raw else raw.trim()))
                     cursor = end + closing.length
+                    token.region(cursor, bbcode.length)
                 } else {
-                    missingRawEnd += tag
-                    text(match.value)
+                    val missing = missingRawEnd ?: HashSet<String>().also { missingRawEnd = it }
+                    missing += tag
+                    text(token.group())
                 }
             }
-            !hasArg && tag == "*" && stack.last().tag == "list" -> stack.last().children += EditorNode(tag)
+            !hasArg && tag == "*" && stack.last().tag == "list" -> stack.last().addChild(EditorNode(tag))
             stack.size <= MAX_NESTING && (tag in bbOptionTags || (tag in bbPlainTags && !hasArg)) ->
-                stack += EditorNode(tag, arg, opening = match.value)
-            else -> text(match.value)
+                stack += EditorNode(tag, token.group(3).orEmpty(), opening = token.group())
+            else -> text(token.group())
         }
-        match = bbToken.find(bbcode, cursor)
     }
-    text(bbcode.substring(cursor))
+    if (cursor < bbcode.length) text(bbcode.substring(cursor))
     while (stack.size > 1) {
         val node = stack.removeAt(stack.lastIndex)
         text(node.opening)
-        stack.last().children += node.children
+        stack.last().addChildren(node.children)
     }
     return root.children
 }

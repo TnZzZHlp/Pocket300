@@ -508,41 +508,90 @@ private val namedHtmlEntities = mapOf(
     "star" to "☆",
 )
 
+private fun findEntityCandidateOffset(text: String): Int {
+    val len = text.length
+    var idx = text.indexOf('&')
+    while (idx >= 0 && idx + 2 < len) {
+        val next = text[idx + 1]
+        if (next == '#' || next in 'a'..'z' || next in 'A'..'Z') {
+            return idx
+        }
+        idx = text.indexOf('&', idx + 1)
+    }
+    return -1
+}
+
+private fun parseUnsignedInt(text: String, start: Int, end: Int, radix: Int): Int {
+    var value = 0
+    for (i in start until end) {
+        val digit = Character.digit(text[i], radix)
+        if (digit < 0) return -1
+        value = value * radix + digit
+    }
+    return value
+}
+
 internal fun decodePostHtmlEntities(text: String): String {
     var current = text
     repeat(2) {
-        if ('&' !in current) return current
-        val decoded = htmlEntityPattern.replace(current) { match ->
-            val decimal = match.groupValues[1]
-            val hex = match.groupValues[2]
-            val named = match.groupValues[3]
+        val firstAmp = findEntityCandidateOffset(current)
+        if (firstAmp < 0) return current
+        val matcher = htmlEntityPattern.toPattern().matcher(current)
+        if (!matcher.find(firstAmp)) return current
+        var sb: StringBuilder? = null
+        var cursor = 0
+        do {
+            val decStart = matcher.start(1)
+            val hexStart = matcher.start(2)
+            val nameStart = matcher.start(3)
+            var replacement: String? = null
+            var codePoint = -1
             when {
-                decimal.isNotEmpty() -> decodeUnicodeCodePoint(decimal.toIntOrNull()) ?: match.value
-                hex.isNotEmpty() -> decodeUnicodeCodePoint(hex.toIntOrNull(16)) ?: match.value
-                else -> namedHtmlEntities[named.lowercase()] ?: match.value
+                decStart >= 0 -> {
+                    val cp = parseUnsignedInt(current, decStart, matcher.end(1), 10)
+                    if (cp > 0 && Character.isValidCodePoint(cp)) codePoint = cp
+                }
+                hexStart >= 0 -> {
+                    val cp = parseUnsignedInt(current, hexStart, matcher.end(2), 16)
+                    if (cp > 0 && Character.isValidCodePoint(cp)) codePoint = cp
+                }
+                nameStart >= 0 -> {
+                    replacement = namedHtmlEntities[current.substring(nameStart, matcher.end(3)).lowercase()]
+                }
             }
-        }
-        if (decoded == current) return current
-        current = decoded
+            if (codePoint >= 0 || replacement != null) {
+                val out = sb ?: StringBuilder(current.length).also { sb = it }
+                out.append(current, cursor, matcher.start())
+                if (codePoint >= 0) {
+                    if (codePoint == 0x00A0) out.append(' ') else out.appendCodePoint(codePoint)
+                } else {
+                    out.append(replacement)
+                }
+                cursor = matcher.end()
+            }
+        } while (matcher.find())
+        val out = sb ?: return current
+        out.append(current, cursor, current.length)
+        current = out.toString()
     }
     return current
 }
 
-private fun decodeUnicodeCodePoint(codePoint: Int?): String? {
-    if (codePoint == null || codePoint <= 0 || !Character.isValidCodePoint(codePoint)) return null
-    if (codePoint == 0x00A0) return " "
-    return String(Character.toChars(codePoint))
-}
-
-private val imageTagPattern = Regex("""<img\b[^>]*>""", RegexOption.IGNORE_CASE)
+private val imageTagPattern = Regex("""<img\b[^>]*+>""", RegexOption.IGNORE_CASE)
 private val sourceAttributePattern = Regex(
     """\bsrc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""",
     RegexOption.IGNORE_CASE,
 )
+private val discuzImageSourceAttributePatterns = listOf("zoomfile", "file", "data-src", "data-original").map { name ->
+    Regex(
+        """(?:^|\s)${Regex.escape(name)}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
+        RegexOption.IGNORE_CASE,
+    )
+}
 
 private fun resolveDiscuzImageSources(html: String): String = imageTagPattern.replace(html) { match ->
     val tag = match.value
-    val source = listOf("zoomfile", "file", "data-src", "data-original")
+    val source = discuzImageSourceAttributePatterns
         .firstNotNullOfOrNull { readHtmlAttribute(tag, it) }
         ?.takeIf { it.isNotBlank() }
         ?: return@replace tag
@@ -554,13 +603,14 @@ private fun resolveDiscuzImageSources(html: String): String = imageTagPattern.re
     }
 }
 
-private fun readHtmlAttribute(tag: String, name: String): String? {
-    val pattern = Regex(
-        """(?:^|\s)${Regex.escape(name)}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
-        RegexOption.IGNORE_CASE,
-    )
+private fun readHtmlAttribute(tag: String, pattern: Regex): String? {
     val match = pattern.find(tag) ?: return null
-    return match.groupValues.drop(1).firstOrNull(String::isNotEmpty)
+    val g1 = match.groups[1]?.value
+    if (!g1.isNullOrEmpty()) return g1
+    val g2 = match.groups[2]?.value
+    if (!g2.isNullOrEmpty()) return g2
+    val g3 = match.groups[3]?.value
+    return g3?.takeIf(String::isNotEmpty)
 }
 
 private fun addPostText(parts: MutableList<PostHtmlPart>, spanned: Spanned, start: Int, end: Int) {
@@ -609,12 +659,16 @@ private fun isQuoted(spanned: Spanned, start: Int, end: Int): Boolean =
     spanned.textSpans<QuoteSpan>(start, end).isNotEmpty()
 
 internal fun normalizePostImageUrl(source: String): String {
-    val value = source.trim().replace("&amp;", "&")
+    val trimmed = source.trim()
+    val value = if ("&amp;" in trimmed) trimmed.replace("&amp;", "&") else trimmed
     return when {
         value.startsWith("file:", ignoreCase = true) ||
             value.startsWith("content:", ignoreCase = true) ||
             value.startsWith("android.resource:", ignoreCase = true) -> value
-        else -> normalizeThreadImageUrl(value)
+        else -> {
+            val remoteValue = if (value === trimmed || "&amp;" !in value) value else value.replace("&amp;", "&")
+            com.yamibo.pocket300.data.download.rewriteThreadImageUrl(remoteValue)
+        }
     }
 }
 

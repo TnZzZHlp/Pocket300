@@ -79,16 +79,19 @@ private fun readHtmlAttribute(tag: String, name: String): String? {
 }
 
 internal fun normalizeThreadImageUrl(source: String): String {
-    val value = source.trim().replace("&amp;", "&")
-    return when {
-        value.startsWith("//") -> "https:$value"
-        value.startsWith("/") -> "$YAMIBO_ORIGIN$value"
-        value.startsWith("http://bbs.yamibo.com/", ignoreCase = true) ->
-            value.replaceFirst("http://", "https://", ignoreCase = true)
-        value.startsWith("http://", ignoreCase = true) ||
-            value.startsWith("https://", ignoreCase = true) -> value
-        else -> "$YAMIBO_ORIGIN/${value.trimStart('/')}"
-    }
+    val trimmed = source.trim()
+    val value = if ("&amp;" in trimmed) trimmed.replace("&amp;", "&") else trimmed
+    return rewriteThreadImageUrl(value)
+}
+
+internal fun rewriteThreadImageUrl(value: String): String = when {
+    value.startsWith("//") -> "https:$value"
+    value.startsWith("/") -> "$YAMIBO_ORIGIN$value"
+    value.startsWith("http://bbs.yamibo.com/", ignoreCase = true) ->
+        "https:" + value.substring(5)
+    value.startsWith("http://", ignoreCase = true) ||
+        value.startsWith("https://", ignoreCase = true) -> value
+    else -> "$YAMIBO_ORIGIN/${value.trimStart('/')}"
 }
 
 private fun normalizableRemoteImageUrl(source: String): String? = runCatching {
