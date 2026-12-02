@@ -59,15 +59,28 @@ internal fun CustomListOverviewLoadingSkeleton() {
 }
 
 @Composable
-internal fun ThreadListLoadingSkeleton(showFilters: Boolean = false) {
+internal fun ThreadListLoadingSkeleton(
+    showFilters: Boolean = false,
+    compactFilters: Boolean = false,
+) {
     ListLoadingCanvas { placeholder, divider ->
-        if (showFilters) {
-            skeletonBar(placeholder, 16, 0.16f, 30)
-            skeletonBar(placeholder, 16, 0.16f, 30, x = 0.19f)
-            skeletonBar(placeholder, 16, 0.16f, 30, x = 0.38f)
-            skeletonBar(placeholder, 16, 0.24f, 30, x = 0.76f)
+        val firstRowTop = when {
+            !showFilters -> 8
+            compactFilters -> {
+                skeletonBar(placeholder, 4, 0.13f, 28, radius = 14)
+                skeletonBar(placeholder, 4, 0.2f, 28, x = 0.15f, radius = 14)
+                skeletonBar(placeholder, 4, 0.16f, 28, x = 0.37f, radius = 14)
+                skeletonBar(placeholder, 4, 0.24f, 28, x = 0.55f, radius = 14)
+                36
+            }
+            else -> {
+                skeletonBar(placeholder, 16, 0.16f, 30)
+                skeletonBar(placeholder, 16, 0.16f, 30, x = 0.19f)
+                skeletonBar(placeholder, 16, 0.16f, 30, x = 0.38f)
+                skeletonBar(placeholder, 16, 0.24f, 30, x = 0.76f)
+                62
+            }
         }
-        val firstRowTop = if (showFilters) 62 else 8
         threadTitleWidths.forEachIndexed { index, width ->
             val top = firstRowTop + index * 114
             val dividerY = top.dp.toPx()
