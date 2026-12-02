@@ -2,6 +2,7 @@ package com.yamibo.pocket300.ui
 
 import com.yamibo.pocket300.api.YAMIBO_ORIGIN
 import java.net.URI
+import java.util.regex.Pattern
 
 internal sealed interface PostLinkTarget {
     data class Thread(
@@ -13,9 +14,9 @@ internal sealed interface PostLinkTarget {
     data class External(val url: String) : PostLinkTarget
 }
 
-private val PID_FRAGMENT_PATTERN = Regex("^pid(\\d+)$", RegexOption.IGNORE_CASE)
-private val THREAD_PATH_PATTERN = Regex("(?:^|/)thread-(\\d+)(?:-|\\.|/|$)", RegexOption.IGNORE_CASE)
-private val FORUM_PATH_PATTERN = Regex("(?:^|/)forum-(\\d+)(?:-|\\.|/|$)", RegexOption.IGNORE_CASE)
+private val PID_FRAGMENT_PATTERN = Regex("^pid(\\d+)$", RegexOption.IGNORE_CASE).toPattern()
+private val THREAD_PATH_PATTERN = Regex("(?:^|/)thread-(\\d+)(?:-|\\.|/|$)", RegexOption.IGNORE_CASE).toPattern()
+private val FORUM_PATH_PATTERN = Regex("(?:^|/)forum-(\\d+)(?:-|\\.|/|$)", RegexOption.IGNORE_CASE).toPattern()
 
 internal fun resolvePostLink(rawUrl: String): PostLinkTarget {
     val trimmed = rawUrl.trim()
@@ -45,61 +46,65 @@ internal fun resolvePostLink(rawUrl: String): PostLinkTarget {
         var queryPtid: Int? = null
         var queryPage: Int? = null
         var queryFid: Int? = null
-        if (query.isNotEmpty()) {
-            var fieldStart = 0
-            val len = query.length
-            while (fieldStart <= len) {
-                var fieldEnd = query.indexOf('&', fieldStart)
-                if (fieldEnd < 0) fieldEnd = len
-                val eq = query.indexOf('=', fieldStart)
-                if (eq in fieldStart until fieldEnd) {
-                    val keyLen = eq - fieldStart
-                    val valueStart = eq + 1
-                    when (keyLen) {
-                        3 -> when {
-                            queryPid == null && query.regionMatches(fieldStart, "pid", 0, 3, ignoreCase = true) ->
-                                queryPid = query.substring(valueStart, fieldEnd).toIntOrNull()
-                            queryTid == null && query.regionMatches(fieldStart, "tid", 0, 3, ignoreCase = true) ->
-                                queryTid = query.substring(valueStart, fieldEnd).toIntOrNull()
-                            queryFid == null && query.regionMatches(fieldStart, "fid", 0, 3, ignoreCase = true) ->
-                                queryFid = query.substring(valueStart, fieldEnd).toIntOrNull()
-                        }
-                        4 -> when {
-                            queryPtid == null && query.regionMatches(fieldStart, "ptid", 0, 4, ignoreCase = true) ->
-                                queryPtid = query.substring(valueStart, fieldEnd).toIntOrNull()
-                            queryPage == null && query.regionMatches(fieldStart, "page", 0, 4, ignoreCase = true) ->
-                                queryPage = query.substring(valueStart, fieldEnd).toIntOrNull()
-                        }
-                    }
+        var fieldStart = 0
+        while (fieldStart < query.length) {
+            val fieldEnd = query.indexOf('&', fieldStart).let { if (it < 0) query.length else it }
+            val fieldLength = fieldEnd - fieldStart
+            when {
+                fieldLength > 3 && query[fieldStart + 3] == '=' -> when {
+                    queryPid == null && query.regionMatches(fieldStart, "pid", 0, 3, ignoreCase = true) ->
+                        queryPid = query.intInRangeOrNull(fieldStart + 4, fieldEnd)
+                    queryTid == null && query.regionMatches(fieldStart, "tid", 0, 3, ignoreCase = true) ->
+                        queryTid = query.intInRangeOrNull(fieldStart + 4, fieldEnd)
+                    queryFid == null && query.regionMatches(fieldStart, "fid", 0, 3, ignoreCase = true) ->
+                        queryFid = query.intInRangeOrNull(fieldStart + 4, fieldEnd)
                 }
-                fieldStart = fieldEnd + 1
+                fieldLength > 4 && query[fieldStart + 4] == '=' -> when {
+                    queryPtid == null && query.regionMatches(fieldStart, "ptid", 0, 4, ignoreCase = true) ->
+                        queryPtid = query.intInRangeOrNull(fieldStart + 5, fieldEnd)
+                    queryPage == null && query.regionMatches(fieldStart, "page", 0, 4, ignoreCase = true) ->
+                        queryPage = query.intInRangeOrNull(fieldStart + 5, fieldEnd)
+                }
             }
+            fieldStart = fieldEnd + 1
         }
-        val postId = queryPid
-            ?: uri.rawFragment?.let { frag ->
-                PID_FRAGMENT_PATTERN.matchEntire(frag)?.groupValues?.get(1)?.toIntOrNull()
-            }
-        val threadId = queryTid
-            // Discuz permanent links to a floor use ptid instead of tid.
-            ?: queryPtid.takeIf { postId != null }
-            ?: uri.path?.let { path ->
-                THREAD_PATH_PATTERN.find(path)?.groupValues?.get(1)?.toIntOrNull()
-            }
-        if (threadId != null) {
-            return PostLinkTarget.Thread(
-                id = threadId,
-                postId = postId,
-                page = queryPage,
-            )
+        val postId = queryPid ?: uri.rawFragment?.let { fragment ->
+            val matcher = PID_FRAGMENT_PATTERN.matcher(fragment)
+            if (matcher.matches()) fragment.intInRangeOrNull(matcher.start(1), matcher.end(1)) else null
         }
+        // Discuz permanent links to a floor use ptid instead of tid.
+        val queryThreadId = queryTid ?: queryPtid.takeIf { postId != null }
+        val seoPath = if (queryThreadId == null) uri.path?.takeIf { '-' in it } else null
+        val threadId = queryThreadId ?: seoPath?.let { THREAD_PATH_PATTERN.findId(it) }
+        if (threadId != null) return PostLinkTarget.Thread(threadId, postId, queryPage)
 
-        val forumId = queryFid
-            ?: uri.path?.let { path ->
-                FORUM_PATH_PATTERN.find(path)?.groupValues?.get(1)?.toIntOrNull()
-            }
+        val forumId = queryFid ?: seoPath?.let { FORUM_PATH_PATTERN.findId(it) }
         if (forumId != null) return PostLinkTarget.Forum(forumId)
     }
     return PostLinkTarget.External(url)
+}
+
+private fun Pattern.findId(text: String): Int? {
+    val matcher = matcher(text)
+    return if (matcher.find()) text.intInRangeOrNull(matcher.start(1), matcher.end(1)) else null
+}
+
+private fun String.intInRangeOrNull(start: Int, end: Int): Int? {
+    if (start == end) return null
+    val negative = this[start] == '-'
+    var index = if (negative || this[start] == '+') start + 1 else start
+    if (index == end) return null
+
+    val limit = if (negative) -(Int.MIN_VALUE.toLong()) else Int.MAX_VALUE.toLong()
+    var value = 0L
+    while (index < end) {
+        val char = this[index++]
+        val digit = if (char in '0'..'9') char - '0' else Character.digit(char, 10)
+        if (digit < 0) return null
+        value = value * 10 + digit
+        if (value > limit) return null
+    }
+    return (if (negative) -value else value).toInt()
 }
 
 private fun parseUriOrNull(value: String): URI? = runCatching { URI(value) }.getOrNull()

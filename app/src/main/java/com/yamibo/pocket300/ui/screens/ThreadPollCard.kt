@@ -67,6 +67,7 @@ import java.time.format.DateTimeFormatter
 
 private val pollSameYearDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 private val pollFullDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+private val pollOptionProgressAnimation = tween<Float>(durationMillis = 360, easing = FastOutSlowInEasing)
 
 @Composable
 internal fun PollCard(
@@ -86,10 +87,11 @@ internal fun PollCard(
         if (expired) {
             stringResource(R.string.thread_poll_expired)
         } else {
-            stringResource(
-                R.string.thread_poll_expires_at,
-                formatPollExpirationTime(expiresAt, nowMillis),
-            )
+            val zoneId = ZoneId.systemDefault()
+            val formattedExpiration = remember(expiresAt, nowMillis, zoneId) {
+                formatPollExpirationTime(expiresAt, nowMillis, zoneId)
+            }
+            stringResource(R.string.thread_poll_expires_at, formattedExpiration)
         }
     }
 
@@ -345,7 +347,7 @@ private fun PollOptionRow(
     }
     val animatedFraction by animateFloatAsState(
         targetValue = targetFraction,
-        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        animationSpec = pollOptionProgressAnimation,
         label = "pollOptionProgress",
     )
 
@@ -440,7 +442,7 @@ private fun PollOptionRow(
                 }
 
                 Text(
-                    text = plainText(option.text),
+                    text = remember(option.text) { plainText(option.text) },
                     style = typography.byline.copy(
                         fontWeight = if (selected || isLeading) FontWeight.SemiBold else FontWeight.Normal,
                     ),

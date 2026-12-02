@@ -100,15 +100,19 @@ internal fun BangumiImportScreen(
         pagination.loading = false
     }
 
-    val visible = remember(pagination.entries, myCollections, collectionQuery) {
-        if (myCollections) {
-            pagination.entries.filter { matchesLocalSearch(collectionQuery, it.nameCn, it.name) }
+    val entries = pagination.entries
+    val visible = remember(entries, myCollections, collectionQuery) {
+        if (myCollections && collectionQuery.isNotBlank()) {
+            entries.filter { matchesLocalSearch(collectionQuery, it.nameCn, it.name) }
         } else {
-            pagination.entries
+            entries
         }
     }
     val selectable = remember(visible, boundIds) { visible.filterNot { it.subjectId in boundIds } }
-    val allVisibleSelected = selectable.isNotEmpty() && selectable.all { it.subjectId in selected }
+    val currentSelection = selected
+    val allVisibleSelected = remember(selectable, currentSelection) {
+        selectable.isNotEmpty() && selectable.all { it.subjectId in currentSelection }
+    }
 
     fun importSelected() {
         if (progress != null || selected.isEmpty()) return

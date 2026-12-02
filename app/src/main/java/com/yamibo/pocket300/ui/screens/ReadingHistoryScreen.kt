@@ -48,7 +48,7 @@ import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.components.LocalSearchField
 import com.yamibo.pocket300.ui.components.ThreadCardContent
 import com.yamibo.pocket300.ui.components.ThreadCardSurface
-import com.yamibo.pocket300.ui.components.matchesLocalSearch
+import com.yamibo.pocket300.ui.components.parseLocalSearchTerms
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -200,8 +200,18 @@ internal fun ReadingHistoryScreen(
 internal fun filterReadingHistoryEntries(
     entries: List<ReadingHistoryEntry>,
     query: String,
-): List<ReadingHistoryEntry> = entries.filter { entry ->
-    matchesLocalSearch(query, entry.subject, entry.authorName)
+): List<ReadingHistoryEntry> {
+    val terms = parseLocalSearchTerms(query)
+    if (terms.all(String::isEmpty)) return entries
+    return entries.filter { entry ->
+        for (index in terms.indices) {
+            val term = terms[index]
+            if (!entry.subject.contains(term, ignoreCase = true) &&
+                !entry.authorName.contains(term, ignoreCase = true)
+            ) return@filter false
+        }
+        true
+    }
 }
 
 @Composable

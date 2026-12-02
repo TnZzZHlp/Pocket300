@@ -50,6 +50,8 @@ import com.yamibo.pocket300.ui.load
 import com.yamibo.pocket300.ui.sanitizePostHtml
 import kotlin.math.roundToInt
 
+private val floorPreviewWhitespace = Regex("[\\s\\uFFFC]+")
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ReaderFloorContents(
@@ -102,14 +104,17 @@ internal fun ReaderFloorContents(
             val posts = downloadedPosts ?: loadedPage?.posts
             if (posts != null) {
                 val authorFilter = originalPosterId.takeIf { opOnly }
-                val visiblePosts = remember(posts, authorFilter) { posts.filter { it.matchesReaderAuthor(authorFilter) } }
+                val visiblePosts = if (authorFilter == null) posts else remember(posts, authorFilter) {
+                    posts.filter { it.matchesReaderAuthor(authorFilter) }
+                }
                 if (visiblePosts.isEmpty()) {
                     Text(stringResource(R.string.reader_floor_contents_empty), Modifier.padding(vertical = 24.dp))
                 } else {
                     key(pageNumber, authorFilter) {
-                        val list = rememberLazyListState(
-                            initialFirstVisibleItemIndex = visiblePosts.indexOfFirst { it.id == currentPost.id }.coerceAtLeast(0),
-                        )
+                        val initialIndex = remember(visiblePosts, currentPost.id) {
+                            visiblePosts.indexOfFirst { it.id == currentPost.id }.coerceAtLeast(0)
+                        }
+                        val list = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
                         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp), state = list) {
                             items(visiblePosts, key = { it.id }) { post ->
                                 FloorContentsEntry(post, selected = post.id == currentPost.id) {
@@ -165,7 +170,7 @@ private fun FloorContentsEntry(post: YamiboPost, selected: Boolean, onSelect: ()
     val preview = remember(post.html) {
         decodePostHtmlEntities(
             Html.fromHtml(sanitizePostHtml(post.html.take(4000)), Html.FROM_HTML_MODE_COMPACT).toString(),
-        ).replace(Regex("[\\s\\uFFFC]+"), " ").trim().take(120)
+        ).replace(floorPreviewWhitespace, " ").trim().take(120)
     }
     Surface(
         onClick = onSelect,

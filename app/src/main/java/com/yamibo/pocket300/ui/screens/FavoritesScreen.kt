@@ -54,7 +54,7 @@ import com.yamibo.pocket300.ui.components.LocalSearchField
 import com.yamibo.pocket300.ui.components.ThreadCardContent
 import com.yamibo.pocket300.ui.components.ThreadCardSurface
 import com.yamibo.pocket300.ui.components.ThreadListLoadingSkeleton
-import com.yamibo.pocket300.ui.components.matchesLocalSearch
+import com.yamibo.pocket300.ui.components.parseLocalSearchTerms
 import com.yamibo.pocket300.ui.load
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -278,6 +278,16 @@ internal fun FavoritesScreen(
 internal fun filterFavoriteThreads(
     favorites: List<YamiboFavoriteThread>,
     query: String,
-): List<YamiboFavoriteThread> = favorites.filter { favorite ->
-    matchesLocalSearch(query, favorite.title, favorite.description)
+): List<YamiboFavoriteThread> {
+    val terms = parseLocalSearchTerms(query)
+    if (terms.all(String::isEmpty)) return favorites
+    return favorites.filter { favorite ->
+        for (index in terms.indices) {
+            val term = terms[index]
+            if (!favorite.title.contains(term, ignoreCase = true) &&
+                !favorite.description.contains(term, ignoreCase = true)
+            ) return@filter false
+        }
+        true
+    }
 }

@@ -38,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +47,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.mapSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -115,6 +117,7 @@ internal fun VisualReplyEditor(
     val imeVisible = WindowInsets.isImeVisible
     val busy = uploading || submitting || syncing
     val editable = forumId > 0 && !threadClosed && !submitting
+    val hasDraftContent by remember(draft) { derivedStateOf(structuralEqualityPolicy()) { draft.text.isNotBlank() } }
 
     LaunchedEffect(posts, smileyLoadAttempt, threadClosed) {
         if (threadClosed) return@LaunchedEffect
@@ -211,7 +214,7 @@ internal fun VisualReplyEditor(
                 sourceMode = sourceMode,
                 canClose = !busy,
                 canToggle = !busy && editable,
-                canSubmit = !busy && editable && draft.text.isNotBlank() && (sourceMode || page.ready),
+                canSubmit = !busy && editable && hasDraftContent && (sourceMode || page.ready),
                 submitting = submitting,
                 onClose = ::dismiss,
                 onToggle = {

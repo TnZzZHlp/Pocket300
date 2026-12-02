@@ -214,6 +214,9 @@ internal fun ForumScreen(
             loading = { ThreadListLoadingSkeleton(showFilters = true) },
         ) { content ->
             val page = content.page
+            val (stickyThreads, regularThreads) = remember(content.threads) {
+                content.threads.partition { isStickyThread(it.stickyLevel) }
+            }
             val contentAlpha by animateFloatAsState(
                 targetValue = if (refreshingThreads) 0.6f else 1f,
                 label = "forum-refresh-alpha",
@@ -335,9 +338,6 @@ internal fun ForumScreen(
                             }
                         }
                     }
-                }
-                val (stickyThreads, regularThreads) = content.threads.partition {
-                    isStickyThread(it.stickyLevel)
                 }
                 if (stickyThreads.isNotEmpty()) {
                     item(key = "sticky-threads", contentType = "sticky-threads") {
