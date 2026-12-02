@@ -307,7 +307,7 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         null,
         "thread_id DESC",
     ).use { cursor ->
-        buildList {
+        buildList(cursor.count) {
             while (cursor.moveToNext()) {
                 add(
                     CustomListThread(
