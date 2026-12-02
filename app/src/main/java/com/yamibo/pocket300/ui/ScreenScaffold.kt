@@ -1,7 +1,6 @@
 package com.yamibo.pocket300.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -69,6 +68,9 @@ import kotlinx.coroutines.CancellationException
 
 internal val LocalScreenRefreshing = compositionLocalOf { false }
 
+internal fun screenTopBarContainerColor(baseColor: Color, transparent: Boolean): Color =
+    if (transparent) baseColor.copy(alpha = 0f) else baseColor
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ScreenScaffold(
@@ -90,13 +92,13 @@ internal fun ScreenScaffold(
     val showTopBarDivider by remember(scrollBehavior, transparentTopBar) {
         derivedStateOf { !transparentTopBar && scrollBehavior.state.overlappedFraction > 0.01f }
     }
-    val topBarContainerColor by animateColorAsState(
-        targetValue = if (transparentTopBar) Color.Transparent else MaterialTheme.colorScheme.surface,
-        label = "topBarContainerColor",
+    val topBarContainerColor = screenTopBarContainerColor(
+        baseColor = MaterialTheme.colorScheme.surface,
+        transparent = transparentTopBar,
     )
-    val topBarScrolledContainerColor by animateColorAsState(
-        targetValue = if (transparentTopBar) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
-        label = "topBarScrolledContainerColor",
+    val topBarScrolledContainerColor = screenTopBarContainerColor(
+        baseColor = MaterialTheme.colorScheme.surfaceContainer,
+        transparent = transparentTopBar,
     )
     val topBarTitleAlpha by animateFloatAsState(
         targetValue = if (transparentTopBar) 0f else 1f,
