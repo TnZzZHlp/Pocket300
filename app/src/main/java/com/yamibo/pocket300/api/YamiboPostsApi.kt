@@ -1100,10 +1100,17 @@ fun parseThreadPosts(
     val pageSize = postScalarInt(variables.opt("ppp"), "ppp").takeIf { it > 0 }
         ?: invalidResponse("百合会返回了无效的主题分页数据")
     val comments = parseComments(variables.opt("comments"))
-    val posts = rawPosts.postObjects("百合会返回了无效的楼层数据")
-        .map { parsePost(it, comments) }
-        .filter { authorId == null || it.author.id == authorId }
-    if (posts.any { it.threadId != thread.id }) invalidResponse("百合会楼层与主题 ID 不一致")
+    val rawPostObjects = rawPosts.postObjects("百合会返回了无效的楼层数据")
+    val posts = ArrayList<YamiboPost>(rawPostObjects.size)
+    var hasThreadMismatch = false
+    for (rawPost in rawPostObjects) {
+        val post = parsePost(rawPost, comments)
+        if (authorId == null || post.author.id == authorId) {
+            if (post.threadId != thread.id) hasThreadMismatch = true
+            posts.add(post)
+        }
+    }
+    if (hasThreadMismatch) invalidResponse("百合会楼层与主题 ID 不一致")
     val totalPosts = thread.replyCount + 1
     val totalPages = ceil(totalPosts.toDouble() / pageSize).toInt()
     return YamiboThreadPostsPage(
@@ -1234,21 +1241,26 @@ private fun ratingHtmlText(value: String): String =
         .trim()
 
 private val hiddenPostSpan = Regex(
-    """<span\b(?=[^>]*\bstyle\s*=\s*([\"'])[^\"']*\bdisplay\s*:\s*none\b[^\"']*\1)[^>]*>[\s\S]*?</span\s*>""",
+    """<span\b(?=[^>]*\bstyle\s*=\s*([\"'])[^\"']*\bdisplay\s*:\s*none\b[^\"']*+\1)[^>]*+>[\s\S]*?</span\s*>""",
     RegexOption.IGNORE_CASE,
 )
 private val postJammerElement = Regex(
-    """<([a-z][\w:-]*)\b(?=[^>]*\bclass\s*=\s*([\"'])[^\"']*\bjammer\b[^\"']*\2)[^>]*>[\s\S]*?</\1\s*>""",
+    """<([a-z][\w:-]*)\b(?=[^>]*\bclass\s*=\s*([\"'])[^\"']*\bjammer\b[^\"']*+\2)[^>]*+>[\s\S]*?</\1\s*>""",
     RegexOption.IGNORE_CASE,
 )
 
 internal fun sanitizePostHtml(html: String): String {
+    if ('<' !in html) return html
     var sanitized = html
     do {
-        val previous = sanitized
-        sanitized = hiddenPostSpan.replace(sanitized, "")
-        sanitized = postJammerElement.replace(sanitized, "")
-    } while (sanitized != previous)
+        val previousLength = sanitized.length
+        if (sanitized.contains("<span", ignoreCase = true) && sanitized.contains("display", ignoreCase = true)) {
+            sanitized = hiddenPostSpan.replace(sanitized, "")
+        }
+        if (sanitized.contains("jammer", ignoreCase = true)) {
+            sanitized = postJammerElement.replace(sanitized, "")
+        }
+    } while (sanitized.length != previousLength)
     return sanitized
 }
 
