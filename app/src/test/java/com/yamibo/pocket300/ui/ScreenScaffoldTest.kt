@@ -7,6 +7,22 @@ import org.junit.Test
 
 class ScreenScaffoldTest {
     @Test
+    fun hidesRefreshingIndicatorWhenScreenProvidesItsOwnProgress() {
+        assertEquals(
+            PullRefreshIndicatorMode.HIDDEN,
+            pullRefreshIndicatorMode(isRefreshing = true, showRefreshSpinner = false),
+        )
+    }
+
+    @Test
+    fun keepsDragFeedbackWhenRefreshingSpinnerIsDisabled() {
+        assertEquals(
+            PullRefreshIndicatorMode.DRAG,
+            pullRefreshIndicatorMode(isRefreshing = false, showRefreshSpinner = false),
+        )
+    }
+
+    @Test
     fun transparentTopBarPreservesBaseRgbChannelsToAvoidBlackFlash() {
         val base = Color(0xFFF5F1EA)
 

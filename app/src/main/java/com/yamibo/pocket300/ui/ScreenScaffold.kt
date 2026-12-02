@@ -68,6 +68,17 @@ import kotlinx.coroutines.CancellationException
 
 internal val LocalScreenRefreshing = compositionLocalOf { false }
 
+internal enum class PullRefreshIndicatorMode { DRAG, SPINNER, HIDDEN }
+
+internal fun pullRefreshIndicatorMode(
+    isRefreshing: Boolean,
+    showRefreshSpinner: Boolean,
+): PullRefreshIndicatorMode = when {
+    !isRefreshing -> PullRefreshIndicatorMode.DRAG
+    showRefreshSpinner -> PullRefreshIndicatorMode.SPINNER
+    else -> PullRefreshIndicatorMode.HIDDEN
+}
+
 internal fun screenTopBarContainerColor(baseColor: Color, transparent: Boolean): Color =
     if (transparent) baseColor.copy(alpha = 0f) else baseColor
 
@@ -79,6 +90,7 @@ internal fun ScreenScaffold(
     onBack: (() -> Unit)? = null,
     onRefresh: (() -> Unit)? = null,
     isRefreshing: Boolean = false,
+    showRefreshSpinner: Boolean = true,
     onSearch: (() -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
     onTopBarDoubleClick: (() -> Unit)? = null,
@@ -165,8 +177,8 @@ internal fun ScreenScaffold(
                     state = pullToRefreshState,
                     modifier = Modifier.fillMaxSize(),
                     indicator = {
-                        if (isRefreshing) {
-                            Surface(
+                        when (pullRefreshIndicatorMode(isRefreshing, showRefreshSpinner)) {
+                            PullRefreshIndicatorMode.SPINNER -> Surface(
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
                                     .padding(top = padding.calculateTopPadding() + 40.dp)
@@ -182,14 +194,16 @@ internal fun ScreenScaffold(
                                     )
                                 }
                             }
-                        } else {
-                            PullToRefreshDefaults.Indicator(
+
+                            PullRefreshIndicatorMode.DRAG -> PullToRefreshDefaults.Indicator(
                                 state = pullToRefreshState,
                                 isRefreshing = false,
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
                                     .padding(top = padding.calculateTopPadding()),
                             )
+
+                            PullRefreshIndicatorMode.HIDDEN -> Unit
                         }
                     },
                 ) {
