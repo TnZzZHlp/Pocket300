@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.ui.viewmodels
 
+import androidx.collection.MutableIntSet
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -462,7 +463,32 @@ internal fun mergeThreadPosts(
     replaceExisting: Boolean = false,
 ): List<YamiboPost> {
     require(page > 0) { "page must be a positive integer" }
-    return if (page == 1 || replaceExisting) loaded else (existing + loaded).distinctBy { it.id }
+    if (page == 1 || replaceExisting) return loaded
+    if (loaded.isEmpty() && existing.size <= 1) return existing
+
+    val capacity = existing.size + loaded.size
+    val seenIds = MutableIntSet(capacity)
+    fun copyExistingPrefix(count: Int): ArrayList<YamiboPost> {
+        val result = ArrayList<YamiboPost>(capacity)
+        val iterator = existing.iterator()
+        repeat(count) { result.add(iterator.next()) }
+        return result
+    }
+
+    var merged: ArrayList<YamiboPost>? = null
+    for ((index, post) in existing.withIndex()) {
+        if (seenIds.add(post.id)) {
+            merged?.add(post)
+        } else if (merged == null) {
+            merged = copyExistingPrefix(index)
+        }
+    }
+    for (post in loaded) {
+        if (!seenIds.add(post.id)) continue
+        val result = merged ?: copyExistingPrefix(existing.size).also { merged = it }
+        result.add(post)
+    }
+    return merged ?: existing
 }
 
 internal fun retainThreadContentAfterLoadFailure(
@@ -509,9 +535,16 @@ internal fun replacePostComments(
     comments: List<YamiboPostComment>,
 ): List<YamiboPost> {
     require(postId > 0) { "postId must be a positive integer" }
-    val targetIndex = posts.indexOfFirst { it.id == postId }
-    if (targetIndex < 0) return posts
-    return posts.toMutableList().apply {
-        this[targetIndex] = posts[targetIndex].copy(comments = comments)
+    val targetIndex = if (posts is RandomAccess) {
+        val size = posts.size
+        var index = 0
+        while (index < size && posts[index].id != postId) index++
+        if (index == size) return posts
+        index
+    } else {
+        posts.indexOfFirst { it.id == postId }.takeIf { it >= 0 } ?: return posts
+    }
+    return ArrayList(posts).apply {
+        this[targetIndex] = this[targetIndex].copy(comments = comments)
     }
 }

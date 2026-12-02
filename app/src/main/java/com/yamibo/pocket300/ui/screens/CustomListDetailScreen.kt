@@ -94,6 +94,7 @@ import com.yamibo.pocket300.ui.components.ThreadCardContent
 import com.yamibo.pocket300.ui.components.ThreadListLoadingSkeleton
 import com.yamibo.pocket300.ui.components.threadCardBorder
 import com.yamibo.pocket300.ui.components.threadCardColors
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
@@ -153,6 +154,7 @@ internal fun CustomListDetailScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val histories = LocalReadingHistory.current
+    val readThreadIds = histories.keys
     val syncFailedMessage = stringResource(R.string.custom_list_sync_failed)
     val bulkActionFailedMessage = stringResource(R.string.custom_list_bulk_action_failed)
     var list by remember(listId) { mutableStateOf<CustomThreadList?>(null) }
@@ -181,26 +183,23 @@ internal fun CustomListDetailScreen(
     }
     var searchActive by rememberSaveable(listId) { mutableStateOf(false) }
     var searchQuery by rememberSaveable(listId) { mutableStateOf("") }
-    val displayedThreads = filterAndSortCustomListThreads(
-        threads = threads,
-        readThreadIds = histories.keys,
-        readFilter = readFilter,
-        publicationOrder = publicationOrder,
-        query = if (searchActive) searchQuery else "",
-    )
-    val displayedThreadIds = displayedThreads.map(CustomListThread::threadId)
-    val selectedThreads = selectedCustomListThreadsInDisplayOrder(
-        displayedThreads,
-        selectedThreadIds,
-    )
-    val allDisplayedThreadsSelected = displayedThreadIds.isNotEmpty() &&
-        selectedThreadIds.containsAll(displayedThreadIds)
-    val hasDownloadableSelectedThread = selectedThreads.any { thread ->
-        val status = downloadStatuses[ThreadDownloadKey(thread.threadId)]
-        customListBulkDownloadAction(
-            phase = status?.phase,
-            hasCompletedDownload = status?.completed != null,
-        ) != CustomListBulkDownloadAction.SKIP
+    val displayQuery = if (searchActive) searchQuery else ""
+    val today = LocalDate.now()
+    val displayReadIds = if (readFilter == ThreadReadFilter.ALL) emptySet() else readThreadIds
+    val displayedThreads = remember(threads, displayReadIds, readFilter, publicationOrder, today, displayQuery) {
+        filterAndSortCustomListThreads(
+            threads = threads,
+            readThreadIds = displayReadIds,
+            readFilter = readFilter,
+            publicationOrder = publicationOrder,
+            today = today,
+            query = displayQuery,
+        )
+    }
+    val displayedThreadIds = remember(displayedThreads) { displayedThreads.map(CustomListThread::threadId) }
+    val selectedThreads = remember(displayedThreads, selectedThreadIds) {
+        if (selectedThreadIds.isEmpty()) emptyList()
+        else selectedCustomListThreadsInDisplayOrder(displayedThreads, selectedThreadIds)
     }
 
     suspend fun loadLocal(): CustomThreadList? = withContext(Dispatchers.IO) {
@@ -466,7 +465,9 @@ internal fun CustomListDetailScreen(
     }
 
     LaunchedEffect(displayedThreadIds) {
-        selectedThreadIds = selectedThreadIds.intersect(displayedThreadIds.toSet())
+        if (selectedThreadIds.isNotEmpty()) {
+            selectedThreadIds = selectedThreadIds.intersect(displayedThreadIds.toSet())
+        }
     }
 
     BackHandler(enabled = searchActive && !selectionMode) {
@@ -519,6 +520,15 @@ internal fun CustomListDetailScreen(
         transparentTopBar = useTransparentTopBar,
         actions = {
             if (selectionMode && canSyncAndEdit) {
+                val allDisplayedThreadsSelected = displayedThreadIds.isNotEmpty() &&
+                    selectedThreadIds.containsAll(displayedThreadIds)
+                val hasDownloadableSelectedThread = selectedThreads.any { thread ->
+                    val status = downloadStatuses[ThreadDownloadKey(thread.threadId)]
+                    customListBulkDownloadAction(
+                        phase = status?.phase,
+                        hasCompletedDownload = status?.completed != null,
+                    ) != CustomListBulkDownloadAction.SKIP
+                }
                 IconButton(
                     enabled = displayedThreadIds.isNotEmpty() && !applyingSelectionAction,
                     onClick = {
@@ -830,13 +840,14 @@ internal fun CustomListDetailScreen(
                         }
                     if (threads.isNotEmpty()) {
                         stickyHeader(key = "bookshelf-thread-controls") {
+                            val counts = remember(threads, readThreadIds) { customListFilterCounts(threads, readThreadIds) }
                             Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
                                 CustomListDisplayControls(
                                     readFilter = readFilter,
                                     onReadFilterChange = { readFilter = it },
                                     publicationOrder = publicationOrder,
                                     onPublicationOrderChange = { publicationOrder = it },
-                                    counts = customListFilterCounts(threads, histories.keys),
+                                    counts = counts,
                                 )
                             }
                         }
@@ -876,7 +887,9 @@ internal fun CustomListDetailScreen(
             }
         }
         if (downloadDialogOpen && canSyncAndEdit && !loading && list != null) {
-            val unreadThreads = threads.filter { it.threadId !in histories }
+            val unreadThreads = remember(threads, readThreadIds) {
+                threads.filter { it.threadId !in readThreadIds }
+            }
             BookshelfDownloadDialog(
                 unreadCount = unreadThreads.size,
                 totalCount = threads.size,
@@ -1125,8 +1138,18 @@ internal fun customListFilterCounts(
     threads: List<CustomListThread>,
     readThreadIds: Set<Int>,
 ): CustomListFilterCounts {
-    val readCount = threads.count { it.threadId in readThreadIds }
     val allCount = threads.size
+    val readCount = when {
+        readThreadIds.isEmpty() -> 0
+        threads is RandomAccess -> {
+            var count = 0
+            for (index in 0 until allCount) {
+                if (threads[index].threadId in readThreadIds) count++
+            }
+            count
+        }
+        else -> threads.count { it.threadId in readThreadIds }
+    }
     return CustomListFilterCounts(
         unread = allCount - readCount,
         read = readCount,

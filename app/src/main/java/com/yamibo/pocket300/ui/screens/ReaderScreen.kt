@@ -317,17 +317,18 @@ internal fun ReaderScreen(
             historyDatabase.record(current.thread, current.post.number)
         }
     }
-    val readerAttachmentUrls = remember(readyContent) {
-        readyContent?.post?.attachments?.filter { it.isImage }?.map { it.url }.orEmpty()
+    val attachments = readyContent?.post?.attachments
+    val readerAttachmentUrls = remember(attachments) {
+        attachments?.mapNotNull { if (it.isImage) it.url else null }.orEmpty()
     }
-    val readerImages = remember(readyContent, readerAttachmentUrls) {
-        readyContent?.let { content ->
-            resolveReaderImageUrls(
-                remoteImageUrls = postImageUrls(content.post.html, readerAttachmentUrls),
-                localImageUrls = content.localImageUrls,
-                allowRemoteImages = content.source != ReaderContentSource.DOWNLOAD,
-            )
-        }.orEmpty()
+    val readerHtml = readyContent?.post?.html
+    val remoteImageUrls = remember(readerHtml, readerAttachmentUrls) {
+        if (readerHtml == null) emptyList() else postImageUrls(readerHtml, readerAttachmentUrls)
+    }
+    val localImageUrls = readyContent?.localImageUrls.orEmpty()
+    val allowRemoteImages = readyContent?.source != ReaderContentSource.DOWNLOAD
+    val readerImages = remember(remoteImageUrls, localImageUrls, allowRemoteImages) {
+        resolveReaderImageUrls(remoteImageUrls, localImageUrls, allowRemoteImages)
     }
     val readerImageCount = readerImages.size
     LaunchedEffect(readerMode, readerImageCount) {
@@ -365,24 +366,34 @@ internal fun ReaderScreen(
         }
     }
 
-    val downloadedPosts = readyContent?.takeIf { it.source == ReaderContentSource.DOWNLOAD }?.let {
-        completedDownload?.snapshot?.posts ?: listOf(it.post)
+    val downloadedPosts = if (readyContent?.source == ReaderContentSource.DOWNLOAD) {
+        completedDownload?.snapshot?.posts ?: remember(readyContent.post) { listOf(readyContent.post) }
+    } else {
+        null
     }
-    val navigationPage = cachedPage?.takeIf { page ->
-        page.pagination.page == activePage && page.posts.any { it.id == activePostId }
+    val navigationPage = remember(cachedPage, activePage, activePostId) {
+        cachedPage?.takeIf { page ->
+            page.pagination.page == activePage && page.posts.any { it.id == activePostId }
+        }
     }
     val navigationPosts = downloadedPosts ?: navigationPage?.posts.orEmpty()
     val originalPosterId = readyContent?.thread?.author?.id
     val authorFilter = originalPosterId.takeIf { preferences.opOnly }
-
-    fun resolveFloor(forward: Boolean): AdjacentFloorTarget? = resolveAdjacentReaderFloor(
-        posts = navigationPosts,
-        currentPostId = activePostId,
-        currentPage = if (downloadedPosts != null) 1 else activePage,
-        hasNextPage = downloadedPosts == null && navigationPage?.pagination?.hasNextPage == true,
-        forward = forward,
-        originalPosterId = authorFilter,
-    )
+    val navigationPageNumber = if (downloadedPosts != null) 1 else activePage
+    val navigationHasNextPage = downloadedPosts == null && navigationPage?.pagination?.hasNextPage == true
+    val (previousFloorTarget, nextFloorTarget) = remember(
+        navigationPosts, activePostId, navigationPageNumber, navigationHasNextPage, authorFilter,
+    ) {
+        fun resolveFloor(forward: Boolean) = resolveAdjacentReaderFloor(
+            posts = navigationPosts,
+            currentPostId = activePostId,
+            currentPage = navigationPageNumber,
+            hasNextPage = navigationHasNextPage,
+            forward = forward,
+            originalPosterId = authorFilter,
+        )
+        resolveFloor(forward = false) to resolveFloor(forward = true)
+    }
 
     suspend fun fetchFloorPage(page: Int) = api.posts.getThreadPosts(GetThreadPostsInput(threadId, page))
 
@@ -434,20 +445,17 @@ internal fun ReaderScreen(
         }
     }
 
-    val previousFloorTarget = resolveFloor(forward = false)
-    val nextFloorTarget = resolveFloor(forward = true)
     val nextFloorNumber = (nextFloorTarget as? AdjacentFloorTarget.PostInMemory)?.post?.number
     val floorNavigationReady = navigationPosts.isNotEmpty()
     val onLoadNextFloor: (() -> Unit)? = nextFloorTarget?.let { target -> { navigateToFloor(target) } }
     val effectiveImageMode = readerMode == ReaderMode.IMAGES && readerImages.isNotEmpty()
     val imageIndex = if (readerImages.isEmpty()) 0 else {
-        selectedImageIndex?.coerceIn(readerImages.indices) ?: resolveInitialReaderImageIndex(
-            readerImages = readerImages,
-            clickedUrl = openingContent?.initialImageUrl.takeIf { activePostId == postId },
-            localImageUrls = readyContent?.localImageUrls.orEmpty(),
-            allowRemoteImages = readyContent?.source != ReaderContentSource.DOWNLOAD,
-            fallbackIndex = savedImageIndex,
-        )
+        selectedImageIndex?.coerceIn(0, readerImages.lastIndex) ?: run {
+            val clickedUrl = openingContent?.initialImageUrl.takeIf { activePostId == postId }
+            remember(readerImages, clickedUrl, localImageUrls, allowRemoteImages, savedImageIndex) {
+                resolveInitialReaderImageIndex(readerImages, clickedUrl, localImageUrls, allowRemoteImages, savedImageIndex)
+            }
+        }
     }
     val updatePreferences: (ReaderPreferences) -> Unit = {
         preferences = it
@@ -957,8 +965,26 @@ internal fun resolveReaderImageUrls(
     remoteImageUrls: List<String>,
     localImageUrls: Map<String, String>,
     allowRemoteImages: Boolean = true,
-): List<String> = remoteImageUrls.mapNotNull {
-    resolvePostImageSource(it, localImageUrls, allowRemoteImages)
+): List<String> {
+    if (remoteImageUrls.isEmpty()) return emptyList()
+    val resolvedUrls = ArrayList<String>(remoteImageUrls.size)
+    if (allowRemoteImages && localImageUrls.isEmpty()) {
+        remoteImageUrls.forEachReaderImageUrl { url -> resolvedUrls.add(normalizePostImageUrl(url)) }
+    } else {
+        remoteImageUrls.forEachReaderImageUrl { url ->
+            val resolved = resolvePostImageSource(url, localImageUrls, allowRemoteImages)
+            if (resolved != null) resolvedUrls.add(resolved)
+        }
+    }
+    return resolvedUrls
+}
+
+private inline fun List<String>.forEachReaderImageUrl(action: (String) -> Unit) {
+    if (this is RandomAccess) {
+        for (index in indices) action(this[index])
+    } else {
+        for (url in this) action(url)
+    }
 }
 
 internal fun DownloadedThread.toReaderContent(postId: Int): ReaderContent? =

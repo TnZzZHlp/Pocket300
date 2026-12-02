@@ -11,6 +11,9 @@ import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
+import androidx.collection.IntSet
+import androidx.collection.MutableIntObjectMap
+import androidx.collection.MutableIntSet
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -106,6 +109,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -278,8 +282,10 @@ internal fun ThreadScreen(
     }
     val replyFabScrollState = rememberReplyFabScrollState(listState)
     val fabExpanded = replyFabScrollState.expanded
-    val showThreadTitle by remember {
-        derivedStateOf { shouldShowThreadTitle(listState.firstVisibleItemIndex) }
+    val showThreadTitle by remember(listState) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            shouldShowThreadTitle(listState.firstVisibleItemIndex)
+        }
     }
     val coroutineScope = rememberCoroutineScope()
     LaunchedEffect(authActionsEnabled) {
@@ -334,11 +340,14 @@ internal fun ThreadScreen(
                 ?.takeIf { originalPosterOnly },
         )
     }
-    val localState: LoadState<ThreadContent> = when {
-        !localProbeCompleted -> LoadState.Loading
-        localContent != null -> LoadState.Ready(localContent)
-        else -> LoadState.Failed(offlineUnavailableMessage)
-    }
+    val localState: LoadState<ThreadContent> =
+        remember(localProbeCompleted, localContent, offlineUnavailableMessage) {
+            when {
+                !localProbeCompleted -> LoadState.Loading
+                localContent != null -> LoadState.Ready(localContent)
+                else -> LoadState.Failed(offlineUnavailableMessage)
+            }
+        }
     LaunchedEffect(
         threadId,
         reload,
@@ -384,11 +393,10 @@ internal fun ThreadScreen(
             entranceFinished = true
         }
     }
-    val resolvedState = resolveThreadDisplayState(
-        offlineOnly = offlineOnly,
-        localState = localState,
-        networkState = viewModel.state,
-    )
+    val networkState = viewModel.state
+    val resolvedState = remember(offlineOnly, localState, networkState) {
+        resolveThreadDisplayState(offlineOnly, localState, networkState)
+    }
     val state = if (!entranceFinished && resolvedState is LoadState.Ready) {
         LoadState.Loading
     } else {
@@ -396,14 +404,17 @@ internal fun ThreadScreen(
     }
     val loadedContent = (state as? LoadState.Ready)?.value
     val loadedThread = loadedContent?.page?.thread
+    val maxFloor = remember(loadedContent) { loadedContent?.let(::maxFloorOf) ?: 1 }
     val isRead = threadId in readingHistory
     val currentDisplayPage by remember(loadedContent, listState) {
-        derivedStateOf {
+        derivedStateOf(structuralEqualityPolicy()) {
             val content = loadedContent ?: return@derivedStateOf 1
             val pageSize = content.page.pagination.pageSize.coerceAtLeast(1)
             val totalPages = content.page.pagination.totalPages.coerceAtLeast(1)
-            val visiblePostIds = listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? Int }.toSet()
-            val firstVisiblePost = content.posts.firstOrNull { it.id in visiblePostIds }
+            val visiblePostIds = visibleThreadPostIds(listState)
+            val firstVisiblePost = if (visiblePostIds.isEmpty()) null else {
+                content.posts.firstOrNull { it.id in visiblePostIds }
+            }
             if (firstVisiblePost != null) {
                 (((firstVisiblePost.position - 1).coerceAtLeast(0) / pageSize) + 1).coerceIn(1, totalPages)
             } else {
@@ -546,9 +557,17 @@ internal fun ThreadScreen(
         val content = loadedContent ?: return@LaunchedEffect
         if (!restoredFloor) return@LaunchedEffect
         snapshotFlow {
-            val visiblePostIds =
-                listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? Int }.toSet()
-            content.posts.filter { it.id in visiblePostIds }.maxOfOrNull { it.number }
+            val visiblePostIds = visibleThreadPostIds(listState)
+            if (visiblePostIds.isEmpty()) return@snapshotFlow null
+            var found = false
+            var highestFloor = Int.MIN_VALUE
+            for (post in content.posts) {
+                if (post.id in visiblePostIds) {
+                    highestFloor = maxOf(highestFloor, post.number)
+                    found = true
+                }
+            }
+            if (found) highestFloor else null
         }
             .distinctUntilChanged()
             .collectLatest { floor ->
@@ -584,7 +603,7 @@ internal fun ThreadScreen(
                     currentDisplayPage = currentDisplayPage,
                     totalPages = content.page.pagination.totalPages.coerceAtLeast(1),
                     currentFloor = lastVisibleFloor,
-                    maxFloor = maxFloorOf(content),
+                    maxFloor = maxFloor,
                 )
                 if (progress != null) {
                     Surface(
@@ -838,8 +857,11 @@ internal fun ThreadScreen(
                 }
                 page.poll?.let { poll ->
                     item(key = "poll", contentType = "poll") {
+                        val displayedPoll = remember(poll, authActionsEnabled) {
+                            if (authActionsEnabled || !poll.canVote) poll else poll.copy(canVote = false)
+                        }
                         PollCard(
-                            poll = if (authActionsEnabled) poll else poll.copy(canVote = false),
+                            poll = displayedPoll,
                             submitting = pollSubmitting,
                             typography = threadTypography,
                             modifier = Modifier.padding(horizontal = PocketSpacing.screen, vertical = 6.dp),
@@ -1031,7 +1053,6 @@ internal fun ThreadScreen(
     if (jumpDialogVisible && loadedContent != null) {
         val pagination = loadedContent.page.pagination
         val totalPages = pagination.totalPages.coerceAtLeast(1)
-        val maxFloor = maxFloorOf(loadedContent)
         ThreadJumpDialog(
             currentPage = currentDisplayPage,
             totalPages = totalPages,
@@ -1302,6 +1323,16 @@ private fun maxFloorOf(content: ThreadContent): Int = maxOf(
     content.posts.maxOfOrNull { it.number } ?: 1,
 )
 
+private fun visibleThreadPostIds(listState: LazyListState): IntSet {
+    val visibleItems = listState.layoutInfo.visibleItemsInfo
+    val postIds = MutableIntSet(visibleItems.size)
+    for (item in visibleItems) {
+        val postId = item.key as? Int ?: continue
+        postIds.add(postId)
+    }
+    return postIds
+}
+
 private val REPLY_FAB_TOP_EXPAND_THRESHOLD = 24.dp
 private val REPLY_FAB_EXPAND_SCROLL_UP_THRESHOLD = 120.dp
 private val REPLY_FAB_COLLAPSE_SCROLL_DOWN_THRESHOLD = 16.dp
@@ -1397,10 +1428,12 @@ private fun rememberReplyFabScrollState(listState: LazyListState): ReplyFabScrol
         }
     }
 
-    return ReplyFabScrollState(
-        expanded = scrollState.expanded,
-        nestedScrollConnection = nestedScrollConnection,
-    )
+    val expanded by remember(listState) {
+        derivedStateOf(structuralEqualityPolicy()) { scrollState.expanded }
+    }
+    return remember(expanded, nestedScrollConnection) {
+        ReplyFabScrollState(expanded, nestedScrollConnection)
+    }
 }
 
 internal fun shouldShowThreadTitle(firstVisibleItemIndex: Int): Boolean =
@@ -2348,6 +2381,13 @@ private fun PostCard(
         }
     }
     val otherAttachments = remember(post.attachments) { nonImagePostAttachments(post.attachments) }
+    val imageAttachmentUrls = remember(post.attachments) {
+        buildList {
+            for (attachment in post.attachments) {
+                if (attachment.isImage) add(attachment.url)
+            }
+        }
+    }
     val containerColor by animateColorAsState(
         targetValue = if (highlighted) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
@@ -2444,7 +2484,7 @@ private fun PostCard(
                 PostHtml(
                     html = post.html,
                     threadId = post.threadId,
-                    attachmentUrls = post.attachments.filter { it.isImage }.map { it.url },
+                    attachmentUrls = imageAttachmentUrls,
                     onLink = openLink,
                     textStyle = typography.body,
                     localImageUrls = localImageUrls,
@@ -2552,6 +2592,7 @@ private fun PostCard(
                                 style = typography.label,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            val authorColor = MaterialTheme.colorScheme.primary
                             post.comments.forEach { comment ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -2563,19 +2604,19 @@ private fun PostCard(
                                         size = 20.dp,
                                         allowRemoteImage = allowRemoteImages,
                                     )
-                                    Text(
-                                        text = buildAnnotatedString {
+                                    val commentText = remember(comment.author.name, comment.message, authorColor) {
+                                        buildAnnotatedString {
                                             withStyle(
-                                                SpanStyle(
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                ),
+                                                SpanStyle(fontWeight = FontWeight.SemiBold, color = authorColor),
                                             ) {
                                                 append(comment.author.name)
                                                 append("：")
                                             }
                                             append(plainText(comment.message))
-                                        },
+                                        }
+                                    }
+                                    Text(
+                                        text = commentText,
                                         style = typography.supporting,
                                         modifier = Modifier.weight(1f),
                                     )
@@ -2680,22 +2721,41 @@ internal fun resolveThreadDisplayState(
     }
 }
 
+private val threadPostOrder = Comparator<YamiboPost> { first, second ->
+    val position = first.position.compareTo(second.position)
+    if (position != 0) position else {
+        val number = first.number.compareTo(second.number)
+        if (number != 0) number else first.id.compareTo(second.id)
+    }
+}
+
 internal fun mergeLocalFirstThreadContent(
     local: ThreadContent,
     network: ThreadContent,
 ): ThreadContent {
-    val networkPosts = network.posts.associateBy(YamiboPost::id)
-    val localPostIds = local.posts.mapTo(mutableSetOf(), YamiboPost::id)
-    val mergedPosts = (
-        local.posts.map { post -> networkPosts[post.id] ?: post } +
-            network.posts.filterNot { it.id in localPostIds }
-        ).sortedWith(
-        compareBy<YamiboPost>(
-            YamiboPost::position,
-            YamiboPost::number,
-            YamiboPost::id,
-        ),
-    )
+    val networkByLocalId = MutableIntObjectMap<YamiboPost?>(local.posts.size)
+    val mergedPosts = ArrayList<YamiboPost>(local.posts.size + network.posts.size)
+    for (post in local.posts) {
+        networkByLocalId[post.id] = null
+        mergedPosts.add(post)
+    }
+    for (post in network.posts) {
+        if (networkByLocalId.containsKey(post.id)) {
+            networkByLocalId[post.id] = post
+        } else {
+            mergedPosts.add(post)
+        }
+    }
+    for (index in local.posts.indices) {
+        val replacement = networkByLocalId[mergedPosts[index].id]
+        if (replacement != null) mergedPosts[index] = replacement
+    }
+    for (index in 1 until mergedPosts.size) {
+        if (threadPostOrder.compare(mergedPosts[index - 1], mergedPosts[index]) > 0) {
+            mergedPosts.sortWith(threadPostOrder)
+            break
+        }
+    }
     return network.copy(
         page = network.page.copy(posts = mergedPosts),
         posts = mergedPosts,

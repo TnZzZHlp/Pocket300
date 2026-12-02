@@ -60,7 +60,7 @@ import com.yamibo.pocket300.logging.LogLevel
 import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.components.LocalSearchField
-import com.yamibo.pocket300.ui.components.matchesLocalSearch
+import com.yamibo.pocket300.ui.components.parseLocalSearchTerms
 import com.yamibo.pocket300.ui.theme.pocketCardBorder
 import com.yamibo.pocket300.ui.theme.pocketCardColors
 import kotlinx.coroutines.launch
@@ -244,12 +244,37 @@ internal fun filterLogEntries(
     entries: List<AppLogEntry>,
     selectedLevel: LogLevel?,
     query: String,
-): List<AppLogEntry> = entries
-    .asReversed()
-    .filter { entry ->
-        (selectedLevel == null || entry.level == selectedLevel) &&
-            matchesLocalSearch(query, entry.component, entry.message, entry.stackTrace.orEmpty())
+): List<AppLogEntry> {
+    val terms = parseLocalSearchTerms(query)
+    if (terms.all(String::isEmpty)) {
+        return if (selectedLevel == null) entries.reversed()
+        else entries.asReversed().filter { it.level == selectedLevel }
     }
+
+    val lastStackTraces = arrayOfNulls<String>(terms.size)
+    val lastStackMatches = BooleanArray(terms.size)
+    val filtered = ArrayList<AppLogEntry>()
+    val iterator = entries.listIterator(entries.size)
+    entryLoop@ while (iterator.hasPrevious()) {
+        val entry = iterator.previous()
+        if (selectedLevel != null && entry.level != selectedLevel) continue
+        for (index in terms.indices) {
+            val term = terms[index]
+            if (entry.component.contains(term, ignoreCase = true) ||
+                entry.message.contains(term, ignoreCase = true)
+            ) continue
+
+            val stackTrace = entry.stackTrace ?: continue@entryLoop
+            if (stackTrace != lastStackTraces[index]) {
+                lastStackTraces[index] = stackTrace
+                lastStackMatches[index] = stackTrace.contains(term, ignoreCase = true)
+            }
+            if (!lastStackMatches[index]) continue@entryLoop
+        }
+        filtered.add(entry)
+    }
+    return filtered
+}
 
 @Composable
 private fun LogLevelFilterChip(

@@ -16,15 +16,7 @@ object BbcodeConverter {
         attachmentUrlById: Map<Int, String> = emptyMap(),
     ): String = BbcodeHtml(smileyUrlByCode, attachmentUrlById).render(parseBbcode(bbcode))
 
-    fun extractAttachmentIds(bbcode: String): List<Int> = buildSet {
-        fun collect(nodes: List<EditorNode>) {
-            for (node in nodes) {
-                if (node.tag == "attach") node.value.toIntOrNull()?.takeIf { it > 0 }?.let(::add)
-                else collect(node.children)
-            }
-        }
-        collect(parseBbcode(bbcode))
-    }.toList()
+    fun extractAttachmentIds(bbcode: String): List<Int> = scanAttachmentIds(bbcode)
 }
 
 private val smileyCode = Pattern.compile("""\{:[^{}:\s]+:\}""")
@@ -162,19 +154,19 @@ private fun StringBuilder.appendBbcode(node: EditorNode, inList: Boolean = false
     val css = attrs["style"]?.let(::parseCss)
     val quote = tag == "blockquote"
     val url = if (tag == "a") attrs["href"]?.let(::bbcodeUrl) else null
-    val align = (attrs["align"]?.lowercase() ?: css?.get("text-align") ?: "center".takeIf { tag == "center" })
+    val align = (attrs["align"]?.lowercase() ?: css?.align ?: "center".takeIf { tag == "center" })
         ?.takeIf { it in textAlignments }
-    val weight = css?.get("font-weight")
+    val weight = css?.weight
     val bold = tag == "b" || tag == "strong" || weight == "bold" || (weight?.toIntOrNull() ?: 0) >= 600
-    val style = css?.get("font-style")
+    val style = css?.fontStyle
     val italic = tag == "i" || tag == "em" || style == "italic" || style == "oblique"
-    val decoration = css?.get("text-decoration")
-    val decorationLine = css?.get("text-decoration-line")
+    val decoration = css?.decoration
+    val decorationLine = css?.decorationLine
     val underline = tag == "u" || decoration?.contains("underline") == true || decorationLine?.contains("underline") == true
     val strike = tag == "s" || tag == "strike" || tag == "del" ||
         decoration?.contains("line-through") == true || decorationLine?.contains("line-through") == true
-    val color = normalizedColor(css?.get("color") ?: attrs["color"])
-    val size = discuzSize(attrs["size"]) ?: css?.get("font-size")?.let { cssSize ->
+    val color = normalizedColor(css?.color ?: attrs["color"])
+    val size = discuzSize(attrs["size"]) ?: css?.size?.let { cssSize ->
         fontKeywords[cssSize] ?: cssSize.takeIf { it.endsWith("px") }
             ?.removeSuffix("px")?.toIntOrNull()?.let { px ->
                 fontPixels.indices.minBy { kotlin.math.abs(fontPixels[it] - px) } + 1
@@ -215,8 +207,18 @@ private fun StringBuilder.appendBbcode(node: EditorNode, inList: Boolean = false
     if (block) breakLine()
 }
 
-private fun parseCss(style: String): Map<String, String>? {
-    var css: MutableMap<String, String>? = null
+private class EditorCss {
+    var align: String? = null
+    var weight: String? = null
+    var fontStyle: String? = null
+    var decoration: String? = null
+    var decorationLine: String? = null
+    var color: String? = null
+    var size: String? = null
+}
+
+private fun parseCss(style: String): EditorCss {
+    val css = EditorCss()
     var start = 0
     while (start < style.length) {
         val separator = style.indexOf(';', start)
@@ -224,12 +226,29 @@ private fun parseCss(style: String): Map<String, String>? {
         var colon = start
         while (colon < end && style[colon] != ':') colon++
         if (colon < end) {
-            val values = css ?: HashMap<String, String>().also { css = it }
-            values[style.substring(start, colon).trim().lowercase()] = style.substring(colon + 1, end).trim().lowercase()
+            val valueStart = colon + 1
+            fun value(): String = style.trimmedLowercase(valueStart, end)
+            when (style.trimmedLowercase(start, colon)) {
+                "text-align" -> css.align = value()
+                "font-weight" -> css.weight = value()
+                "font-style" -> css.fontStyle = value()
+                "text-decoration" -> css.decoration = value()
+                "text-decoration-line" -> css.decorationLine = value()
+                "color" -> css.color = value()
+                "font-size" -> css.size = value()
+            }
         }
         start = end + 1
     }
     return css
+}
+
+private fun String.trimmedLowercase(start: Int, end: Int): String {
+    var from = start
+    var to = end
+    while (from < to && this[from].isWhitespace()) from++
+    while (to > from && this[to - 1].isWhitespace()) to--
+    return substring(from, to).lowercase()
 }
 
 private class BbcodeHtml(
@@ -247,17 +266,40 @@ private class BbcodeHtml(
         }
         when (node.tag) {
             "" -> appendText(arg)
-            "b", "i", "u", "s" -> wrap("<${node.tag}>", "</${node.tag}>")
+            "b" -> wrap("<b>", "</b>")
+            "i" -> wrap("<i>", "</i>")
+            "u" -> wrap("<u>", "</u>")
+            "s" -> wrap("<s>", "</s>")
             "quote" -> wrap("<blockquote>", "</blockquote>")
             "code" -> {
                 append("<pre><code>")
                 appendEscapedHtml(arg)
                 append("</code></pre>")
             }
-            "color" -> normalizedColor(arg)?.let { wrap("<font color=\"$it\">", "</font>") } ?: wrap("", "")
-            "size" -> discuzSize(arg)?.let { wrap("<font size=\"$it\">", "</font>") } ?: wrap("", "")
-            "align" -> arg.lowercase().takeIf { it in textAlignments }
-                ?.let { wrap("<div style=\"text-align:$it\">", "</div>") } ?: wrap("", "")
+            "color" -> {
+                val color = normalizedColor(arg)
+                if (color == null) wrap("", "")
+                else {
+                    append("<font color=\"").append(color)
+                    wrap("\">", "</font>")
+                }
+            }
+            "size" -> {
+                val size = discuzSize(arg)
+                if (size == null) wrap("", "")
+                else {
+                    append("<font size=\"").append(size)
+                    wrap("\">", "</font>")
+                }
+            }
+            "align" -> {
+                val align = arg.lowercase()
+                if (align !in textAlignments) wrap("", "")
+                else {
+                    append("<div style=\"text-align:").append(align)
+                    wrap("\">", "</div>")
+                }
+            }
             "url" -> {
                 val url = bbcodeUrl(arg.ifEmpty { node.plainText() })
                 if (url != null) {
@@ -272,7 +314,11 @@ private class BbcodeHtml(
                     append("<img src=\"")
                     appendEscapedHtml(url)
                     append("\">")
-                } else appendText("[img]$arg[/img]")
+                } else {
+                    append("[img]")
+                    appendText(arg)
+                    append("[/img]")
+                }
             }
             "attach" -> {
                 val aid = arg.toIntOrNull()?.takeIf { it > 0 }
@@ -281,11 +327,15 @@ private class BbcodeHtml(
                     append("<img class=\"attachment\" data-aid=\"").append(aid).append("\" src=\"")
                     appendEscapedHtml(url)
                     append("\">")
-                } else appendText("[attach]$arg[/attach]")
+                } else {
+                    append("[attach]")
+                    appendText(arg)
+                    append("[/attach]")
+                }
             }
             "list" -> {
-                val tag = if (arg == "1") "ol" else "ul"
-                append("<$tag>")
+                val ordered = arg == "1"
+                append(if (ordered) "<ol>" else "<ul>")
                 var item = false
                 node.children.forEach {
                     if (it.tag == "*") {
@@ -299,7 +349,7 @@ private class BbcodeHtml(
                     }
                 }
                 if (item) append("</li>")
-                append("</$tag>")
+                append(if (ordered) "</ol>" else "</ul>")
             }
             "*" -> append("[*]")
         }

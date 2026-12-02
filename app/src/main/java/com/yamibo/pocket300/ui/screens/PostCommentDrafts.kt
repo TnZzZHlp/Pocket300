@@ -14,11 +14,17 @@ internal class PostCommentDrafts(initial: Map<Int, String> = emptyMap()) {
 
     fun update(postId: Int, text: String) {
         if (postId <= 0 || text.length > POST_COMMENT_MAX_LENGTH) return
-        drafts = if (text.isEmpty()) drafts - postId else drafts + (postId to text)
+        if (text.isEmpty()) {
+            clear(postId)
+        } else {
+            val current = drafts
+            if (current[postId] != text) drafts = current + (postId to text)
+        }
     }
 
     fun clear(postId: Int) {
-        drafts = drafts - postId
+        val current = drafts
+        if (postId in current) drafts = current - postId
     }
 
     companion object {

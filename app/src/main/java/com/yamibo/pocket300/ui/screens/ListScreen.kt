@@ -64,6 +64,7 @@ import com.yamibo.pocket300.data.download.ThreadDownloadManager
 import com.yamibo.pocket300.ui.BookshelfFilter
 import com.yamibo.pocket300.ui.BookshelfLayoutMode
 import com.yamibo.pocket300.ui.BookshelfPreferences
+import com.yamibo.pocket300.ui.CustomListOverviewSort
 import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.LocalReadingHistory
@@ -72,7 +73,8 @@ import com.yamibo.pocket300.ui.ScrollableEmptyState
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.components.CustomListOverviewLoadingSkeleton
 import com.yamibo.pocket300.ui.components.LocalSearchField
-import com.yamibo.pocket300.ui.components.matchesLocalSearch
+import com.yamibo.pocket300.ui.components.matchesLocalSearchTerms
+import com.yamibo.pocket300.ui.components.parseLocalSearchTerms
 import com.yamibo.pocket300.ui.load
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -137,7 +139,7 @@ internal fun ListScreen(
     val readThreadIds = LocalReadingHistory.current.keys
     val activeRefreshListId by CustomListRefreshEvents.activeListId.collectAsState()
     val downloads by downloadManager.downloads.collectAsState()
-    val downloadedThreadIds = remember(downloads) { downloads.map { it.key.threadId }.toSet() }
+    val downloadedThreadIds = remember(downloads) { downloads.mapTo(HashSet()) { it.key.threadId } }
     var reload by remember { mutableIntStateOf(0) }
     var refreshingLists by remember { mutableStateOf(false) }
     var bulkRefreshProgress by remember { mutableStateOf<BulkRefreshProgress?>(null) }
@@ -281,26 +283,27 @@ internal fun ListScreen(
                 failureMessage = (state as? LoadState.Failed)?.message.orEmpty(),
                 loading = { CustomListOverviewLoadingSkeleton() },
             ) { lists ->
-                val visibleLists = remember(
-                    lists,
-                    readThreadIds,
-                    downloadedThreadIds,
-                    settings.filter,
-                    settings.sort,
-                    searchQuery,
-                ) {
-                    val matching = filterBookshelfItems(lists, readThreadIds, downloadedThreadIds, settings.filter)
-                        .filter { item ->
-                            val list = item.list
-                            matchesLocalSearch(
-                                searchQuery,
-                                list.name,
-                                list.bookshelfTitle(),
-                                list.bangumi?.name.orEmpty(),
-                                list.keywords.joinToString(" "),
-                            )
-                        }
-                    sortCustomListOverviewItems(matching, readThreadIds, settings.sort)
+                val filter = settings.filter
+                val sort = settings.sort
+                val filterReadIds = if (filter == BookshelfFilter.UNREAD) readThreadIds else emptySet()
+                val filterDownloadIds = if (filter == BookshelfFilter.DOWNLOADED) downloadedThreadIds else emptySet()
+                val matching = remember(lists, filterReadIds, filterDownloadIds, filter, searchQuery) {
+                    val filtered = filterBookshelfItems(lists, filterReadIds, filterDownloadIds, filter)
+                    val terms = parseLocalSearchTerms(searchQuery)
+                    if (terms.isEmpty()) filtered else filtered.filter { item ->
+                        val list = item.list
+                        matchesLocalSearchTerms(
+                            terms,
+                            list.name,
+                            list.bookshelfTitle(),
+                            list.bangumi?.name.orEmpty(),
+                            list.keywords.joinToString(" "),
+                        )
+                    }
+                }
+                val sortReadIds = if (sort == CustomListOverviewSort.UNREAD_DESC) readThreadIds else emptySet()
+                val visibleLists = remember(matching, sortReadIds, sort) {
+                    sortCustomListOverviewItems(matching, sortReadIds, sort)
                 }
                 if (visibleLists.isEmpty()) {
                     val resetFilters = searchQuery.isNotBlank() || settings.filter != BookshelfFilter.ALL
@@ -342,12 +345,19 @@ internal fun ListScreen(
                     ) {
                         items(visibleLists, key = { it.list.id }) { item ->
                             val list = item.list
-                            val unreadCount = unreadCustomListThreadCount(item.threadIds, readThreadIds)
+                            val unreadCount = remember(item.threadIds, readThreadIds) {
+                                unreadCustomListThreadCount(item.threadIds, readThreadIds)
+                            }
+                            val downloadedCount = if (settings.showDownloadedBadge && downloadedThreadIds.isNotEmpty()) {
+                                remember(item.threadIds, downloadedThreadIds) {
+                                    item.threadIds.count { it in downloadedThreadIds }
+                                }
+                            } else 0
                             BookshelfCoverCard(
                                 list = list,
                                 settings = settings,
                                 unreadCount = unreadCount,
-                                downloadedCount = item.threadIds.count { it in downloadedThreadIds },
+                                downloadedCount = downloadedCount,
                                 syncTime = bookshelfSyncTimeText(list.lastSyncedAt, System.currentTimeMillis()),
                                 refreshing = list.id == activeRefreshListId,
                                 refreshEnabled = canRefresh && list.id != activeRefreshListId,

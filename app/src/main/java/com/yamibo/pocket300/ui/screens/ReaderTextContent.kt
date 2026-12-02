@@ -213,17 +213,21 @@ internal fun ReaderTextContent(
             }
             HorizontalDivider()
             SelectionContainer {
+                val bodyStyle = MaterialTheme.typography.bodyLarge
+                val readerTextStyle = remember(bodyStyle, preferences, readerFontFamily) {
+                    bodyStyle.copy(
+                        fontSize = preferences.fontSizeSp.sp,
+                        lineHeight = (preferences.fontSizeSp * preferences.lineHeightMultiplier).sp,
+                        fontFamily = readerFontFamily,
+                        fontWeight = preferences.fontWeight.composeWeight,
+                    )
+                }
                 PostHtml(
                     html = content.post.html,
                     threadId = content.post.threadId,
                     attachmentUrls = attachmentUrls,
                     onLink = onLink,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                        fontSize = preferences.fontSizeSp.sp,
-                        lineHeight = (preferences.fontSizeSp * preferences.lineHeightMultiplier).sp,
-                        fontFamily = readerFontFamily,
-                        fontWeight = preferences.fontWeight.composeWeight,
-                    ),
+                    textStyle = readerTextStyle,
                     localImageUrls = content.localImageUrls,
                     allowRemoteImages = content.source != ReaderContentSource.DOWNLOAD,
                     onImageClick = onImageClick,

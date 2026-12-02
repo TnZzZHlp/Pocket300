@@ -81,15 +81,31 @@ private enum class BangumiSearchSubjectFilter(val label: Int, val types: List<In
 internal fun bangumiSearchDisplayTags(
     item: BangumiSubjectSearchItem,
     maxCount: Int = 6,
-): List<String> = buildList {
-    item.platform?.trim()?.takeIf(String::isNotEmpty)?.let(::add)
-    item.metaTags.forEach { tag ->
-        tag.trim().takeIf(String::isNotEmpty)?.let(::add)
+): List<String> {
+    require(maxCount >= 0) { "Requested element count $maxCount is less than zero." }
+    if (maxCount == 0) return emptyList()
+
+    val tags = ArrayList<String>(minOf(maxCount, 12))
+    val seen = if (maxCount > 12) HashSet<String>() else null
+
+    fun addTag(rawTag: String): Boolean {
+        val tag = rawTag.trim()
+        if (tag.isNotEmpty() && (seen?.add(tag) ?: (tag !in tags))) {
+            tags.add(tag)
+        }
+        return tags.size == maxCount
     }
-    item.tags.forEach { tag ->
-        tag.trim().takeIf(String::isNotEmpty)?.let(::add)
+
+    val platform = item.platform
+    if (platform != null && addTag(platform)) return tags
+    for (tag in item.metaTags) {
+        if (addTag(tag)) return tags
     }
-}.distinct().take(maxCount)
+    for (tag in item.tags) {
+        if (addTag(tag)) return tags
+    }
+    return tags
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -382,7 +398,7 @@ private fun BangumiSearchResultCard(
     onClick: () -> Unit,
 ) {
     val tags = remember(item) { bangumiSearchDisplayTags(item) }
-    val platformTag = item.platform?.trim()?.takeIf(String::isNotEmpty)
+    val platformTag = remember(item.platform) { item.platform?.trim()?.takeIf(String::isNotEmpty) }
     Card(
         onClick = onClick,
         enabled = enabled,

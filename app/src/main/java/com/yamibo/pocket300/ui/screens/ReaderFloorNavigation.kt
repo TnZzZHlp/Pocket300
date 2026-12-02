@@ -16,12 +16,44 @@ internal fun resolveAdjacentReaderFloor(
     forward: Boolean,
     originalPosterId: Int? = null,
 ): AdjacentFloorTarget? {
-    val currentIndex = posts.indexOfFirst { it.id == currentPostId }
-    if (currentIndex < 0) return null
-    val indices = if (forward) (currentIndex + 1)..posts.lastIndex else (currentIndex - 1) downTo 0
-    val adjacentIndex = indices.firstOrNull { posts[it].matchesReaderAuthor(originalPosterId) }
+    if (posts is RandomAccess) {
+        val size = posts.size
+        var index = 0
+        while (index < size && posts[index].id != currentPostId) index++
+        if (index == size) return null
+
+        val step = if (forward) 1 else -1
+        val endIndex = if (forward) size else -1
+        index += step
+        if (originalPosterId == null) {
+            if (index != endIndex) return AdjacentFloorTarget.PostInMemory(posts[index], currentPage)
+        } else {
+            while (index != endIndex) {
+                val post = posts[index]
+                if (post.author.id == originalPosterId) return AdjacentFloorTarget.PostInMemory(post, currentPage)
+                index += step
+            }
+        }
+    } else {
+        val iterator = posts.listIterator()
+        while (true) {
+            if (!iterator.hasNext()) return null
+            if (iterator.next().id == currentPostId) break
+        }
+        if (forward) {
+            while (iterator.hasNext()) {
+                val post = iterator.next()
+                if (post.matchesReaderAuthor(originalPosterId)) return AdjacentFloorTarget.PostInMemory(post, currentPage)
+            }
+        } else {
+            iterator.previous()
+            while (iterator.hasPrevious()) {
+                val post = iterator.previous()
+                if (post.matchesReaderAuthor(originalPosterId)) return AdjacentFloorTarget.PostInMemory(post, currentPage)
+            }
+        }
+    }
     return when {
-        adjacentIndex != null -> AdjacentFloorTarget.PostInMemory(posts[adjacentIndex], currentPage)
         forward && hasNextPage -> AdjacentFloorTarget.PageBoundary(currentPage + 1, selectFirst = true)
         !forward && currentPage > 1 -> AdjacentFloorTarget.PageBoundary(currentPage - 1, selectFirst = false)
         else -> null
