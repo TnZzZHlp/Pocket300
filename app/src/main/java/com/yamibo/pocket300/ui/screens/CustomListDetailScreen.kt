@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,9 +53,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -110,12 +113,22 @@ internal fun shouldUseTransparentBookshelfDetailTopBar(
     isHeaderVisible: Boolean,
 ): Boolean = (loading || hasList) && !selectionMode && !hasTopBanner && isHeaderVisible
 
+private data class CustomListDisplayQueryKey(
+    val threadsVersion: Long,
+    val readThreadIds: Set<Int>,
+    val readFilter: ThreadReadFilter,
+    val publicationOrder: ThreadPublicationOrder,
+    val today: LocalDate,
+    val query: String,
+)
+
 @OptIn(ExperimentalSharedTransitionApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun CustomListDetailScreen(
     listId: Long,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
+    initialList: CustomThreadList? = null,
     canSyncAndEdit: Boolean = true,
     openDownloadDialog: Boolean = false,
     onBack: () -> Unit,
@@ -150,16 +163,20 @@ internal fun CustomListDetailScreen(
             onNewThreadsForAutoDownload = autoDownloadCoordinator::enqueueNewThreads,
         )
     }
-    val downloadStatuses by downloadRepository.statuses.collectAsState()
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val histories = LocalReadingHistory.current
     val readThreadIds = histories.keys
     val syncFailedMessage = stringResource(R.string.custom_list_sync_failed)
     val bulkActionFailedMessage = stringResource(R.string.custom_list_bulk_action_failed)
-    var list by remember(listId) { mutableStateOf<CustomThreadList?>(null) }
-    var threads by remember(listId) { mutableStateOf<List<CustomListThread>>(emptyList()) }
-    var loading by remember(listId) { mutableStateOf(true) }
+    var list by remember(listId) { mutableStateOf(initialList?.takeIf { it.id == listId }) }
+    var loading by remember(listId) { mutableStateOf(list == null) }
+    var displaySnapshot by remember(listId) { mutableStateOf(CustomListThreadsDisplaySnapshot()) }
+    var threadsVersion by remember(listId) { mutableLongStateOf(0L) }
+    var displayQueryKey by remember(listId) { mutableStateOf<CustomListDisplayQueryKey?>(null) }
+    val threads = displaySnapshot.threads
+    val displayedThreads = displaySnapshot.displayedThreads
+    val filterCounts = displaySnapshot.counts
     var syncing by remember(listId) { mutableStateOf(false) }
     var progress by remember(listId) { mutableStateOf<CustomListSyncProgress?>(null) }
     var error by remember(listId) { mutableStateOf<String?>(null) }
@@ -184,33 +201,94 @@ internal fun CustomListDetailScreen(
     var searchActive by rememberSaveable(listId) { mutableStateOf(false) }
     var searchQuery by rememberSaveable(listId) { mutableStateOf("") }
     val displayQuery = if (searchActive) searchQuery else ""
-    val today = LocalDate.now()
-    val displayReadIds = if (readFilter == ThreadReadFilter.ALL) emptySet() else readThreadIds
-    val displayedThreads = remember(threads, displayReadIds, readFilter, publicationOrder, today, displayQuery) {
-        filterAndSortCustomListThreads(
-            threads = threads,
-            readThreadIds = displayReadIds,
-            readFilter = readFilter,
-            publicationOrder = publicationOrder,
-            today = today,
-            query = displayQuery,
-        )
+    val today = remember { LocalDate.now() }
+    val latestReadThreadIds by rememberUpdatedState(readThreadIds)
+    val latestReadFilter by rememberUpdatedState(readFilter)
+    val latestPublicationOrder by rememberUpdatedState(publicationOrder)
+    val latestDisplayQuery by rememberUpdatedState(displayQuery)
+    val currentQueryKey = CustomListDisplayQueryKey(
+        threadsVersion = threadsVersion,
+        readThreadIds = readThreadIds,
+        readFilter = readFilter,
+        publicationOrder = publicationOrder,
+        today = today,
+        query = displayQuery,
+    )
+    LaunchedEffect(currentQueryKey, displaySnapshot.loaded) {
+        if (!displaySnapshot.loaded || displayQueryKey == currentQueryKey) return@LaunchedEffect
+        val sourceThreads = displaySnapshot.threads
+        val updated = withContext(Dispatchers.Default) {
+            buildCustomListThreadsDisplaySnapshot(
+                threads = sourceThreads,
+                readThreadIds = currentQueryKey.readThreadIds,
+                readFilter = currentQueryKey.readFilter,
+                publicationOrder = currentQueryKey.publicationOrder,
+                today = currentQueryKey.today,
+                query = currentQueryKey.query,
+            )
+        }
+        displaySnapshot = updated
+        displayQueryKey = currentQueryKey
     }
-    val displayedThreadIds = remember(displayedThreads) { displayedThreads.map(CustomListThread::threadId) }
+    val needsDisplayedThreadIds = selectionMode || selectedThreadIds.isNotEmpty()
+    val displayedThreadIds = remember(displayedThreads, needsDisplayedThreadIds) {
+        if (needsDisplayedThreadIds) displayedThreads.map(CustomListThread::threadId) else emptyList()
+    }
     val selectedThreads = remember(displayedThreads, selectedThreadIds) {
         if (selectedThreadIds.isEmpty()) emptyList()
         else selectedCustomListThreadsInDisplayOrder(displayedThreads, selectedThreadIds)
     }
 
     suspend fun loadLocal(): CustomThreadList? = withContext(Dispatchers.IO) {
-        database.getList(listId).also { loaded ->
-            val loadedThreads = if (loaded == null) emptyList() else database.getThreads(listId)
+        val loaded = database.getList(listId)
+        if (loaded == null) {
             withContext(Dispatchers.Main) {
+                val nextVersion = threadsVersion + 1L
+                list = null
+                loading = false
+                threadsVersion = nextVersion
+                displaySnapshot = CustomListThreadsDisplaySnapshot(loaded = true)
+                displayQueryKey = null
+            }
+            return@withContext null
+        }
+        withContext(Dispatchers.Main) {
+            if (list == null) {
                 list = loaded
-                threads = loadedThreads
                 loading = false
             }
         }
+        val loadedThreads = database.getThreads(listId)
+        val snapshotReadThreadIds = latestReadThreadIds
+        val snapshotReadFilter = latestReadFilter
+        val snapshotPublicationOrder = latestPublicationOrder
+        val snapshotQuery = latestDisplayQuery
+        val snapshot = withContext(Dispatchers.Default) {
+            buildCustomListThreadsDisplaySnapshot(
+                threads = loadedThreads,
+                readThreadIds = snapshotReadThreadIds,
+                readFilter = snapshotReadFilter,
+                publicationOrder = snapshotPublicationOrder,
+                today = today,
+                query = snapshotQuery,
+            )
+        }
+        withContext(Dispatchers.Main) {
+            val nextVersion = threadsVersion + 1L
+            list = loaded
+            loading = false
+            threadsVersion = nextVersion
+            displaySnapshot = snapshot
+            displayQueryKey = CustomListDisplayQueryKey(
+                threadsVersion = nextVersion,
+                readThreadIds = snapshotReadThreadIds,
+                readFilter = snapshotReadFilter,
+                publicationOrder = snapshotPublicationOrder,
+                today = today,
+                query = snapshotQuery,
+            )
+        }
+        loaded
     }
 
     val binding = list?.bangumi
@@ -520,6 +598,7 @@ internal fun CustomListDetailScreen(
         transparentTopBar = useTransparentTopBar,
         actions = {
             if (selectionMode && canSyncAndEdit) {
+                val downloadStatuses by downloadRepository.statuses.collectAsState()
                 val allDisplayedThreadsSelected = displayedThreadIds.isNotEmpty() &&
                     selectedThreadIds.containsAll(displayedThreadIds)
                 val hasDownloadableSelectedThread = selectedThreads.any { thread ->
@@ -838,55 +917,66 @@ internal fun CustomListDetailScreen(
                         ?.let { bangumi ->
                             item(key = "bookshelf-summary") { BookshelfBangumiSummary(bangumi) }
                         }
-                    if (threads.isNotEmpty()) {
-                        stickyHeader(key = "bookshelf-thread-controls") {
-                            val counts = remember(threads, readThreadIds) { customListFilterCounts(threads, readThreadIds) }
-                            Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-                                CustomListDisplayControls(
-                                    readFilter = readFilter,
-                                    onReadFilterChange = { readFilter = it },
-                                    publicationOrder = publicationOrder,
-                                    onPublicationOrderChange = { publicationOrder = it },
-                                    counts = counts,
-                                )
+                    if (!displaySnapshot.loaded) {
+                        item(key = "bookshelf-threads-loading") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(420.dp),
+                            ) {
+                                ThreadListLoadingSkeleton(showFilters = true)
                             }
                         }
-                    }
-                    if (displayedThreads.isEmpty() && !syncing) {
-                        item(key = "bookshelf-empty") {
-                            val (title, message) = when {
-                                threads.isEmpty() ->
-                                    R.string.custom_list_no_threads to R.string.custom_list_no_threads_message
-                                searchActive && searchQuery.isNotBlank() ->
-                                    R.string.custom_list_search_empty_title to R.string.custom_list_search_empty_message
-                                else -> R.string.custom_list_filter_empty_title to R.string.custom_list_filter_empty_message
+                    } else {
+                        if (threads.isNotEmpty()) {
+                            stickyHeader(key = "bookshelf-thread-controls") {
+                                Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                                    CustomListDisplayControls(
+                                        readFilter = readFilter,
+                                        onReadFilterChange = { readFilter = it },
+                                        publicationOrder = publicationOrder,
+                                        onPublicationOrderChange = { publicationOrder = it },
+                                        counts = filterCounts,
+                                    )
+                                }
                             }
-                            EmptyState(stringResource(title), stringResource(message))
                         }
-                    }
-                    items(displayedThreads, key = CustomListThread::threadId) { thread ->
-                        CustomListThreadCard(
-                            thread = thread,
-                            onClick = onThread,
-                            selectionMode = selectionMode,
-                            canModify = canSyncAndEdit,
-                            selected = thread.threadId in selectedThreadIds,
-                            onToggleSelection = { toggleSelection(thread.threadId) },
-                            onStartSelection = { startSelection(thread.threadId) },
-                            interactionEnabled = !applyingSelectionAction,
-                            modifier = with(sharedTransitionScope) {
-                                Modifier.sharedBounds(
-                                    rememberSharedContentState("thread-${thread.threadId}"),
-                                    animatedVisibilityScope,
-                                )
-                            },
-                            onExclude = { pendingExcludeThread = thread },
-                        )
+                        if (displayedThreads.isEmpty() && !syncing) {
+                            item(key = "bookshelf-empty") {
+                                val (title, message) = when {
+                                    threads.isEmpty() ->
+                                        R.string.custom_list_no_threads to R.string.custom_list_no_threads_message
+                                    searchActive && searchQuery.isNotBlank() ->
+                                        R.string.custom_list_search_empty_title to R.string.custom_list_search_empty_message
+                                    else -> R.string.custom_list_filter_empty_title to R.string.custom_list_filter_empty_message
+                                }
+                                EmptyState(stringResource(title), stringResource(message))
+                            }
+                        }
+                        items(displayedThreads, key = CustomListThread::threadId) { thread ->
+                            CustomListThreadCard(
+                                thread = thread,
+                                onClick = onThread,
+                                selectionMode = selectionMode,
+                                canModify = canSyncAndEdit,
+                                selected = thread.threadId in selectedThreadIds,
+                                onToggleSelection = { toggleSelection(thread.threadId) },
+                                onStartSelection = { startSelection(thread.threadId) },
+                                interactionEnabled = !applyingSelectionAction,
+                                modifier = with(sharedTransitionScope) {
+                                    Modifier.sharedBounds(
+                                        rememberSharedContentState("thread-${thread.threadId}"),
+                                        animatedVisibilityScope,
+                                    )
+                                },
+                                onExclude = { pendingExcludeThread = thread },
+                            )
+                        }
                     }
                 }
             }
         }
-        if (downloadDialogOpen && canSyncAndEdit && !loading && list != null) {
+        if (downloadDialogOpen && canSyncAndEdit && !loading && list != null && displaySnapshot.loaded) {
             val unreadThreads = remember(threads, readThreadIds) {
                 threads.filter { it.threadId !in readThreadIds }
             }
@@ -926,7 +1016,32 @@ internal fun CustomListDetailScreen(
                                 withContext(Dispatchers.IO) {
                                     database.excludeThread(listId, targetId)
                                 }
-                                threads = threads.filterNot { it.threadId == targetId }
+                                val remaining = displaySnapshot.threads.filterNot { it.threadId == targetId }
+                                val snapshotReadThreadIds = latestReadThreadIds
+                                val snapshotReadFilter = latestReadFilter
+                                val snapshotPublicationOrder = latestPublicationOrder
+                                val snapshotQuery = latestDisplayQuery
+                                val updated = withContext(Dispatchers.Default) {
+                                    buildCustomListThreadsDisplaySnapshot(
+                                        threads = remaining,
+                                        readThreadIds = snapshotReadThreadIds,
+                                        readFilter = snapshotReadFilter,
+                                        publicationOrder = snapshotPublicationOrder,
+                                        today = today,
+                                        query = snapshotQuery,
+                                    )
+                                }
+                                val nextVersion = threadsVersion + 1L
+                                threadsVersion = nextVersion
+                                displaySnapshot = updated
+                                displayQueryKey = CustomListDisplayQueryKey(
+                                    threadsVersion = nextVersion,
+                                    readThreadIds = snapshotReadThreadIds,
+                                    readFilter = snapshotReadFilter,
+                                    publicationOrder = snapshotPublicationOrder,
+                                    today = today,
+                                    query = snapshotQuery,
+                                )
                                 selectedThreadIds = selectedThreadIds - targetId
                                 list = list?.copy(
                                     threadCount = (list?.threadCount ?: 1)

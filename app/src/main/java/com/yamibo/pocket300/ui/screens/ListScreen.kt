@@ -100,8 +100,8 @@ internal fun ListScreen(
     onCreate: () -> Unit,
     onImportBangumi: () -> Unit,
     onEdit: (Long) -> Unit,
-    onDownload: (Long) -> Unit,
-    onOpen: (Long) -> Unit,
+    onDownload: (CustomThreadList) -> Unit,
+    onOpen: (CustomThreadList) -> Unit,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -380,11 +380,11 @@ internal fun ListScreen(
                                         animatedVisibilityScope,
                                     )
                                 },
-                                onOpen = { onOpen(list.id) },
+                                onOpen = { onOpen(list) },
                                 onRefresh = if (canModifyAndSync) ({ refreshSingle(list) }) else null,
                                 onEdit = if (canModifyAndSync) ({ onEdit(list.id) }) else null,
                                 onDownload = if (canModifyAndSync && item.threadIds.isNotEmpty()) {
-                                    { onDownload(list.id) }
+                                    { onDownload(list) }
                                 } else null,
                                 onMarkAllRead = if (unreadCount > 0) {
                                     {

@@ -10,6 +10,39 @@ internal enum class ThreadReadFilter { ALL, READ, UNREAD }
 
 internal enum class ThreadPublicationOrder { NEWEST_FIRST, OLDEST_FIRST }
 
+internal data class CustomListThreadsDisplaySnapshot(
+    val threads: List<CustomListThread> = emptyList(),
+    val displayedThreads: List<CustomListThread> = emptyList(),
+    val counts: CustomListFilterCounts = CustomListFilterCounts(unread = 0, read = 0, all = 0),
+    val loaded: Boolean = false,
+)
+
+internal fun buildCustomListThreadsDisplaySnapshot(
+    threads: List<CustomListThread>,
+    readThreadIds: Set<Int>,
+    readFilter: ThreadReadFilter,
+    publicationOrder: ThreadPublicationOrder,
+    today: LocalDate = LocalDate.now(),
+    query: String = "",
+): CustomListThreadsDisplaySnapshot {
+    val counts = customListFilterCounts(threads, readThreadIds)
+    val displayReadIds = if (readFilter == ThreadReadFilter.ALL) emptySet() else readThreadIds
+    val displayedThreads = filterAndSortCustomListThreads(
+        threads = threads,
+        readThreadIds = displayReadIds,
+        readFilter = readFilter,
+        publicationOrder = publicationOrder,
+        today = today,
+        query = query,
+    )
+    return CustomListThreadsDisplaySnapshot(
+        threads = threads,
+        displayedThreads = displayedThreads,
+        counts = counts,
+        loaded = true,
+    )
+}
+
 internal fun toggleThreadSelection(selectedThreadIds: Set<Int>, threadId: Int): Set<Int> =
     if (threadId in selectedThreadIds) selectedThreadIds - threadId
     else selectedThreadIds + threadId

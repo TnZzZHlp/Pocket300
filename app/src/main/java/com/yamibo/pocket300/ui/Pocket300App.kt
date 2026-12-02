@@ -56,6 +56,7 @@ import com.yamibo.pocket300.api.GetThreadPostsInput
 import com.yamibo.pocket300.data.BangumiCollectionImporter
 import com.yamibo.pocket300.data.BangumiSubjectBinding
 import com.yamibo.pocket300.data.CustomListDatabase
+import com.yamibo.pocket300.data.CustomThreadList
 import com.yamibo.pocket300.data.ThreadAuthorRepository
 import com.yamibo.pocket300.data.ReadingHistoryDatabase
 import com.yamibo.pocket300.data.download.ThreadDownloadManager
@@ -131,6 +132,7 @@ fun Pocket300App() {
         var favoritesScrollToTop by rememberSaveable { mutableIntStateOf(0) }
         var profileScrollToTop by rememberSaveable { mutableIntStateOf(0) }
         var readerContent by remember { mutableStateOf<ReaderContent?>(null) }
+        var openingCustomList by remember { mutableStateOf<CustomThreadList?>(null) }
         val appUpdate = rememberAppUpdateState()
         var updateBannerDismissed by rememberSaveable { mutableStateOf(false) }
         val entry by navController.currentBackStackEntryAsState()
@@ -276,8 +278,14 @@ fun Pocket300App() {
                     onCreate = { navController.navigate("custom-list/new") },
                     onImportBangumi = { navController.navigate("bookshelf/import-bangumi") },
                     onEdit = { navController.navigate("custom-list/$it/edit") },
-                    onDownload = { navController.navigate("custom-list/$it?download=true") },
-                    onOpen = { navController.navigate("custom-list/$it") },
+                    onDownload = {
+                        openingCustomList = it
+                        navController.navigate("custom-list/${it.id}?download=true")
+                    },
+                    onOpen = {
+                        openingCustomList = it
+                        navController.navigate("custom-list/${it.id}")
+                    },
                 )
             }
             composable("bookshelf/import-bangumi") {
@@ -332,6 +340,7 @@ fun Pocket300App() {
                 val listId = backStack.arguments?.getLong("listId") ?: return@composable
                 CustomListDetailScreen(
                     listId = listId,
+                    initialList = openingCustomList?.takeIf { it.id == listId },
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = this,
                     canSyncAndEdit = isAuthenticated,

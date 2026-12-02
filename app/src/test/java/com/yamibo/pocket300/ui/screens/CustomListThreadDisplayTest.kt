@@ -3,6 +3,7 @@ package com.yamibo.pocket300.ui.screens
 import com.yamibo.pocket300.data.CustomListThread
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CustomListThreadDisplayTest {
@@ -95,6 +96,41 @@ class CustomListThreadDisplayTest {
                 query = "漫画",
             ).map(CustomListThread::threadId),
         )
+    }
+
+    @Test
+    fun buildsDisplaySnapshotWithCountsAndFilteredSortedThreads() {
+        val snapshot = buildCustomListThreadsDisplaySnapshot(
+            threads = threads,
+            readThreadIds = setOf(200),
+            readFilter = ThreadReadFilter.UNREAD,
+            publicationOrder = ThreadPublicationOrder.OLDEST_FIRST,
+            today = today,
+            query = "",
+        )
+        assertTrue(snapshot.loaded)
+        assertEquals(threads, snapshot.threads)
+        assertEquals(CustomListFilterCounts(unread = 2, read = 1, all = 3), snapshot.counts)
+        assertEquals(listOf(300, 100), snapshot.displayedThreads.map(CustomListThread::threadId))
+    }
+
+    @Test
+    fun displaySnapshotKeepsFullCountsWhenShowingAllWithSearchQuery() {
+        val searchable = listOf(
+            thread(1, "今天").copy(subject = "百合小说连载"),
+            thread(2, "昨天").copy(subject = "同人漫画合集"),
+        )
+        val snapshot = buildCustomListThreadsDisplaySnapshot(
+            threads = searchable,
+            readThreadIds = setOf(1),
+            readFilter = ThreadReadFilter.ALL,
+            publicationOrder = ThreadPublicationOrder.NEWEST_FIRST,
+            today = today,
+            query = "漫画",
+        )
+        assertTrue(snapshot.loaded)
+        assertEquals(CustomListFilterCounts(unread = 1, read = 1, all = 2), snapshot.counts)
+        assertEquals(listOf(2), snapshot.displayedThreads.map(CustomListThread::threadId))
     }
 
     private fun display(
