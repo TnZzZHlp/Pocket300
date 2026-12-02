@@ -2,13 +2,19 @@ package com.yamibo.pocket300
 
 import android.app.Application
 import android.widget.Toast
+import coil.ImageLoader
+import coil.ImageLoaderFactory
 import com.yamibo.pocket300.api.YamiboApi
 import com.yamibo.pocket300.api.YamiboClient
 import com.yamibo.pocket300.api.YamiboWafGate
 import com.yamibo.pocket300.data.BangumiAuthStore
 import com.yamibo.pocket300.data.BangumiSession
+import com.yamibo.pocket300.data.BookshelfCoverCache
 import com.yamibo.pocket300.data.download.ThreadDownloadManager
 import com.yamibo.pocket300.logging.AppLogger
+import com.yamibo.pocket300.ui.BookshelfCoverFetcher
+import com.yamibo.pocket300.ui.BookshelfCoverKeyer
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,9 +22,19 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
-class Pocket300Application : Application() {
+class Pocket300Application : Application(), ImageLoaderFactory {
     internal val bangumiSession by lazy { BangumiSession(BangumiAuthStore(this)) }
+    internal val bookshelfCoverCache by lazy {
+        BookshelfCoverCache(File(filesDir, BookshelfCoverCache.DIRECTORY_NAME))
+    }
     private val bangumiOAuthCallbacks = Channel<String>(Channel.BUFFERED)
+
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .components {
+            add(BookshelfCoverKeyer())
+            add(BookshelfCoverFetcher.Factory(bookshelfCoverCache))
+        }
+        .build()
 
     internal fun dispatchBangumiOAuthCallback(uri: String) {
         bangumiOAuthCallbacks.trySend(uri)

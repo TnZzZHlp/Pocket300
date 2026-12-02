@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.yamibo.pocket300.Pocket300Application
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.GetForumThreadsInput
 import com.yamibo.pocket300.api.GetThreadPostsInput
@@ -105,6 +106,7 @@ internal fun ListScreen(
     val context = LocalContext.current
     val resources = LocalResources.current
     val database = remember(context) { CustomListDatabase.getInstance(context) }
+    val coverCache = (context.applicationContext as? Pocket300Application)?.bookshelfCoverCache
     val historyDatabase = remember(context) { ReadingHistoryDatabase.getInstance(context) }
     val downloadManager = remember(context) { ThreadDownloadManager.getInstance(context.applicationContext) }
     val repository = remember(database, downloadManager) {
@@ -149,7 +151,12 @@ internal fun ListScreen(
 
     suspend fun loadOverview(): List<CustomListOverviewItem> = withContext(Dispatchers.IO) {
         val threadIdsByList = database.getThreadIdsByList()
-        database.getLists().map { list -> CustomListOverviewItem(list, threadIdsByList[list.id].orEmpty()) }
+        val lists = database.getLists()
+        coverCache?.maintainSavedCovers(
+            activeUrls = database::getActiveBangumiCoverUrls,
+            prefetchUrls = lists.mapNotNull { it.bangumi?.coverUrl },
+        )
+        lists.map { list -> CustomListOverviewItem(list, threadIdsByList[list.id].orEmpty()) }
     }
 
     fun refreshAll() {

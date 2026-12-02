@@ -244,6 +244,15 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         arrayOf(id.toString()),
     ).use { cursor -> if (cursor.moveToFirst()) cursor.toCustomList() else null }
 
+    internal fun getActiveBangumiCoverUrls(): Set<String> = readableDatabase.rawQuery(
+        "SELECT DISTINCT cover_url FROM $BANGUMI_TABLE WHERE cover_url IS NOT NULL AND TRIM(cover_url) != ''",
+        null,
+    ).use { cursor ->
+        buildSet {
+            while (cursor.moveToNext()) add(cursor.getString(0))
+        }
+    }
+
     internal fun getBoundBangumiSubjectIds(): Set<Int> = readableDatabase.rawQuery(
         "SELECT DISTINCT subject_id FROM $BANGUMI_TABLE",
         null,

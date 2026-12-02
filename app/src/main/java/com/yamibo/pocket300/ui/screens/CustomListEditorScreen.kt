@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.yamibo.pocket300.Pocket300Application
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.BangumiApi
 import com.yamibo.pocket300.api.YamiboForumIndex
@@ -60,6 +61,7 @@ import com.yamibo.pocket300.logging.AppLogger
 import com.yamibo.pocket300.ui.Loading
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.api
+import com.yamibo.pocket300.ui.evictBookshelfCoverMemory
 import com.yamibo.pocket300.ui.theme.PocketSpacing
 import com.yamibo.pocket300.ui.theme.pocketCardBorder
 import com.yamibo.pocket300.ui.theme.pocketCardColors
@@ -81,6 +83,7 @@ internal fun CustomListEditorScreen(
 ) {
     val context = LocalContext.current
     val database = remember(context) { CustomListDatabase.getInstance(context) }
+    val coverCache = (context.applicationContext as? Pocket300Application)?.bookshelfCoverCache
     val bangumiApi = remember { BangumiApi() }
     val scope = rememberCoroutineScope()
     val notFoundMessage = stringResource(R.string.custom_list_not_found)
@@ -200,7 +203,13 @@ internal fun CustomListEditorScreen(
                             bangumiRefreshFailed = false
                             scope.launch {
                                 try {
-                                    binding = bangumiApi.getSubjectDetail(current.subjectId).toBinding(current)
+                                    val refreshed = bangumiApi.getSubjectDetail(current.subjectId).toBinding(current)
+                                    listOfNotNull(current.coverUrl, refreshed.coverUrl).distinct().forEach { url ->
+                                        withContext(Dispatchers.IO) { coverCache?.invalidate(url) }
+                                        evictBookshelfCoverMemory(context, url)
+                                    }
+                                    refreshed.coverUrl?.let { coverCache?.prefetch(listOf(it)) }
+                                    binding = refreshed
                                 } catch (failure: CancellationException) {
                                     throw failure
                                 } catch (failure: Exception) {
@@ -436,7 +445,7 @@ internal fun CustomListEditorScreen(
                                     val forumName = searchForumName
                                     runCatching {
                                         withContext(Dispatchers.IO) {
-                                            database.saveList(
+                                            val savedId = database.saveList(
                                                 listId = listId,
                                                 name = listName,
                                                 keywords = keywords,
@@ -448,6 +457,11 @@ internal fun CustomListEditorScreen(
                                                 searchForumId = forumId,
                                                 searchForumName = forumName,
                                             )
+                                            coverCache?.maintainSavedCovers(
+                                                activeUrls = database::getActiveBangumiCoverUrls,
+                                                prefetchUrls = listOfNotNull(bangumi?.coverUrl),
+                                            )
+                                            savedId
                                         }
                                     }.onSuccess(onSaved).onFailure { failure ->
                                         if (failure is CancellationException) throw failure
@@ -580,7 +594,13 @@ internal fun CustomListEditorScreen(
                 TextButton(onClick = {
                     confirmDelete = false
                     scope.launch {
-                        withContext(Dispatchers.IO) { database.deleteList(listId) }
+                        withContext(Dispatchers.IO) {
+                            database.deleteList(listId)
+                            coverCache?.maintainSavedCovers(
+                                activeUrls = database::getActiveBangumiCoverUrls,
+                                prefetchUrls = emptyList(),
+                            )
+                        }
                         onDeleted()
                     }
                 }) {
