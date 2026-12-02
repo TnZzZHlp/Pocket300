@@ -216,7 +216,7 @@ class YamiboClient(
         form: Map<String, String>? = null,
     ): YamiboPageResponse = requestPageInternal(
         path = path,
-        parameters = parameters,
+        queryParameters = parameters.map { (key, value) -> key to value },
         formFields = form?.map { (key, value) -> key to value },
     )
 
@@ -224,11 +224,21 @@ class YamiboClient(
         path: String,
         parameters: Map<String, String>,
         formFields: List<Pair<String, String>>,
-    ): YamiboPageResponse = requestPageInternal(path, parameters, formFields)
+    ): YamiboPageResponse = requestPageInternal(
+        path = path,
+        queryParameters = parameters.map { (key, value) -> key to value },
+        formFields = formFields,
+    )
+
+    suspend fun requestPage(
+        path: String,
+        queryParameters: List<Pair<String, String>>,
+        formFields: List<Pair<String, String>>? = null,
+    ): YamiboPageResponse = requestPageInternal(path, queryParameters, formFields)
 
     private suspend fun requestPageInternal(
         path: String,
-        parameters: Map<String, String>,
+        queryParameters: List<Pair<String, String>>,
         formFields: List<Pair<String, String>>?,
     ): YamiboPageResponse = withContext(Dispatchers.IO) {
         require(path.startsWith('/') && !path.startsWith("//")) {
@@ -236,7 +246,7 @@ class YamiboClient(
         }
         val base = "$YAMIBO_ORIGIN$path".toHttpUrl()
         val url = base.newBuilder().apply {
-            parameters.forEach { (key, value) -> addQueryParameter(key, value) }
+            queryParameters.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
         val request = Request.Builder().url(url).apply {
             if (formFields != null) {

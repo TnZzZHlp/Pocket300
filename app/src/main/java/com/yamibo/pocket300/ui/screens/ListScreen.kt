@@ -51,6 +51,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
+import com.yamibo.pocket300.api.GetForumThreadsInput
 import com.yamibo.pocket300.api.GetThreadPostsInput
 import com.yamibo.pocket300.data.CustomListAutoDownloadCoordinator
 import com.yamibo.pocket300.data.CustomListAutoRefreshScheduler
@@ -108,7 +109,15 @@ internal fun ListScreen(
         val autoDownload = CustomListAutoDownloadCoordinator(database, downloadManager) { threadId ->
             api.posts.getThreadPosts(GetThreadPostsInput(threadId)).thread
         }
-        CustomListRepository(database, api.search, onNewThreadsForAutoDownload = autoDownload::enqueueNewThreads)
+        CustomListRepository(
+            database = database,
+            searchApi = api.search,
+            loadSubforumIds = { forumId ->
+                api.threads.getForumThreads(GetForumThreadsInput(forumId = forumId, page = 1, pageSize = 1))
+                    .subforums.map { it.id }
+            },
+            onNewThreadsForAutoDownload = autoDownload::enqueueNewThreads,
+        )
     }
     val refreshScheduler = remember(database, repository) {
         CustomListAutoRefreshScheduler(

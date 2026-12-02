@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.Pocket300Application
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.YamiboPostAuthor
+import com.yamibo.pocket300.api.GetForumThreadsInput
 import com.yamibo.pocket300.api.GetThreadPostsInput
 import com.yamibo.pocket300.data.BangumiTrackingRepository
 import com.yamibo.pocket300.data.CustomListAutoDownloadCoordinator
@@ -141,6 +142,10 @@ internal fun CustomListDetailScreen(
         CustomListRepository(
             database = database,
             searchApi = api.search,
+            loadSubforumIds = { forumId ->
+                api.threads.getForumThreads(GetForumThreadsInput(forumId = forumId, page = 1, pageSize = 1))
+                    .subforums.map { it.id }
+            },
             onNewThreadsForAutoDownload = autoDownloadCoordinator::enqueueNewThreads,
         )
     }
@@ -210,13 +215,35 @@ internal fun CustomListDetailScreen(
     }
 
     val binding = list?.bangumi
+    val bangumiSession = remember(context) {
+        (context.applicationContext as Pocket300Application).bangumiSession
+    }
+    val bangumiAccount by bangumiSession.account.collectAsState()
+    val trackingRepository = remember(bangumiSession, database) {
+        BangumiTrackingRepository(bangumiSession, database)
+    }
+
+    LaunchedEffect(list?.id, binding?.subjectId, binding?.collectionSyncedAt, bangumiAccount?.user?.userId) {
+        val currentBinding = binding ?: return@LaunchedEffect
+        val userId = bangumiAccount?.user?.userId ?: return@LaunchedEffect
+        if (currentBinding.collectionSyncedAt != null) return@LaunchedEffect
+        try {
+            trackingRepository.load(userId, listId, currentBinding.subjectId)
+            loadLocal()
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            AppLogger.warn(TAG, failure) {
+                "Could not auto-sync Bangumi collection for subject ${currentBinding.subjectId}"
+            }
+        }
+    }
+
     if (bangumiSheetOpen && binding != null) {
-        val session = (context.applicationContext as Pocket300Application).bangumiSession
-        val trackingRepository = remember(session, database) { BangumiTrackingRepository(session, database) }
         BangumiTrackingSheet(
             listId = listId,
             binding = binding,
-            session = session,
+            session = bangumiSession,
             repository = trackingRepository,
             onCollectionChanged = { loadLocal() },
             onOpenSettings = {

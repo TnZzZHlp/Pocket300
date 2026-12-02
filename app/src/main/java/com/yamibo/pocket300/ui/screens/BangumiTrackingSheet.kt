@@ -56,6 +56,7 @@ import com.yamibo.pocket300.api.BangumiUserCollection
 import com.yamibo.pocket300.data.BangumiSession
 import com.yamibo.pocket300.data.BangumiSubjectBinding
 import com.yamibo.pocket300.data.BangumiTrackingRepository
+import com.yamibo.pocket300.logging.AppLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -164,7 +165,10 @@ private fun BangumiTrackingForm(
             rate = collection?.rate ?: 0
         } catch (failure: CancellationException) {
             throw failure
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            AppLogger.warn("BangumiTracking", failure) {
+                "Could not load Bangumi collection for subject ${binding.subjectId}"
+            }
             loadFailed = true
         } finally {
             loading = false

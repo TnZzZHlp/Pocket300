@@ -50,6 +50,49 @@ class YamiboSearchApiTest {
     }
 
     @Test
+    fun buildsSingleForumSearchWithCurforumAndSrhfid() {
+        assertEquals(
+            listOf(
+                "mobile" to "2",
+                "mod" to "curforum",
+                "srhfid" to "36",
+                "srchtxt" to "百合",
+                "srchtype" to "title",
+                "searchsubmit" to "yes",
+            ),
+            buildThreadSearchQueryParameters(
+                "百合",
+                YamiboThreadSearchType.TITLE,
+                YamiboSearchScope.FORUM,
+                36,
+            ),
+        )
+    }
+
+    @Test
+    fun buildsMultiForumSearchWithRepeatedSrchfidParameters() {
+        assertEquals(
+            listOf(
+                "mobile" to "2",
+                "mod" to "forum",
+                "srchfid[]" to "30",
+                "srchfid[]" to "36",
+                "srchfid[]" to "37",
+                "srchtxt" to "百合",
+                "srchtype" to "title",
+                "searchsubmit" to "yes",
+            ),
+            buildThreadSearchQueryParameters(
+                "百合",
+                YamiboThreadSearchType.TITLE,
+                YamiboSearchScope.FORUM,
+                30,
+                includeForumIds = listOf(30, 36, 37, 36),
+            ),
+        )
+    }
+
+    @Test
     fun parsesUserIdSearchWithoutSearchTextInput() {
         val html = HTML.replace("<input name=\"srchtxt\" value=\"百合\">", "")
         val page = parseSearchPage(
