@@ -49,6 +49,7 @@ import coil.compose.AsyncImage
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.data.BangumiSubjectBinding
 import com.yamibo.pocket300.data.CustomThreadList
+import com.yamibo.pocket300.ui.rememberBookshelfCoverRequest
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -68,7 +69,7 @@ internal fun BookshelfDetailHeader(
     Box(Modifier.fillMaxWidth()) {
         if (coverUrl != null) {
             AsyncImage(
-                model = coverUrl,
+                model = rememberBookshelfCoverRequest(coverUrl),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 alpha = 0.18f,
@@ -169,8 +170,8 @@ internal fun BookshelfDetailHeader(
                     .padding(16.dp),
             ) {
                 AsyncImage(
-                    coverUrl,
-                    title,
+                    model = rememberBookshelfCoverRequest(coverUrl),
+                    contentDescription = title,
                     modifier = Modifier.fillMaxSize().align(Alignment.Center),
                     contentScale = ContentScale.Fit,
                 )

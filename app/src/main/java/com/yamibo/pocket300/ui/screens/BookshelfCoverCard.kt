@@ -58,6 +58,7 @@ import com.yamibo.pocket300.api.YamiboThreadSearchType
 import com.yamibo.pocket300.data.CustomThreadList
 import com.yamibo.pocket300.ui.BookshelfDisplaySettings
 import com.yamibo.pocket300.ui.BookshelfLayoutMode
+import com.yamibo.pocket300.ui.rememberBookshelfCoverRequest
 
 @Composable
 internal fun BookshelfCover(
@@ -65,7 +66,14 @@ internal fun BookshelfCover(
     modifier: Modifier = Modifier,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
-    BookshelfCover(list.id, list.bookshelfTitle(), list.bangumi?.coverUrl, modifier, overlay)
+    BookshelfCover(
+        list.id,
+        list.bookshelfTitle(),
+        list.bangumi?.coverUrl,
+        modifier,
+        persistCover = true,
+        overlay = overlay,
+    )
 }
 
 @Composable
@@ -74,6 +82,7 @@ internal fun BookshelfCover(
     title: String,
     coverUrl: String?,
     modifier: Modifier = Modifier,
+    persistCover: Boolean = false,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
@@ -101,7 +110,7 @@ internal fun BookshelfCover(
         }
         coverUrl?.takeIf(String::isNotBlank)?.let { url ->
             AsyncImage(
-                model = url,
+                model = rememberBookshelfCoverRequest(url, persist = persistCover),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize(),
