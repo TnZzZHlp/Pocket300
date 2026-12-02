@@ -514,6 +514,7 @@ internal fun CustomListDetailScreen(
             }
         },
         isRefreshing = syncing,
+        showRefreshSpinner = false,
         onTopBarDoubleClick = { scope.launch { listState.animateScrollToItem(0) } },
         transparentTopBar = useTransparentTopBar,
         actions = {
