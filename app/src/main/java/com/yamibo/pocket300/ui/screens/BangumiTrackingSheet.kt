@@ -194,20 +194,23 @@ private fun BangumiTrackingForm(
             )
         }
     }
-    BangumiProgressStepper(
-        label = stringResource(R.string.bangumi_episodes_read),
-        value = episodes,
-        onValueChange = { episodes = it },
-        total = binding.totalEps,
-        enabled = !saving,
-    )
-    BangumiProgressStepper(
-        label = stringResource(R.string.bangumi_volumes_read),
-        value = volumes,
-        onValueChange = { volumes = it },
-        total = binding.totalVolumes,
-        enabled = !saving,
-    )
+    val isBook = binding.subjectType == BANGUMI_SUBJECT_TYPE_BOOK
+    if (isBook) {
+        BangumiProgressStepper(
+            label = stringResource(R.string.bangumi_episodes_read),
+            value = episodes,
+            onValueChange = { episodes = it },
+            total = binding.totalEps,
+            enabled = !saving,
+        )
+        BangumiProgressStepper(
+            label = stringResource(R.string.bangumi_volumes_read),
+            value = volumes,
+            onValueChange = { volumes = it },
+            total = binding.totalVolumes,
+            enabled = !saving,
+        )
+    }
     BangumiRatingPicker(rate, enabled = !saving, onRate = { rate = it })
 
     if (saveFailed) {
@@ -215,11 +218,18 @@ private fun BangumiTrackingForm(
     }
     val epStatus = episodes.toIntOrNull()
     val volStatus = volumes.toIntOrNull()
+    val progressValid = !isBook || (epStatus != null && volStatus != null)
     Button(
         modifier = Modifier.fillMaxWidth(),
-        enabled = !saving && type != null && epStatus != null && volStatus != null,
+        enabled = !saving && type != null && progressValid,
         onClick = {
-            val input = BangumiCollectionUpdate(type = type, rate = rate, epStatus = epStatus, volStatus = volStatus)
+            val input = buildBangumiCollectionUpdate(
+                subjectType = binding.subjectType,
+                type = type,
+                rate = rate,
+                epStatus = epStatus,
+                volStatus = volStatus,
+            )
             onSavingChange(true)
             saveFailed = false
             scope.launch {
@@ -228,7 +238,11 @@ private fun BangumiTrackingForm(
                     onSaved()
                 } catch (failure: CancellationException) {
                     throw failure
-                } catch (_: Exception) {
+                } catch (failure: Exception) {
+                    AppLogger.warn("BangumiTracking", failure) {
+                        "Could not save Bangumi collection for subject ${binding.subjectId} " +
+                            "(subjectType=${binding.subjectType})"
+                    }
                     saveFailed = true
                 } finally {
                     onSavingChange(false)
@@ -238,6 +252,20 @@ private fun BangumiTrackingForm(
     ) {
         Text(stringResource(R.string.bangumi_tracking_save))
     }
+}
+
+private const val BANGUMI_SUBJECT_TYPE_BOOK = 1
+
+internal fun buildBangumiCollectionUpdate(
+    subjectType: Int,
+    type: Int?,
+    rate: Int?,
+    epStatus: Int?,
+    volStatus: Int?,
+): BangumiCollectionUpdate = if (subjectType == BANGUMI_SUBJECT_TYPE_BOOK) {
+    BangumiCollectionUpdate(type = type, rate = rate, epStatus = epStatus, volStatus = volStatus)
+} else {
+    BangumiCollectionUpdate(type = type, rate = rate, epStatus = null, volStatus = null)
 }
 
 @Composable

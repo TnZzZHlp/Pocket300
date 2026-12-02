@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.api
 
+import com.yamibo.pocket300.ui.screens.buildBangumiCollectionUpdate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -126,5 +127,17 @@ class BangumiAuthAndCollectionTest {
 
         assertFalse(bytes.contentEquals(encoded))
         assertEquals(plainText, decodeBangumiOAuthCredential(encoded, mask))
+    }
+
+    @Test
+    fun includesProgressOnlyForBookCollectionUpdates() {
+        assertEquals(
+            BangumiCollectionUpdate(type = 3, rate = 8, epStatus = 12, volStatus = 2),
+            buildBangumiCollectionUpdate(subjectType = 1, type = 3, rate = 8, epStatus = 12, volStatus = 2),
+        )
+        assertEquals(
+            BangumiCollectionUpdate(type = 3, rate = 8, epStatus = null, volStatus = null),
+            buildBangumiCollectionUpdate(subjectType = 2, type = 3, rate = 8, epStatus = 12, volStatus = 2),
+        )
     }
 }
