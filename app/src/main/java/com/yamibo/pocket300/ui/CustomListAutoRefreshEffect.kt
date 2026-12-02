@@ -14,6 +14,7 @@ import com.yamibo.pocket300.data.CustomListDatabase
 import com.yamibo.pocket300.data.CustomListRefreshMode
 import com.yamibo.pocket300.data.CustomListRepository
 import com.yamibo.pocket300.data.download.ThreadDownloadManager
+import com.yamibo.pocket300.api.GetForumThreadsInput
 import com.yamibo.pocket300.api.GetThreadPostsInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,6 +44,10 @@ internal fun CustomListAutoRefreshEffect(enabled: Boolean = true) {
         CustomListRepository(
             database = database,
             searchApi = api.search,
+            loadSubforumIds = { forumId ->
+                api.threads.getForumThreads(GetForumThreadsInput(forumId = forumId, page = 1, pageSize = 1))
+                    .subforums.map { it.id }
+            },
             onNewThreadsForAutoDownload = autoDownloadCoordinator::enqueueNewThreads,
         )
     }

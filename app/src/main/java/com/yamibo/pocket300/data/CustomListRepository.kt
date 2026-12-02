@@ -29,6 +29,7 @@ enum class CustomListRefreshMode { REGULAR, FULL }
 class CustomListRepository(
     private val database: CustomListDatabase,
     private val searchApi: YamiboSearchApi,
+    private val loadSubforumIds: suspend (Int) -> List<Int> = { emptyList() },
     private val onNewThreadsForAutoDownload: suspend (
         list: CustomThreadList,
         threads: List<CustomListThread>,
@@ -53,13 +54,28 @@ class CustomListRepository(
             return 0
         }
         val fetchAllPages = currentList.shouldFetchAllPages(mode)
+        val includeForumIds = currentList.searchForumId?.let { forumId ->
+            try {
+                loadSubforumIds(forumId).filter { it > 0 && it != forumId }.distinct()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                AppLogger.warn(TAG, error) {
+                    "Could not load subforums for forum $forumId; searching selected forum only"
+                }
+                emptyList()
+            }
+        }.orEmpty()
         AppLogger.info(TAG) {
-            "Refreshing custom list ${currentList.id}; mode=$mode, fetchAllPages=$fetchAllPages"
+            "Refreshing custom list ${currentList.id}; mode=$mode, fetchAllPages=$fetchAllPages, " +
+                "forumId=${currentList.searchForumId}, subforumCount=${includeForumIds.size}"
         }
         val results = collectCustomListThreads(
             list = currentList,
             fetchAllPages = fetchAllPages,
-            search = ::searchWithRateLimit,
+            search = { keyword, type, forumId, page, searchId ->
+                searchWithRateLimit(keyword, type, forumId, includeForumIds, page, searchId)
+            },
             onProgress = onProgress,
         )
         val addedThreads = withContext(Dispatchers.IO) {
@@ -91,6 +107,7 @@ class CustomListRepository(
         keyword: String,
         type: YamiboThreadSearchType,
         forumId: Int?,
+        includeForumIds: List<Int>,
         page: Int,
         searchId: Int?,
     ): YamiboSearchPage {
@@ -99,7 +116,7 @@ class CustomListRepository(
             try {
                 return if (forumId != null) {
                     searchApi.searchForumThreads(
-                        SearchForumThreadsInput(keyword, forumId, page, searchId, type),
+                        SearchForumThreadsInput(keyword, forumId, page, searchId, type, includeForumIds),
                     )
                 } else {
                     searchApi.searchSiteThreads(

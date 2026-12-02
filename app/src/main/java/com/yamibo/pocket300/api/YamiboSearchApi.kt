@@ -20,6 +20,7 @@ data class SearchForumThreadsInput(
     val page: Int = 1,
     val searchId: Int? = null,
     val type: YamiboThreadSearchType = YamiboThreadSearchType.TITLE,
+    val includeForumIds: List<Int> = emptyList(),
 )
 
 data class YamiboSearchAuthor(val avatarUrl: String?, val id: Int?, val name: String)
@@ -75,10 +76,18 @@ data class ParseSearchPageContext(
 
 class YamiboSearchApi(private val client: YamiboClient) {
     suspend fun searchSiteThreads(input: SearchSiteThreadsInput): YamiboSearchPage =
-        search(input.keyword, input.page, input.searchId, input.type, YamiboSearchScope.SITE, null)
+        search(input.keyword, input.page, input.searchId, input.type, YamiboSearchScope.SITE, null, emptyList())
 
     suspend fun searchForumThreads(input: SearchForumThreadsInput): YamiboSearchPage =
-        search(input.keyword, input.page, input.searchId, input.type, YamiboSearchScope.FORUM, input.forumId)
+        search(
+            input.keyword,
+            input.page,
+            input.searchId,
+            input.type,
+            YamiboSearchScope.FORUM,
+            input.forumId,
+            input.includeForumIds,
+        )
 
     private suspend fun search(
         rawKeyword: String,
@@ -87,6 +96,7 @@ class YamiboSearchApi(private val client: YamiboClient) {
         type: YamiboThreadSearchType,
         scope: YamiboSearchScope,
         forumId: Int?,
+        includeForumIds: List<Int>,
     ): YamiboSearchPage {
         val keyword = rawKeyword.trim()
         if (keyword.isEmpty()) throw YamiboSearchException(
@@ -102,12 +112,13 @@ class YamiboSearchApi(private val client: YamiboClient) {
         require(page > 0) { "page must be a positive integer" }
         searchId?.let { require(it > 0) { "searchId must be a positive integer" } }
         forumId?.let { require(it > 0) { "forumId must be a positive integer" } }
+        includeForumIds.forEach { require(it > 0) { "includeForumIds must contain only positive integers" } }
 
         var response = if (searchId != null) {
             requestCached(page, searchId)
         } else {
             request(
-                buildThreadSearchParameters(keyword, type, scope, forumId),
+                buildThreadSearchQueryParameters(keyword, type, scope, forumId, includeForumIds),
             )
         }
         if (searchId == null && page > 1) {
@@ -144,14 +155,14 @@ class YamiboSearchApi(private val client: YamiboClient) {
     }
 
     private suspend fun requestCached(page: Int, id: Int) = request(
-        mapOf(
+        listOf(
             "ascdesc" to "desc", "mobile" to "2", "mod" to "forum", "orderby" to "dateline",
             "page" to page.toString(), "searchid" to id.toString(), "searchsubmit" to "yes",
         ),
     )
 
-    private suspend fun request(parameters: Map<String, String>): YamiboPageResponse = try {
-        client.requestPage("/search.php", parameters)
+    private suspend fun request(queryParameters: List<Pair<String, String>>): YamiboPageResponse = try {
+        client.requestPage("/search.php", queryParameters)
     } catch (error: YamiboApiException) {
         throw YamiboSearchException(
             error.code.toSearchCode(),
@@ -166,22 +177,46 @@ internal fun buildThreadSearchParameters(
     type: YamiboThreadSearchType,
     scope: YamiboSearchScope,
     forumId: Int?,
-): Map<String, String> = buildMap {
-    put("mobile", "2")
-    put("mod", if (scope == YamiboSearchScope.FORUM) "curforum" else "forum")
-    forumId?.let { put("srhfid", it.toString()) }
+): Map<String, String> = buildThreadSearchQueryParameters(query, type, scope, forumId).toMap()
+
+internal fun buildThreadSearchQueryParameters(
+    query: String,
+    type: YamiboThreadSearchType,
+    scope: YamiboSearchScope,
+    forumId: Int?,
+    includeForumIds: List<Int> = emptyList(),
+): List<Pair<String, String>> = buildList {
+    val targetForumIds = if (scope == YamiboSearchScope.FORUM && forumId != null) {
+        (listOf(forumId) + includeForumIds).distinct()
+    } else {
+        emptyList()
+    }
+    add("mobile" to "2")
+    when {
+        targetForumIds.size > 1 -> {
+            add("mod" to "forum")
+            targetForumIds.forEach { id -> add("srchfid[]" to id.toString()) }
+        }
+        targetForumIds.size == 1 -> {
+            add("mod" to "curforum")
+            add("srhfid" to targetForumIds.single().toString())
+        }
+        else -> {
+            add("mod" to "forum")
+        }
+    }
     when (type) {
         YamiboThreadSearchType.KEYWORD -> {
-            put("srchtxt", query)
-            put("srchtype", "fulltext")
+            add("srchtxt" to query)
+            add("srchtype" to "fulltext")
         }
         YamiboThreadSearchType.TITLE -> {
-            put("srchtxt", query)
-            put("srchtype", "title")
+            add("srchtxt" to query)
+            add("srchtype" to "title")
         }
-        YamiboThreadSearchType.USER_ID -> put("srchuid", query)
+        YamiboThreadSearchType.USER_ID -> add("srchuid" to query)
     }
-    put("searchsubmit", "yes")
+    add("searchsubmit" to "yes")
 }
 
 fun parseSearchPage(html: String, context: ParseSearchPageContext): YamiboSearchPage {
