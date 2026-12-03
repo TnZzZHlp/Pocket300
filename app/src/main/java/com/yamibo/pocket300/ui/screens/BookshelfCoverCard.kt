@@ -51,11 +51,13 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.YamiboThreadSearchType
 import com.yamibo.pocket300.data.CustomThreadList
+import com.yamibo.pocket300.ui.BookshelfCoverThumbnailWidth
 import com.yamibo.pocket300.ui.BookshelfDisplaySettings
 import com.yamibo.pocket300.ui.BookshelfLayoutMode
 import com.yamibo.pocket300.ui.rememberBookshelfCoverRequest
@@ -64,6 +66,7 @@ import com.yamibo.pocket300.ui.rememberBookshelfCoverRequest
 internal fun BookshelfCover(
     list: CustomThreadList,
     modifier: Modifier = Modifier,
+    thumbnailWidth: Dp = BookshelfCoverThumbnailWidth,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     BookshelfCover(
@@ -72,6 +75,7 @@ internal fun BookshelfCover(
         list.bangumi?.coverUrl,
         modifier,
         persistCover = true,
+        thumbnailWidth = thumbnailWidth,
         overlay = overlay,
     )
 }
@@ -83,6 +87,7 @@ internal fun BookshelfCover(
     coverUrl: String?,
     modifier: Modifier = Modifier,
     persistCover: Boolean = false,
+    thumbnailWidth: Dp? = null,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
@@ -110,7 +115,7 @@ internal fun BookshelfCover(
         }
         coverUrl?.takeIf(String::isNotBlank)?.let { url ->
             AsyncImage(
-                model = rememberBookshelfCoverRequest(url, persist = persistCover),
+                model = rememberBookshelfCoverRequest(url, persist = persistCover, thumbnailWidth = thumbnailWidth),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize(),
@@ -135,7 +140,7 @@ internal fun BookshelfCoverCard(
     onEdit: (() -> Unit)?,
     onDownload: (() -> Unit)?,
     onMarkAllRead: (() -> Unit)?,
-    modifier: Modifier = Modifier,
+    coverThumbnailWidth: Dp,
     coverModifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -146,7 +151,7 @@ internal fun BookshelfCoverCard(
     val moreActions = stringResource(R.string.custom_list_more_actions)
 
     Box(
-        modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).combinedClickable(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).combinedClickable(
             role = Role.Button,
             onClick = onOpen,
             onLongClickLabel = moreActions,
@@ -159,7 +164,7 @@ internal fun BookshelfCoverCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BookshelfCover(list, Modifier.width(68.dp).then(coverModifier)) {
+                BookshelfCover(list, Modifier.width(68.dp).then(coverModifier), coverThumbnailWidth) {
                     if (refreshing) SyncIndicator(Modifier.align(Alignment.TopEnd).padding(4.dp))
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -225,7 +230,7 @@ internal fun BookshelfCoverCard(
         } else {
             val compact = settings.layoutMode == BookshelfLayoutMode.COMPACT_GRID
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                BookshelfCover(list, Modifier.fillMaxWidth().then(coverModifier)) {
+                BookshelfCover(list, Modifier.fillMaxWidth().then(coverModifier), coverThumbnailWidth) {
                     if (compact) {
                         Text(
                             title,

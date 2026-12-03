@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,12 +50,14 @@ import coil.compose.AsyncImage
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.data.BangumiSubjectBinding
 import com.yamibo.pocket300.data.CustomThreadList
+import com.yamibo.pocket300.ui.BookshelfCoverThumbnailWidth
 import com.yamibo.pocket300.ui.rememberBookshelfCoverRequest
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BookshelfDetailHeader(
     list: CustomThreadList,
+    showBackground: Boolean,
     topPadding: Dp = 0.dp,
     coverSharedModifier: Modifier = Modifier,
 ) {
@@ -67,9 +70,9 @@ internal fun BookshelfDetailHeader(
     val colors = MaterialTheme.colorScheme
     var previewOpen by rememberSaveable(list.id, coverUrl) { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
-        if (coverUrl != null) {
+        if (showBackground && coverUrl != null) {
             AsyncImage(
-                model = rememberBookshelfCoverRequest(coverUrl),
+                model = rememberBookshelfCoverRequest(coverUrl, thumbnailWidth = BookshelfCoverThumbnailWidth),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 alpha = 0.18f,
@@ -86,7 +89,7 @@ internal fun BookshelfDetailHeader(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val previewLabel = stringResource(R.string.bookshelf_preview_cover)
-            val coverModifier = Modifier.width(104.dp).then(coverSharedModifier)
+            val coverModifier = Modifier.width(BookshelfCoverThumbnailWidth).then(coverSharedModifier)
             BookshelfCover(
                 list,
                 modifier = if (coverUrl == null) coverModifier else coverModifier
@@ -205,9 +208,10 @@ internal fun BookshelfBangumiSummary(bangumi: BangumiSubjectBinding) {
             } else {
                 Modifier
             }
-            Column(Modifier.fillMaxWidth().then(summaryModifier)) {
+            Box(Modifier.fillMaxWidth().heightIn(min = 20.dp).then(summaryModifier)) {
                 Text(
                     bangumi.summary,
+                    modifier = Modifier.fillMaxWidth().padding(end = 24.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                     maxLines = if (expanded) Int.MAX_VALUE else 3,
@@ -218,7 +222,7 @@ internal fun BookshelfBangumiSummary(bangumi: BangumiSubjectBinding) {
                     Icon(
                         if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                         contentDescription = null,
-                        modifier = Modifier.align(Alignment.End).size(20.dp),
+                        modifier = Modifier.align(Alignment.BottomEnd).size(20.dp),
                         tint = colors.onSurfaceVariant,
                     )
                 }

@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,6 +63,7 @@ import com.yamibo.pocket300.data.CustomListRepository
 import com.yamibo.pocket300.data.CustomThreadList
 import com.yamibo.pocket300.data.ReadingHistoryDatabase
 import com.yamibo.pocket300.data.download.ThreadDownloadManager
+import com.yamibo.pocket300.ui.BookshelfCoverThumbnailWidth
 import com.yamibo.pocket300.ui.BookshelfFilter
 import com.yamibo.pocket300.ui.BookshelfLayoutMode
 import com.yamibo.pocket300.ui.BookshelfPreferences
@@ -77,6 +79,7 @@ import com.yamibo.pocket300.ui.components.LocalSearchField
 import com.yamibo.pocket300.ui.components.matchesLocalSearchTerms
 import com.yamibo.pocket300.ui.components.parseLocalSearchTerms
 import com.yamibo.pocket300.ui.load
+import com.yamibo.pocket300.ui.tabContentPadding
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
@@ -268,7 +271,7 @@ internal fun ListScreen(
             }
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(tabContentPadding(padding))) {
             if (searchActive) {
                 LocalSearchField(
                     query = searchQuery,
@@ -341,12 +344,20 @@ internal fun ListScreen(
                         },
                     )
                 } else {
-                    val columns = if (settings.layoutMode == BookshelfLayoutMode.LIST) 1 else settings.gridColumns
+                    val isList = settings.layoutMode == BookshelfLayoutMode.LIST
+                    val columns = if (isList) 1 else settings.gridColumns
+                    val gridPadding = 12.dp
+                    val columnSpacing = 8.dp
+                    val coverThumbnailWidth = if (isList) BookshelfCoverThumbnailWidth else {
+                        val gridWidth = LocalWindowInfo.current.containerDpSize.width
+                        val availableWidth = gridWidth - gridPadding * 2 - columnSpacing * (columns - 1)
+                        maxOf(BookshelfCoverThumbnailWidth, availableWidth / columns)
+                    }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
                         state = gridState,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(horizontal = gridPadding, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(columnSpacing),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
@@ -368,12 +379,7 @@ internal fun ListScreen(
                                 syncTime = bookshelfSyncTimeText(list.lastSyncedAt, System.currentTimeMillis()),
                                 refreshing = list.id == activeRefreshListId,
                                 refreshEnabled = canRefresh && list.id != activeRefreshListId,
-                                modifier = with(sharedTransitionScope) {
-                                    Modifier.sharedBounds(
-                                        rememberSharedContentState("custom-list-${list.id}"),
-                                        animatedVisibilityScope,
-                                    )
-                                },
+                                coverThumbnailWidth = coverThumbnailWidth,
                                 coverModifier = with(sharedTransitionScope) {
                                     Modifier.sharedElement(
                                         rememberSharedContentState("custom-list-cover-${list.id}"),

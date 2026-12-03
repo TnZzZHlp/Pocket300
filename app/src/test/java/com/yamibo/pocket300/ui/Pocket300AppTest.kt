@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.ui
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,13 +9,17 @@ import org.junit.Test
 
 class Pocket300AppTest {
     @Test
-    fun reservesBottomNavigationSpaceOnTopLevelScreen() {
-        assertEquals(80.dp, navigationContentBottomPadding(true, 80.dp))
+    fun tabReservesLargerBottomBarHeightInsteadOfAddingTheSystemInset() {
+        val tabPadding = PaddingValues(bottom = 24.dp).withBottomBarPadding(80.dp)
+
+        assertEquals(80.dp, tabPadding.calculateBottomPadding())
     }
 
     @Test
-    fun releasesBottomNavigationSpaceAsSoonAsDetailScreenOpens() {
-        assertEquals(0.dp, navigationContentBottomPadding(false, 80.dp))
+    fun tabKeepsItsSystemInsetBeforeTheBottomBarIsMeasured() {
+        val tabPadding = PaddingValues(bottom = 24.dp).withBottomBarPadding(0.dp)
+
+        assertEquals(24.dp, tabPadding.calculateBottomPadding())
     }
 
     @Test
