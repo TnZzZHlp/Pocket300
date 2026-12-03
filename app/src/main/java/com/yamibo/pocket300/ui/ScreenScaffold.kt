@@ -66,6 +66,9 @@ import com.yamibo.pocket300.logging.AppLogger
 import com.yamibo.pocket300.ui.theme.PocketSpacing
 import kotlinx.coroutines.CancellationException
 
+internal const val ContentFadeInDurationMillis = 220
+internal const val ContentFadeOutDurationMillis = 180
+
 internal val LocalScreenRefreshing = compositionLocalOf { false }
 
 internal enum class PullRefreshIndicatorMode { DRAG, SPINNER, HIDDEN }
@@ -270,7 +273,7 @@ internal fun <T> LoadContent(
         targetState = state.toPhase(),
         modifier = Modifier.fillMaxSize().padding(padding),
         transitionSpec = {
-            fadeIn(tween(durationMillis = 220)) togetherWith fadeOut(tween(durationMillis = 180))
+            fadeIn(tween(ContentFadeInDurationMillis)) togetherWith fadeOut(tween(ContentFadeOutDurationMillis))
         },
         label = "load-content",
     ) { phase ->

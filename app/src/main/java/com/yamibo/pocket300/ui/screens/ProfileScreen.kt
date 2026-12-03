@@ -100,6 +100,8 @@ import com.yamibo.pocket300.api.YamiboSession
 import com.yamibo.pocket300.api.YamiboUserProfile
 import com.yamibo.pocket300.api.resolveYamiboAvatarUrl
 import com.yamibo.pocket300.logging.AppLogger
+import com.yamibo.pocket300.ui.ContentFadeInDurationMillis
+import com.yamibo.pocket300.ui.ContentFadeOutDurationMillis
 import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.Loading
@@ -888,7 +890,8 @@ private fun ProfileSummary(
                 AnimatedContent(
                     targetState = detailsPhase,
                     transitionSpec = {
-                        fadeIn(tween(220)) togetherWith fadeOut(tween(180))
+                        fadeIn(tween(ContentFadeInDurationMillis)) togetherWith
+                            fadeOut(tween(ContentFadeOutDurationMillis))
                     },
                     label = "profile-details",
                 ) { phase ->
