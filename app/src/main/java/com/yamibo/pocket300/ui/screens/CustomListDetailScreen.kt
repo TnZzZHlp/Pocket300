@@ -43,7 +43,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,6 +59,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
@@ -101,6 +101,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -165,6 +166,7 @@ internal fun CustomListDetailScreen(
     }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val entranceFinished by rememberBookshelfEntranceFinished(listId, sharedTransitionScope, animatedVisibilityScope)
     val histories = LocalReadingHistory.current
     val readThreadIds = histories.keys
     val syncFailedMessage = stringResource(R.string.custom_list_sync_failed)
@@ -174,11 +176,12 @@ internal fun CustomListDetailScreen(
     var displaySnapshot by remember(listId) { mutableStateOf(CustomListThreadsDisplaySnapshot()) }
     var threadsVersion by remember(listId) { mutableLongStateOf(0L) }
     var displayQueryKey by remember(listId) { mutableStateOf<CustomListDisplayQueryKey?>(null) }
-    val threads = displaySnapshot.threads
-    val displayedThreads = displaySnapshot.displayedThreads
-    val filterCounts = displaySnapshot.counts
+    val hasThreads by remember(listId) { derivedStateOf { displaySnapshot.threads.isNotEmpty() } }
+    val threadsPhase by remember(listId) {
+        derivedStateOf { customListDetailThreadsPhase(entranceFinished, displaySnapshot.loaded) }
+    }
     var syncing by remember(listId) { mutableStateOf(false) }
-    var progress by remember(listId) { mutableStateOf<CustomListSyncProgress?>(null) }
+    val syncProgress = remember(listId) { mutableStateOf<CustomListSyncProgress?>(null) }
     var error by remember(listId) { mutableStateOf<String?>(null) }
     var pendingExcludeThread by remember(listId) { mutableStateOf<CustomListThread?>(null) }
     var refreshMenuExpanded by remember(listId) { mutableStateOf(false) }
@@ -190,8 +193,10 @@ internal fun CustomListDetailScreen(
     var selectedThreadIds by remember(listId) { mutableStateOf(emptySet<Int>()) }
     var selectionActionsMenuExpanded by remember(listId) { mutableStateOf(false) }
     var applyingSelectionAction by remember(listId) { mutableStateOf(false) }
-    var downloadRepositoryReady by remember(downloadRepository) { mutableStateOf(false) }
-    var bulkDownloadProgress by remember(listId) {
+    var downloadRepositoryReady by remember(downloadRepository) {
+        mutableStateOf(downloadRepository.isInitialized)
+    }
+    val bulkDownloadProgress = remember(listId) {
         mutableStateOf<CustomListBulkDownloadProgress?>(null)
     }
     var readFilter by rememberSaveable(listId) { mutableStateOf(ThreadReadFilter.UNREAD) }
@@ -206,37 +211,47 @@ internal fun CustomListDetailScreen(
     val latestReadFilter by rememberUpdatedState(readFilter)
     val latestPublicationOrder by rememberUpdatedState(publicationOrder)
     val latestDisplayQuery by rememberUpdatedState(displayQuery)
-    val currentQueryKey = CustomListDisplayQueryKey(
-        threadsVersion = threadsVersion,
-        readThreadIds = readThreadIds,
-        readFilter = readFilter,
-        publicationOrder = publicationOrder,
-        today = today,
-        query = displayQuery,
-    )
-    LaunchedEffect(currentQueryKey, displaySnapshot.loaded) {
-        if (!displaySnapshot.loaded || displayQueryKey == currentQueryKey) return@LaunchedEffect
-        val sourceThreads = displaySnapshot.threads
-        val updated = withContext(Dispatchers.Default) {
-            buildCustomListThreadsDisplaySnapshot(
-                threads = sourceThreads,
-                readThreadIds = currentQueryKey.readThreadIds,
-                readFilter = currentQueryKey.readFilter,
-                publicationOrder = currentQueryKey.publicationOrder,
-                today = currentQueryKey.today,
-                query = currentQueryKey.query,
+    LaunchedEffect(listId) {
+        snapshotFlow {
+            if (!displaySnapshot.loaded) null else CustomListDisplayQueryKey(
+                threadsVersion = threadsVersion,
+                readThreadIds = latestReadThreadIds,
+                readFilter = latestReadFilter,
+                publicationOrder = latestPublicationOrder,
+                today = today,
+                query = latestDisplayQuery,
             )
+        }.collectLatest { queryKey ->
+            if (queryKey == null || displayQueryKey == queryKey) return@collectLatest
+            val sourceThreads = displaySnapshot.threads
+            val updated = withContext(Dispatchers.Default) {
+                buildCustomListThreadsDisplaySnapshot(
+                    threads = sourceThreads,
+                    readThreadIds = queryKey.readThreadIds,
+                    readFilter = queryKey.readFilter,
+                    publicationOrder = queryKey.publicationOrder,
+                    today = queryKey.today,
+                    query = queryKey.query,
+                )
+            }
+            displaySnapshot = updated
+            displayQueryKey = queryKey
         }
-        displaySnapshot = updated
-        displayQueryKey = currentQueryKey
     }
-    val needsDisplayedThreadIds = selectionMode || selectedThreadIds.isNotEmpty()
-    val displayedThreadIds = remember(displayedThreads, needsDisplayedThreadIds) {
-        if (needsDisplayedThreadIds) displayedThreads.map(CustomListThread::threadId) else emptyList()
+    val displayedThreadIds by remember(listId) {
+        derivedStateOf {
+            if (selectionMode || selectedThreadIds.isNotEmpty()) {
+                displaySnapshot.displayedThreads.map(CustomListThread::threadId)
+            } else {
+                emptyList()
+            }
+        }
     }
-    val selectedThreads = remember(displayedThreads, selectedThreadIds) {
-        if (selectedThreadIds.isEmpty()) emptyList()
-        else selectedCustomListThreadsInDisplayOrder(displayedThreads, selectedThreadIds)
+    val selectedThreads by remember(listId) {
+        derivedStateOf {
+            if (selectedThreadIds.isEmpty()) emptyList()
+            else selectedCustomListThreadsInDisplayOrder(displaySnapshot.displayedThreads, selectedThreadIds)
+        }
     }
 
     suspend fun loadLocal(): CustomThreadList? = withContext(Dispatchers.IO) {
@@ -336,9 +351,9 @@ internal fun CustomListDetailScreen(
         mode: CustomListRefreshMode = CustomListRefreshMode.REGULAR,
     ) {
         error = null
-        progress = null
+        syncProgress.value = null
         runCatching {
-            repository.refresh(target, mode) { progress = it }
+            repository.refresh(target, mode) { syncProgress.value = it }
         }.onFailure { failure ->
             if (failure is CancellationException) throw failure
             AppLogger.warn(TAG, failure) {
@@ -348,7 +363,7 @@ internal fun CustomListDetailScreen(
         }
         loadLocal()
         syncing = false
-        progress = null
+        syncProgress.value = null
     }
 
     suspend fun sync(
@@ -428,7 +443,7 @@ internal fun CustomListDetailScreen(
             return
         }
         applyingSelectionAction = true
-        bulkDownloadProgress = CustomListBulkDownloadProgress(0, targets.size)
+        bulkDownloadProgress.value = CustomListBulkDownloadProgress(0, targets.size)
         error = null
         scope.launch {
             try {
@@ -451,7 +466,7 @@ internal fun CustomListDetailScreen(
                         )
                     },
                     onProgress = { completedCount, totalCount ->
-                        bulkDownloadProgress = CustomListBulkDownloadProgress(
+                        bulkDownloadProgress.value = CustomListBulkDownloadProgress(
                             completedCount,
                             totalCount,
                         )
@@ -498,7 +513,7 @@ internal fun CustomListDetailScreen(
                 }
                 error = failure.message ?: bulkActionFailedMessage
             } finally {
-                bulkDownloadProgress = null
+                bulkDownloadProgress.value = null
                 applyingSelectionAction = false
             }
         }
@@ -523,6 +538,7 @@ internal fun CustomListDetailScreen(
     }
 
     LaunchedEffect(downloadRepository) {
+        if (downloadRepositoryReady) return@LaunchedEffect
         try {
             downloadRepository.awaitInitialized()
             downloadRepositoryReady = true
@@ -542,9 +558,11 @@ internal fun CustomListDetailScreen(
             .collect { loadLocal() }
     }
 
-    LaunchedEffect(displayedThreadIds) {
-        if (selectedThreadIds.isNotEmpty()) {
-            selectedThreadIds = selectedThreadIds.intersect(displayedThreadIds.toSet())
+    LaunchedEffect(listId) {
+        snapshotFlow { displayedThreadIds }.collect { threadIds ->
+            if (selectedThreadIds.isNotEmpty()) {
+                selectedThreadIds = selectedThreadIds.intersect(threadIds.toSet())
+            }
         }
     }
 
@@ -553,7 +571,12 @@ internal fun CustomListDetailScreen(
         searchQuery = ""
     }
 
-    val hasTopBanner = syncing || error != null || searchActive || (!selectionMode && bulkDownloadProgress != null)
+    val hasTopBanner by remember(listId) {
+        derivedStateOf {
+            entranceFinished &&
+                (syncing || error != null || searchActive || (!selectionMode && bulkDownloadProgress.value != null))
+        }
+    }
     val isHeaderVisible by remember(listState) {
         derivedStateOf {
             listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 120
@@ -568,12 +591,6 @@ internal fun CustomListDetailScreen(
     )
 
     ScreenScaffold(
-        modifier = with(sharedTransitionScope) {
-            Modifier.sharedBounds(
-                rememberSharedContentState("custom-list-$listId"),
-                animatedVisibilityScope,
-            )
-        },
         title = if (selectionMode) {
             stringResource(R.string.custom_list_selected_count, selectedThreadIds.size)
         } else {
@@ -634,7 +651,7 @@ internal fun CustomListDetailScreen(
                         !applyingSelectionAction,
                     onClick = { downloadThreads(selectedThreads, fromSelection = true) },
                 ) {
-                    val currentProgress = bulkDownloadProgress
+                    val currentProgress = bulkDownloadProgress.value
                     if (currentProgress == null) {
                         Icon(
                             Icons.Rounded.Download,
@@ -709,7 +726,7 @@ internal fun CustomListDetailScreen(
                     }
                 }
             } else {
-                if (threads.isNotEmpty()) {
+                if (entranceFinished && hasThreads) {
                     IconButton(
                         onClick = {
                             if (searchActive) {
@@ -745,7 +762,7 @@ internal fun CustomListDetailScreen(
                         ) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.custom_list_select_threads)) },
-                                enabled = displayedThreads.isNotEmpty(),
+                                enabled = entranceFinished && displaySnapshot.displayedThreads.isNotEmpty(),
                                 onClick = {
                                     refreshMenuExpanded = false
                                     selectionMode = true
@@ -771,9 +788,10 @@ internal fun CustomListDetailScreen(
         },
     ) { padding ->
         when {
-            loading -> Box(Modifier.fillMaxSize().padding(padding)) {
-                ThreadListLoadingSkeleton(showFilters = true)
-            }
+            loading || (!entranceFinished && list == null) ->
+                Box(Modifier.fillMaxSize().padding(padding)) {
+                    ThreadListLoadingSkeleton(showFilters = true, animate = entranceFinished)
+                }
             list == null -> EmptyState(
                 stringResource(R.string.custom_list_not_found),
                 stringResource(R.string.custom_list_not_found_message),
@@ -788,42 +806,10 @@ internal fun CustomListDetailScreen(
                         bottom = padding.calculateBottomPadding(),
                     )
             ) {
-                if (syncing) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                                Text(
-                                    progress?.let {
-                                        stringResource(
-                                            R.string.custom_list_sync_progress,
-                                            it.keywordIndex,
-                                            it.keywordCount,
-                                            it.keyword,
-                                            it.page,
-                                            it.totalPages ?: it.page,
-                                        )
-                                    } ?: stringResource(R.string.custom_list_sync_starting),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
-                    }
+                if (entranceFinished && syncing) {
+                    CustomListSyncBanner(syncProgress)
                 }
-                error?.let { message ->
+                (if (entranceFinished) error else null)?.let { message ->
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
                         shape = MaterialTheme.shapes.medium,
@@ -860,26 +846,15 @@ internal fun CustomListDetailScreen(
                         }
                     }
                 }
-                if (searchActive) {
+                if (entranceFinished && searchActive) {
                     LocalSearchField(
                         query = searchQuery,
                         label = stringResource(R.string.custom_list_search_threads_hint),
                         onQueryChange = { searchQuery = it },
                     )
                 }
-                if (!selectionMode) {
-                    bulkDownloadProgress?.let { downloadProgress ->
-                        Text(
-                            stringResource(
-                                R.string.custom_list_download_preparing_progress,
-                                downloadProgress.completedCount,
-                                downloadProgress.totalCount,
-                            ),
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
+                if (entranceFinished && !selectionMode) {
+                    CustomListBulkDownloadBanner(bulkDownloadProgress)
                 }
                 val target = requireNotNull(list)
                 LazyColumn(
@@ -890,6 +865,7 @@ internal fun CustomListDetailScreen(
                     item(key = "bookshelf-header") {
                         BookshelfDetailHeader(
                             list = target,
+                            showBackground = entranceFinished,
                             topPadding = if (hasTopBanner) 0.dp else padding.calculateTopPadding(),
                             coverSharedModifier = with(sharedTransitionScope) {
                                 Modifier.sharedElement(
@@ -904,8 +880,8 @@ internal fun CustomListDetailScreen(
                             bangumi = target.bangumi,
                             canModify = canSyncAndEdit && !selectionMode && !applyingSelectionAction,
                             canRefresh = canSyncAndEdit && !selectionMode && !syncing && !applyingSelectionAction,
-                            canDownload = canSyncAndEdit && !selectionMode && downloadRepositoryReady &&
-                                threads.isNotEmpty() && !applyingSelectionAction,
+                            canDownload = entranceFinished && canSyncAndEdit && !selectionMode &&
+                                downloadRepositoryReady && hasThreads && !applyingSelectionAction,
                             onRefresh = { scope.launch { sync(target) } },
                             onDownload = { downloadDialogOpen = true },
                             onEdit = onEdit,
@@ -917,18 +893,20 @@ internal fun CustomListDetailScreen(
                         ?.let { bangumi ->
                             item(key = "bookshelf-summary") { BookshelfBangumiSummary(bangumi) }
                         }
-                    if (!displaySnapshot.loaded) {
+                    val phase = threadsPhase
+                    if (phase != CustomListDetailThreadsPhase.CONTENT) {
                         item(key = "bookshelf-threads-loading") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(420.dp),
-                            ) {
-                                ThreadListLoadingSkeleton(showFilters = true)
+                            Box(Modifier.fillMaxWidth().height(420.dp)) {
+                                ThreadListLoadingSkeleton(
+                                    showFilters = true,
+                                    animate = phase == CustomListDetailThreadsPhase.LOADING,
+                                )
                             }
                         }
                     } else {
-                        if (threads.isNotEmpty()) {
+                        val snapshot = displaySnapshot
+                        val displayedThreads = snapshot.displayedThreads
+                        if (snapshot.threads.isNotEmpty()) {
                             stickyHeader(key = "bookshelf-thread-controls") {
                                 Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
                                     CustomListDisplayControls(
@@ -936,7 +914,7 @@ internal fun CustomListDetailScreen(
                                         onReadFilterChange = { readFilter = it },
                                         publicationOrder = publicationOrder,
                                         onPublicationOrderChange = { publicationOrder = it },
-                                        counts = filterCounts,
+                                        counts = snapshot.counts,
                                     )
                                 }
                             }
@@ -944,7 +922,7 @@ internal fun CustomListDetailScreen(
                         if (displayedThreads.isEmpty() && !syncing) {
                             item(key = "bookshelf-empty") {
                                 val (title, message) = when {
-                                    threads.isEmpty() ->
+                                    snapshot.threads.isEmpty() ->
                                         R.string.custom_list_no_threads to R.string.custom_list_no_threads_message
                                     searchActive && searchQuery.isNotBlank() ->
                                         R.string.custom_list_search_empty_title to R.string.custom_list_search_empty_message
@@ -976,7 +954,10 @@ internal fun CustomListDetailScreen(
                 }
             }
         }
-        if (downloadDialogOpen && canSyncAndEdit && !loading && list != null && displaySnapshot.loaded) {
+        if (downloadDialogOpen && entranceFinished && canSyncAndEdit && !loading && list != null &&
+            displaySnapshot.loaded
+        ) {
+            val threads = displaySnapshot.threads
             val unreadThreads = remember(threads, readThreadIds) {
                 threads.filter { it.threadId !in readThreadIds }
             }

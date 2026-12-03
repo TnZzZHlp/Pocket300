@@ -62,8 +62,9 @@ internal fun CustomListOverviewLoadingSkeleton() {
 internal fun ThreadListLoadingSkeleton(
     showFilters: Boolean = false,
     compactFilters: Boolean = false,
+    animate: Boolean = true,
 ) {
-    ListLoadingCanvas { placeholder, divider ->
+    ListLoadingCanvas(animate) { placeholder, divider ->
         val firstRowTop = when {
             !showFilters -> 8
             compactFilters -> {
@@ -112,10 +113,13 @@ internal fun rememberSkeletonPulseAlpha(): State<Float> {
 }
 
 @Composable
-private fun ListLoadingCanvas(draw: DrawScope.(placeholder: Color, divider: Color) -> Unit) {
+private fun ListLoadingCanvas(
+    animate: Boolean = true,
+    draw: DrawScope.(placeholder: Color, divider: Color) -> Unit,
+) {
     val basePlaceholder = MaterialTheme.colorScheme.surfaceVariant
     val divider = MaterialTheme.colorScheme.outlineVariant
-    val pulseAlpha = rememberSkeletonPulseAlpha()
+    val pulseAlpha = if (animate) rememberSkeletonPulseAlpha() else null
     Canvas(
         Modifier
             .fillMaxSize()
@@ -123,7 +127,7 @@ private fun ListLoadingCanvas(draw: DrawScope.(placeholder: Color, divider: Colo
             .clipToBounds()
             .semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate },
     ) {
-        val placeholder = basePlaceholder.copy(alpha = basePlaceholder.alpha * pulseAlpha.value)
+        val placeholder = basePlaceholder.copy(alpha = basePlaceholder.alpha * (pulseAlpha?.value ?: 0.68f))
         draw(placeholder, divider)
     }
 }

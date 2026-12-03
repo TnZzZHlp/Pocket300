@@ -45,6 +45,7 @@ import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.YamiboFavoriteThread
 import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LoadContent
+import com.yamibo.pocket300.ui.tabContentPadding
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.LocalReadingHistory
 import com.yamibo.pocket300.ui.favoriteThreadAuthor
@@ -127,7 +128,7 @@ internal fun FavoritesScreen(
             }
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(tabContentPadding(padding))) {
             AnimatedVisibility(searchActive) {
                 LocalSearchField(
                     query = searchQuery,

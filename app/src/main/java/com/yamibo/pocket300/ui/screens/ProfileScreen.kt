@@ -106,6 +106,7 @@ import com.yamibo.pocket300.ui.Loading
 import com.yamibo.pocket300.ui.LocalDownloadedThreadIds
 import com.yamibo.pocket300.ui.LocalReadingHistory
 import com.yamibo.pocket300.ui.ScreenScaffold
+import com.yamibo.pocket300.ui.tabContentPadding
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.components.SectionLabel
 import com.yamibo.pocket300.ui.components.rememberSkeletonPulseAlpha
@@ -304,7 +305,8 @@ internal fun ProfileScreen(
         isRefreshing = isRefreshing,
         onSettings = onSettings,
         onTopBarDoubleClick = { coroutineScope.launch { listState.animateScrollToItem(0) } },
-    ) { padding ->
+    ) { screenPadding ->
+        val padding = tabContentPadding(screenPadding)
         when (val current = sessionState) {
             LoadState.Loading -> ProfileLocalActionsPanel(
                 modifier = Modifier.padding(padding),

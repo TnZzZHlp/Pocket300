@@ -60,6 +60,9 @@ internal class ThreadDownloadRepository internal constructor(
     val queueState: StateFlow<ThreadDownloadQueueState> = downloadQueue.state
 
     private val initialization: Deferred<Unit>
+    internal val isInitialized: Boolean
+        get() = initialization.isCompleted && !initialization.isCancelled
+
     private val processorMutex = Mutex()
     @Volatile
     private var processor: Job? = null

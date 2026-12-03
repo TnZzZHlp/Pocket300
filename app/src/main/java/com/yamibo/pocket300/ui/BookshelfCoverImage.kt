@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import coil.ImageLoader
 import coil.decode.DataSource
 import coil.decode.ImageSource
@@ -13,9 +16,13 @@ import coil.imageLoader
 import coil.key.Keyer
 import coil.request.ImageRequest
 import coil.request.Options
+import coil.size.Precision
+import coil.size.Size
 import com.yamibo.pocket300.data.BookshelfCoverCache
 import java.io.IOException
 import okio.Path.Companion.toOkioPath
+
+internal val BookshelfCoverThumbnailWidth = 104.dp
 
 internal data class BookshelfCoverModel(val url: String)
 
@@ -43,13 +50,25 @@ internal class BookshelfCoverFetcher(
 }
 
 @Composable
-internal fun rememberBookshelfCoverRequest(coverUrl: String, persist: Boolean = true): Any {
+internal fun rememberBookshelfCoverRequest(
+    coverUrl: String,
+    persist: Boolean = true,
+    thumbnailWidth: Dp? = null,
+): Any {
     if (!persist) return coverUrl
     val context = LocalContext.current
     val url = coverUrl.trim()
-    return remember(context, url) {
+    val size = thumbnailWidth?.let { width ->
+        with(LocalDensity.current) { Size(width.roundToPx(), (width * 1.5f).roundToPx()) }
+    }
+    return remember(context, url, size) {
+        val key = bookshelfCoverKey(url)
         ImageRequest.Builder(context)
             .data(BookshelfCoverModel(url))
+            .memoryCacheKey(key)
+            .placeholderMemoryCacheKey(key)
+            .precision(Precision.INEXACT)
+            .apply { if (size != null) size(size) }
             .crossfade(false)
             .build()
     }

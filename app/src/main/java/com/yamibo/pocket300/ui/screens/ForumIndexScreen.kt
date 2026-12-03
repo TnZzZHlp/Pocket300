@@ -63,6 +63,7 @@ import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.YamiboForum
 import com.yamibo.pocket300.api.YamiboForumIndex
 import com.yamibo.pocket300.ui.LoadContent
+import com.yamibo.pocket300.ui.tabContentPadding
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.components.ForumIndexLoadingSkeleton
 import com.yamibo.pocket300.ui.theme.PocketSpacing
@@ -100,7 +101,7 @@ internal fun ForumIndexScreen(
     ) { padding ->
         LoadContent(
             viewModel.state,
-            padding,
+            tabContentPadding(padding),
             onRetry = { viewModel.refresh(showRefreshIndicator = false) },
             loading = { ForumIndexLoadingSkeleton() },
         ) { index ->

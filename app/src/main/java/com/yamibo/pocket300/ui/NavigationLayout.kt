@@ -1,10 +1,27 @@
 package com.yamibo.pocket300.ui
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-internal fun navigationContentBottomPadding(isTopLevel: Boolean, navigationBarPadding: Dp): Dp =
-    if (isTopLevel) navigationBarPadding else 0.dp
+internal val LocalBottomBarPadding = compositionLocalOf { 0.dp }
+
+@Composable
+internal fun tabContentPadding(screenPadding: PaddingValues): PaddingValues {
+    val bottomBarPadding = LocalBottomBarPadding.current
+    return remember(screenPadding, bottomBarPadding) {
+        screenPadding.withBottomBarPadding(bottomBarPadding)
+    }
+}
+
+internal fun PaddingValues.withBottomBarPadding(bottomBarPadding: Dp): PaddingValues =
+    object : PaddingValues by this {
+        override fun calculateBottomPadding(): Dp =
+            maxOf(this@withBottomBarPadding.calculateBottomPadding(), bottomBarPadding)
+    }
 
 internal fun shouldScrollTabToTopOnClick(currentRoute: String, targetRoute: String): Boolean =
     currentRoute == targetRoute
