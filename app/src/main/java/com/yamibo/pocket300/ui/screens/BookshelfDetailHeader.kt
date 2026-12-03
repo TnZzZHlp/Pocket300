@@ -1,5 +1,7 @@
 package com.yamibo.pocket300.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -51,6 +54,7 @@ import com.yamibo.pocket300.R
 import com.yamibo.pocket300.data.BangumiSubjectBinding
 import com.yamibo.pocket300.data.CustomThreadList
 import com.yamibo.pocket300.ui.BookshelfCoverThumbnailWidth
+import com.yamibo.pocket300.ui.ContentFadeInDurationMillis
 import com.yamibo.pocket300.ui.rememberBookshelfCoverRequest
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -69,19 +73,26 @@ internal fun BookshelfDetailHeader(
         .distinct()
     val colors = MaterialTheme.colorScheme
     var previewOpen by rememberSaveable(list.id, coverUrl) { mutableStateOf(false) }
+    val backgroundAlpha by animateFloatAsState(
+        targetValue = if (showBackground) 1f else 0f,
+        animationSpec = tween(ContentFadeInDurationMillis),
+        label = "bookshelf-background-alpha",
+    )
     Box(Modifier.fillMaxWidth()) {
-        if (showBackground && coverUrl != null) {
-            AsyncImage(
-                model = rememberBookshelfCoverRequest(coverUrl, thumbnailWidth = BookshelfCoverThumbnailWidth),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alpha = 0.18f,
-                modifier = Modifier.matchParentSize(),
-            )
-            Box(
-                Modifier.matchParentSize()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, colors.surface))),
-            )
+        if (coverUrl != null && (showBackground || backgroundAlpha > 0f)) {
+            Box(Modifier.matchParentSize().graphicsLayer { alpha = backgroundAlpha }) {
+                AsyncImage(
+                    model = rememberBookshelfCoverRequest(coverUrl, thumbnailWidth = BookshelfCoverThumbnailWidth),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.18f,
+                    modifier = Modifier.matchParentSize(),
+                )
+                Box(
+                    Modifier.matchParentSize()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, colors.surface))),
+                )
+            }
         }
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, top = topPadding + 8.dp, end = 16.dp, bottom = 16.dp),

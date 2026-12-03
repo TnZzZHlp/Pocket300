@@ -44,6 +44,14 @@ internal fun customListDetailThreadsPhase(
     else -> CustomListDetailThreadsPhase.CONTENT
 }
 
+internal fun shouldFadeInCustomListDetailThreads(
+    previousPhase: CustomListDetailThreadsPhase?,
+    phase: CustomListDetailThreadsPhase,
+    hasShownThreadsContent: Boolean,
+): Boolean = !hasShownThreadsContent && phase == CustomListDetailThreadsPhase.CONTENT &&
+    (previousPhase == CustomListDetailThreadsPhase.STATIC_PLACEHOLDER ||
+        previousPhase == CustomListDetailThreadsPhase.LOADING)
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun rememberBookshelfEntranceFinished(

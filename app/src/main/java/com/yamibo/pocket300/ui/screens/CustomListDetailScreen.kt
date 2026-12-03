@@ -2,9 +2,14 @@ package com.yamibo.pocket300.ui.screens
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -88,6 +94,8 @@ import com.yamibo.pocket300.data.download.ThreadDownloadKey
 import com.yamibo.pocket300.data.download.ThreadDownloadManager
 import com.yamibo.pocket300.data.download.ThreadDownloadRequest
 import com.yamibo.pocket300.logging.AppLogger
+import com.yamibo.pocket300.ui.ContentFadeInDurationMillis
+import com.yamibo.pocket300.ui.ContentFadeOutDurationMillis
 import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LocalReadingHistory
 import com.yamibo.pocket300.ui.ScreenScaffold
@@ -113,6 +121,8 @@ internal fun shouldUseTransparentBookshelfDetailTopBar(
     hasTopBanner: Boolean,
     isHeaderVisible: Boolean,
 ): Boolean = (loading || hasList) && !selectionMode && !hasTopBanner && isHeaderVisible
+
+private enum class CustomListDetailPagePhase { LOADING, NOT_FOUND, READY }
 
 private data class CustomListDisplayQueryKey(
     val threadsVersion: Long,
@@ -180,6 +190,7 @@ internal fun CustomListDetailScreen(
     val threadsPhase by remember(listId) {
         derivedStateOf { customListDetailThreadsPhase(entranceFinished, displaySnapshot.loaded) }
     }
+    var hasShownThreadsContent by rememberSaveable(listId) { mutableStateOf(false) }
     var syncing by remember(listId) { mutableStateOf(false) }
     val syncProgress = remember(listId) { mutableStateOf<CustomListSyncProgress?>(null) }
     var error by remember(listId) { mutableStateOf<String?>(null) }
@@ -590,6 +601,17 @@ internal fun CustomListDetailScreen(
         isHeaderVisible = isHeaderVisible,
     )
 
+    val currentList = list
+    val lastReadyList = remember(listId) { arrayOfNulls<CustomThreadList>(1) }
+    if (currentList != null) {
+        lastReadyList[0] = currentList
+    }
+    val pagePhase = when {
+        loading || (!entranceFinished && currentList == null) -> CustomListDetailPagePhase.LOADING
+        currentList == null -> CustomListDetailPagePhase.NOT_FOUND
+        else -> CustomListDetailPagePhase.READY
+    }
+
     ScreenScaffold(
         title = if (selectionMode) {
             stringResource(R.string.custom_list_selected_count, selectedThreadIds.size)
@@ -787,18 +809,39 @@ internal fun CustomListDetailScreen(
             }
         },
     ) { padding ->
-        when {
-            loading || (!entranceFinished && list == null) ->
-                Box(Modifier.fillMaxSize().padding(padding)) {
+        AnimatedContent(
+            targetState = pagePhase,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                fadeIn(tween(ContentFadeInDurationMillis)) togetherWith fadeOut(tween(ContentFadeOutDurationMillis))
+            },
+            label = "bookshelf-detail",
+        ) { targetPagePhase ->
+            when (targetPagePhase) {
+                CustomListDetailPagePhase.LOADING -> Box(Modifier.fillMaxSize().padding(padding)) {
                     ThreadListLoadingSkeleton(showFilters = true, animate = entranceFinished)
                 }
-            list == null -> EmptyState(
-                stringResource(R.string.custom_list_not_found),
-                stringResource(R.string.custom_list_not_found_message),
-                Modifier.padding(padding),
-            )
-
-            else -> Column(
+                CustomListDetailPagePhase.NOT_FOUND -> EmptyState(
+                    stringResource(R.string.custom_list_not_found),
+                    stringResource(R.string.custom_list_not_found_message),
+                    Modifier.padding(padding),
+                )
+                CustomListDetailPagePhase.READY -> {
+            val target = currentList ?: lastReadyList[0] ?: return@AnimatedContent
+            val phase = threadsPhase
+            val previousPhase = remember(listId) { arrayOfNulls<CustomListDetailThreadsPhase>(1) }
+            val fadeInSnapshot = remember(listId, phase) {
+                if (shouldFadeInCustomListDetailThreads(previousPhase[0], phase, hasShownThreadsContent)) {
+                    displaySnapshot
+                } else {
+                    null
+                }
+            }
+            SideEffect {
+                previousPhase[0] = phase
+                if (phase == CustomListDetailThreadsPhase.CONTENT) hasShownThreadsContent = true
+            }
+            Column(
                 Modifier
                     .fillMaxSize()
                     .padding(
@@ -856,7 +899,6 @@ internal fun CustomListDetailScreen(
                 if (entranceFinished && !selectionMode) {
                     CustomListBulkDownloadBanner(bulkDownloadProgress)
                 }
-                val target = requireNotNull(list)
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.weight(1f),
@@ -893,10 +935,14 @@ internal fun CustomListDetailScreen(
                         ?.let { bangumi ->
                             item(key = "bookshelf-summary") { BookshelfBangumiSummary(bangumi) }
                         }
-                    val phase = threadsPhase
+                    val fadeOutSpec = tween<Float>(ContentFadeOutDurationMillis)
                     if (phase != CustomListDetailThreadsPhase.CONTENT) {
                         item(key = "bookshelf-threads-loading") {
-                            Box(Modifier.fillMaxWidth().height(420.dp)) {
+                            Box(
+                                Modifier.animateItem(fadeInSpec = null, fadeOutSpec = fadeOutSpec, placementSpec = null)
+                                    .fillMaxWidth()
+                                    .height(420.dp),
+                            ) {
                                 ThreadListLoadingSkeleton(
                                     showFilters = true,
                                     animate = phase == CustomListDetailThreadsPhase.LOADING,
@@ -906,9 +952,17 @@ internal fun CustomListDetailScreen(
                     } else {
                         val snapshot = displaySnapshot
                         val displayedThreads = snapshot.displayedThreads
+                        val fadeInSpec = if (snapshot === fadeInSnapshot) tween<Float>(ContentFadeInDurationMillis) else null
                         if (snapshot.threads.isNotEmpty()) {
                             stickyHeader(key = "bookshelf-thread-controls") {
-                                Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = fadeInSpec,
+                                        fadeOutSpec = fadeOutSpec,
+                                        placementSpec = null,
+                                    ).fillMaxWidth(),
+                                ) {
                                     CustomListDisplayControls(
                                         readFilter = readFilter,
                                         onReadFilterChange = { readFilter = it },
@@ -928,7 +982,15 @@ internal fun CustomListDetailScreen(
                                         R.string.custom_list_search_empty_title to R.string.custom_list_search_empty_message
                                     else -> R.string.custom_list_filter_empty_title to R.string.custom_list_filter_empty_message
                                 }
-                                EmptyState(stringResource(title), stringResource(message))
+                                EmptyState(
+                                    stringResource(title),
+                                    stringResource(message),
+                                    Modifier.animateItem(
+                                        fadeInSpec = fadeInSpec,
+                                        fadeOutSpec = fadeOutSpec,
+                                        placementSpec = null,
+                                    ),
+                                )
                             }
                         }
                         items(displayedThreads, key = CustomListThread::threadId) { thread ->
@@ -941,16 +1003,22 @@ internal fun CustomListDetailScreen(
                                 onToggleSelection = { toggleSelection(thread.threadId) },
                                 onStartSelection = { startSelection(thread.threadId) },
                                 interactionEnabled = !applyingSelectionAction,
-                                modifier = with(sharedTransitionScope) {
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = fadeInSpec,
+                                    fadeOutSpec = fadeOutSpec,
+                                    placementSpec = null,
+                                ).then(with(sharedTransitionScope) {
                                     Modifier.sharedBounds(
                                         rememberSharedContentState("thread-${thread.threadId}"),
                                         animatedVisibilityScope,
                                     )
-                                },
+                                }),
                                 onExclude = { pendingExcludeThread = thread },
                             )
                         }
                     }
+                }
+            }
                 }
             }
         }
