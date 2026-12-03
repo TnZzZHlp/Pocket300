@@ -1,0 +1,23 @@
+[package]
+name = "pocket300-video"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+fframes = { version = "=1.4.2", features = ["compile-time-svgtree", "cli"] }
+fframes_skia_renderer = { version = "=1.4.2", features = ["cli"] }
+fframes_native_player = { version = "=1.4.2", default-features = false, features = ["audio"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+fframes_skia_renderer = { version = "=1.4.2", features = ["metal"] }
+fframes_native_player = { version = "=1.4.2", default-features = false, features = ["metal"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+fframes_skia_renderer = { version = "=1.4.2", features = ["vulkan"] }
+fframes_native_player = { version = "=1.4.2", default-features = false, features = ["vulkan"] }
+
+[target.'cfg(not(windows))'.dependencies]
+fframes = { version = "=1.4.2", features = ["build-portable", "h264", "libav-agree-gpl"] }
+
+[workspace]
