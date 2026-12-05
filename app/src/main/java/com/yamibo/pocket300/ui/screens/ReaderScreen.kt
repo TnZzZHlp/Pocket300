@@ -146,6 +146,9 @@ internal fun ReaderScreen(
     initialPage: Int,
     initialContent: ReaderContent?,
     offlineOnly: Boolean,
+    initialPostIndex: Int = 0,
+    initialFloor: Int = 0,
+    initialMode: ReaderMode? = null,
     onBack: () -> Unit,
     onForum: (Int) -> Unit,
     onThread: (PostLinkTarget.Thread) -> Unit,
@@ -166,24 +169,30 @@ internal fun ReaderScreen(
     var activePage by remember(threadId, postId, initialPage) {
         mutableIntStateOf(initialPage.coerceAtLeast(1))
     }
-    val openingContent = initialContent?.takeIf { it.thread.id == threadId && it.post.id == postId }
+    val openingContent = initialContent?.takeIf {
+        it.thread.id == threadId && postId > 0 && it.post.id == postId
+    }
     var activeInitialContent by remember(threadId, postId, openingContent) {
         mutableStateOf(openingContent)
     }
     var cachedPage by remember(threadId) { mutableStateOf<YamiboThreadPostsPage?>(null) }
     var switchingFloor by remember(threadId) { mutableStateOf(false) }
-    var reload by remember(threadId, postId) { mutableIntStateOf(0) }
-    var lastHandledReload by remember(threadId, postId) { mutableIntStateOf(-1) }
+    var reload by remember(threadId, postId, initialFloor, initialPostIndex) { mutableIntStateOf(0) }
+    var lastHandledReload by remember(threadId, postId, initialFloor, initialPostIndex) { mutableIntStateOf(-1) }
     val reusableContent = activeInitialContent?.takeUnless {
-        needsReaderContentLoad(it.thread.id, it.post.id, threadId, activePostId)
+        activePostId <= 0 || needsReaderContentLoad(it.thread.id, it.post.id, threadId, activePostId)
     }
     var state: LoadState<ReaderContent> by remember(
         threadId,
         activePostId,
+        initialFloor,
+        initialPostIndex,
         offlineOnly,
     ) {
         mutableStateOf(reusableContent?.let { LoadState.Ready(it) } ?: LoadState.Loading)
     }
+    val readyContent = (state as? LoadState.Ready)?.value
+    val resolvedPostId = readyContent?.post?.id ?: activePostId
     var completedDownload by remember(threadId) {
         mutableStateOf<DownloadedThread?>(null)
     }
@@ -193,14 +202,16 @@ internal fun ReaderScreen(
     var floorContentsVisible by remember { mutableStateOf(false) }
     var deleteDownloadVisible by remember { mutableStateOf(false) }
     var autoDeleteAttempted by remember(threadId) { mutableStateOf(false) }
-    var imageReadingCompleted by remember(threadId, activePostId) { mutableStateOf(false) }
-    var readerMode by remember(threadId, postId) {
-        mutableStateOf(openingContent?.initialMode ?: preferencesStore.loadMode())
+    var imageReadingCompleted by remember(threadId, resolvedPostId) { mutableStateOf(false) }
+    var readerMode by remember(threadId, postId, initialFloor, initialPostIndex, initialMode) {
+        mutableStateOf(openingContent?.initialMode ?: initialMode ?: preferencesStore.loadMode())
     }
-    var selectedImageIndex by remember(threadId, activePostId) { mutableStateOf<Int?>(null) }
-    var imagePageRequest by remember(threadId, activePostId) { mutableStateOf<ImageReaderPageRequest?>(null) }
-    val savedImageIndex = remember(threadId, activePostId) { progressStore.load(threadId, activePostId).imageIndex }
-    val scrollState = key(threadId, activePostId) { rememberScrollState() }
+    var selectedImageIndex by remember(threadId, resolvedPostId) { mutableStateOf<Int?>(null) }
+    var imagePageRequest by remember(threadId, resolvedPostId) { mutableStateOf<ImageReaderPageRequest?>(null) }
+    val savedImageIndex = remember(threadId, resolvedPostId) {
+        if (resolvedPostId > 0) progressStore.load(threadId, resolvedPostId).imageIndex else 0
+    }
+    val scrollState = key(threadId, resolvedPostId) { rememberScrollState() }
     val coroutineScope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val view = LocalView.current
@@ -251,7 +262,7 @@ internal fun ReaderScreen(
             is LoadState.Failed, LoadState.Loading -> Unit
         }
     }
-    LaunchedEffect(threadId, activePostId, openingContent, offlineOnly, reload) {
+    LaunchedEffect(threadId, activePostId, initialFloor, initialPostIndex, openingContent, offlineOnly, reload) {
         loadReaderContentLocalFirst(
             threadId = threadId,
             postId = activePostId,
@@ -262,47 +273,55 @@ internal fun ReaderScreen(
                 downloadRepository.awaitInitialized()
                 downloadRepository.statuses.value[downloadKey]?.completed
                     .also { completedDownload = it }
-                    ?.toReaderContent(activePostId)
+                    ?.toReaderContentByTarget(
+                        postId = activePostId,
+                        targetFloor = initialFloor,
+                        targetPostIndex = initialPostIndex,
+                    )
             },
             loadNetwork = {
-                val pageInMemory = cachedPage?.takeIf {
-                    reload == lastHandledReload && it.pagination.page == activePage
+                val pageInMemory = if (activePostId > 0) {
+                    cachedPage?.takeIf {
+                        reload == lastHandledReload && it.pagination.page == activePage
+                    }
+                } else {
+                    null
                 }
                 val cachedPost = pageInMemory?.posts?.firstOrNull { it.id == activePostId }
                 if (pageInMemory != null && cachedPost != null) {
                     ReaderContent(thread = pageInMemory.thread, post = cachedPost)
                 } else {
                     val forceRefresh = reload != lastHandledReload
-                    var page = api.posts.getThreadPosts(
-                        GetThreadPostsInput(threadId, activePage),
-                        forceRefresh = forceRefresh,
+                    val (page, post) = resolveNetworkReaderTarget(
+                        postId = activePostId,
+                        activePage = activePage,
+                        targetFloor = initialFloor,
+                        targetPostIndex = initialPostIndex,
+                        loadPage = { pageNum ->
+                            api.posts.getThreadPosts(
+                                GetThreadPostsInput(threadId, pageNum),
+                                forceRefresh = forceRefresh,
+                            )
+                        },
+                        findPostPage = { targetId -> api.posts.findPostPage(threadId, targetId) },
+                        postNotFoundMessage = postNotFoundMessage,
                     )
-                    var post = page.posts.firstOrNull { it.id == activePostId }
-                    if (post == null) {
-                        val resolvedPage = api.posts.findPostPage(threadId, activePostId)
-                            ?: error(postNotFoundMessage)
-                        page = api.posts.getThreadPosts(
-                            GetThreadPostsInput(threadId, resolvedPage),
-                            forceRefresh = forceRefresh,
-                        )
-                        post = page.posts.firstOrNull { it.id == activePostId }
-                    }
                     lastHandledReload = reload
                     cachedPage = page
                     activePage = page.pagination.page
-                    ReaderContent(
-                        thread = page.thread,
-                        post = post ?: error(postNotFoundMessage),
-                    )
+                    ReaderContent(thread = page.thread, post = post)
                 }
             },
             onState = { state = it },
         )
     }
-    val readyContent = (state as? LoadState.Ready)?.value
     LaunchedEffect(completedDownload, readyContent) {
         val current = readyContent ?: return@LaunchedEffect
-        val downloaded = completedDownload?.toReaderContent(activePostId)
+        val downloaded = completedDownload?.toReaderContentByTarget(
+            postId = current.post.id,
+            targetFloor = initialFloor,
+            targetPostIndex = initialPostIndex,
+        )
         val reconciled = reconcileReaderDownloadedContent(
             current = current,
             downloaded = downloaded,
@@ -371,9 +390,9 @@ internal fun ReaderScreen(
     } else {
         null
     }
-    val navigationPage = remember(cachedPage, activePage, activePostId) {
+    val navigationPage = remember(cachedPage, activePage, resolvedPostId) {
         cachedPage?.takeIf { page ->
-            page.pagination.page == activePage && page.posts.any { it.id == activePostId }
+            page.pagination.page == activePage && page.posts.any { it.id == resolvedPostId }
         }
     }
     val navigationPosts = downloadedPosts ?: navigationPage?.posts.orEmpty()
@@ -382,11 +401,11 @@ internal fun ReaderScreen(
     val navigationPageNumber = if (downloadedPosts != null) 1 else activePage
     val navigationHasNextPage = downloadedPosts == null && navigationPage?.pagination?.hasNextPage == true
     val (previousFloorTarget, nextFloorTarget) = remember(
-        navigationPosts, activePostId, navigationPageNumber, navigationHasNextPage, authorFilter,
+        navigationPosts, resolvedPostId, navigationPageNumber, navigationHasNextPage, authorFilter,
     ) {
         fun resolveFloor(forward: Boolean) = resolveAdjacentReaderFloor(
             posts = navigationPosts,
-            currentPostId = activePostId,
+            currentPostId = resolvedPostId,
             currentPage = navigationPageNumber,
             hasNextPage = navigationHasNextPage,
             forward = forward,
@@ -399,7 +418,7 @@ internal fun ReaderScreen(
 
     fun openFloor(post: YamiboPost, page: YamiboThreadPostsPage?) {
         val current = readyContent ?: return
-        if (post.id == activePostId) return
+        if (post.id == resolvedPostId) return
         if (page != null) {
             cachedPage = page
             lastHandledReload = reload
@@ -996,3 +1015,95 @@ internal fun DownloadedThread.toReaderContent(postId: Int): ReaderContent? =
             source = ReaderContentSource.DOWNLOAD,
         )
     }
+
+internal fun DownloadedThread.toReaderContentByTarget(
+    postId: Int,
+    targetFloor: Int = 0,
+    targetPostIndex: Int = 0,
+): ReaderContent? {
+    val post = when {
+        postId > 0 -> findPost(postId)
+        targetFloor > 0 -> selectPostForFloor(snapshot.posts, targetFloor)
+        targetPostIndex > 0 -> snapshot.posts.getOrNull(targetPostIndex - 1) ?: snapshot.posts.lastOrNull()
+        else -> snapshot.posts.firstOrNull()
+    } ?: return null
+    return ReaderContent(
+        thread = snapshot.thread,
+        post = post,
+        localImageUrls = localImageUris,
+        source = ReaderContentSource.DOWNLOAD,
+    )
+}
+
+internal fun selectPostForFloor(posts: List<YamiboPost>, targetFloor: Int): YamiboPost? {
+    if (posts.isEmpty()) return null
+    return posts.firstOrNull { it.number == targetFloor }
+        ?: posts.lastOrNull { it.number <= targetFloor }
+        ?: posts.firstOrNull()
+}
+
+private const val MAX_FLOOR_SEARCH_STEPS = 5
+
+internal suspend fun resolveNetworkReaderTarget(
+    postId: Int,
+    activePage: Int,
+    targetFloor: Int,
+    targetPostIndex: Int,
+    loadPage: suspend (Int) -> YamiboThreadPostsPage,
+    findPostPage: suspend (Int) -> Int?,
+    postNotFoundMessage: String,
+): Pair<YamiboThreadPostsPage, YamiboPost> {
+    if (postId > 0) {
+        var page = loadPage(activePage.coerceAtLeast(1))
+        var post = page.posts.firstOrNull { it.id == postId }
+        if (post == null) {
+            val resolvedPage = findPostPage(postId) ?: error(postNotFoundMessage)
+            page = loadPage(resolvedPage)
+            post = page.posts.firstOrNull { it.id == postId }
+        }
+        return page to (post ?: error(postNotFoundMessage))
+    }
+
+    val firstPage = loadPage(1)
+    if (firstPage.posts.isEmpty()) error(postNotFoundMessage)
+    val pageSize = firstPage.pagination.pageSize.coerceAtLeast(1)
+    val totalPages = firstPage.pagination.totalPages.coerceAtLeast(1)
+
+    if (targetFloor > 0) {
+        val lastFloorOnFirst = firstPage.posts.last().number
+        if (targetFloor <= lastFloorOnFirst || totalPages <= 1) {
+            val post = selectPostForFloor(firstPage.posts, targetFloor) ?: error(postNotFoundMessage)
+            return firstPage to post
+        }
+        var pageNum = (((targetFloor - 1) / pageSize) + 1).coerceIn(1, totalPages)
+        var page = if (pageNum == 1) firstPage else loadPage(pageNum)
+        var steps = 0
+        while (steps < MAX_FLOOR_SEARCH_STEPS && page.posts.isNotEmpty()) {
+            val firstFloor = page.posts.first().number
+            val lastFloor = page.posts.last().number
+            if (targetFloor in firstFloor..lastFloor) break
+            val nextPageNum = when {
+                targetFloor < firstFloor && pageNum > 1 -> pageNum - 1
+                targetFloor > lastFloor && pageNum < totalPages -> pageNum + 1
+                else -> break
+            }
+            pageNum = nextPageNum
+            page = if (pageNum == 1) firstPage else loadPage(pageNum)
+            steps++
+        }
+        val post = selectPostForFloor(page.posts, targetFloor) ?: error(postNotFoundMessage)
+        return page to post
+    }
+
+    val index = targetPostIndex.coerceAtLeast(1)
+    if (index <= firstPage.posts.size || !firstPage.pagination.hasNextPage || totalPages <= 1) {
+        val post = firstPage.posts.getOrNull(index - 1) ?: firstPage.posts.last()
+        return firstPage to post
+    }
+    val targetPage = (((index - 1) / pageSize) + 1).coerceIn(1, totalPages)
+    val page = if (targetPage == 1) firstPage else loadPage(targetPage)
+    if (page.posts.isEmpty()) error(postNotFoundMessage)
+    val offset = (index - 1) - (targetPage - 1) * pageSize
+    val post = page.posts.getOrNull(offset) ?: page.posts.last()
+    return page to post
+}

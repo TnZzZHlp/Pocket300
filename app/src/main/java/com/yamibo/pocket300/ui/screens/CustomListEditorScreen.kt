@@ -53,7 +53,10 @@ import com.yamibo.pocket300.api.YamiboForumIndex
 import com.yamibo.pocket300.api.YamiboThreadSearchType
 import com.yamibo.pocket300.data.BangumiSubjectBinding
 import com.yamibo.pocket300.data.CustomListDatabase
+import com.yamibo.pocket300.data.CustomListQuickReaderMode
 import com.yamibo.pocket300.data.DEFAULT_CUSTOM_LIST_AUTO_REFRESH_INTERVAL_HOURS
+import com.yamibo.pocket300.data.DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX
+import com.yamibo.pocket300.data.DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR
 import com.yamibo.pocket300.data.findDefaultForumForTarget
 import com.yamibo.pocket300.data.normalizeCustomListKeywords
 import com.yamibo.pocket300.data.resolveBangumiDefaultForumTarget
@@ -93,6 +96,9 @@ internal fun CustomListEditorScreen(
     val invalidAutoRefreshIntervalMessage = stringResource(
         R.string.custom_list_auto_refresh_interval_invalid,
     )
+    val invalidQuickReaderPostIndexMessage = stringResource(
+        R.string.bookshelf_quick_reader_post_index_invalid,
+    )
     val saveFailedMessage = stringResource(R.string.custom_list_save_failed)
     var name by rememberSaveable(listId) { mutableStateOf("") }
     var keywordText by rememberSaveable(listId) { mutableStateOf("") }
@@ -107,6 +113,13 @@ internal fun CustomListEditorScreen(
     }
     var autoDownloadNewThreads by rememberSaveable(listId) { mutableStateOf(false) }
     var autoDeleteAfterImageReading by rememberSaveable(listId) { mutableStateOf(false) }
+    var quickReaderPostIndexText by rememberSaveable(listId) {
+        mutableStateOf(DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX.toString())
+    }
+    var quickReaderMode by rememberSaveable(listId) { mutableStateOf(CustomListQuickReaderMode.TEXT) }
+    var quickReaderResumeLastFloor by rememberSaveable(listId) {
+        mutableStateOf(DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR)
+    }
     var excludedCount by rememberSaveable(listId) { mutableIntStateOf(0) }
     var binding by rememberSaveable(listId) { mutableStateOf<BangumiSubjectBinding?>(null) }
     var initialized by rememberSaveable(listId) { mutableStateOf(listId == null) }
@@ -119,6 +132,7 @@ internal fun CustomListEditorScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     val parsedKeywords = remember(keywordText) { normalizeCustomListKeywords(keywordText) }
     val parsedInterval = autoRefreshIntervalHours.trim().toIntOrNull()
+    val parsedQuickReaderPostIndex = quickReaderPostIndexText.trim().toIntOrNull()
 
     LaunchedEffect(listId) {
         if (listId != null && !initialized) {
@@ -136,6 +150,9 @@ internal fun CustomListEditorScreen(
                 autoRefreshIntervalHours = list.autoRefreshIntervalHours.toString()
                 autoDownloadNewThreads = list.autoDownloadNewThreads
                 autoDeleteAfterImageReading = list.autoDeleteAfterImageReading
+                quickReaderPostIndexText = list.quickReaderPostIndex.toString()
+                quickReaderMode = list.quickReaderMode
+                quickReaderResumeLastFloor = list.quickReaderResumeLastFloor
                 excludedCount = list.excludedCount
             }
             initialized = list != null
@@ -403,6 +420,89 @@ internal fun CustomListEditorScreen(
                         }
                     }
 
+                    Card(
+                        shape = MaterialTheme.shapes.medium,
+                        colors = pocketCardColors(),
+                        border = pocketCardBorder(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.bookshelf_quick_reader_section),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    stringResource(R.string.bookshelf_quick_reader_mode),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FilterChip(
+                                        selected = quickReaderMode == CustomListQuickReaderMode.TEXT,
+                                        onClick = { quickReaderMode = CustomListQuickReaderMode.TEXT },
+                                        label = { Text(stringResource(R.string.bookshelf_quick_reader_mode_text)) },
+                                    )
+                                    FilterChip(
+                                        selected = quickReaderMode == CustomListQuickReaderMode.IMAGES,
+                                        onClick = { quickReaderMode = CustomListQuickReaderMode.IMAGES },
+                                        label = { Text(stringResource(R.string.bookshelf_quick_reader_mode_images)) },
+                                    )
+                                }
+                            }
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf(1, 2, 3).forEach { preset ->
+                                    FilterChip(
+                                        selected = parsedQuickReaderPostIndex == preset,
+                                        onClick = { quickReaderPostIndexText = preset.toString() },
+                                        label = {
+                                            Text(
+                                                stringResource(
+                                                    R.string.bookshelf_quick_reader_post_index_preset,
+                                                    preset,
+                                                ),
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = quickReaderPostIndexText,
+                                onValueChange = { quickReaderPostIndexText = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text(stringResource(R.string.bookshelf_quick_reader_post_index)) },
+                                isError = error == invalidQuickReaderPostIndexMessage,
+                                supportingText = {
+                                    Text(stringResource(R.string.bookshelf_quick_reader_post_index_hint))
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                            )
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            )
+                            EditorSwitchTile(
+                                title = stringResource(R.string.bookshelf_quick_reader_resume_last_floor),
+                                subtitle = stringResource(R.string.bookshelf_quick_reader_resume_last_floor_hint),
+                                checked = quickReaderResumeLastFloor,
+                                enabled = true,
+                                onCheckedChange = { quickReaderResumeLastFloor = it },
+                            )
+                        }
+                    }
+
                     error?.let { message ->
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
@@ -423,6 +523,7 @@ internal fun CustomListEditorScreen(
                         onClick = {
                             val keywords = parsedKeywords
                             val intervalHours = parsedInterval
+                            val postIndex = parsedQuickReaderPostIndex
                             when {
                                 name.isBlank() -> error = nameRequiredMessage
                                 keywords.isEmpty() -> error = valuesRequiredMessage
@@ -432,6 +533,9 @@ internal fun CustomListEditorScreen(
                                 }
                                 intervalHours == null || intervalHours <= 0 -> {
                                     error = invalidAutoRefreshIntervalMessage
+                                }
+                                postIndex == null || postIndex <= 0 -> {
+                                    error = invalidQuickReaderPostIndexMessage
                                 }
                                 else -> scope.launch {
                                     saving = true
@@ -443,6 +547,8 @@ internal fun CustomListEditorScreen(
                                     val bangumi = binding
                                     val forumId = searchForumId
                                     val forumName = searchForumName
+                                    val readerMode = quickReaderMode
+                                    val resumeLastFloor = quickReaderResumeLastFloor
                                     runCatching {
                                         withContext(Dispatchers.IO) {
                                             val savedId = database.saveList(
@@ -456,6 +562,9 @@ internal fun CustomListEditorScreen(
                                                 bangumi = bangumi,
                                                 searchForumId = forumId,
                                                 searchForumName = forumName,
+                                                quickReaderPostIndex = postIndex,
+                                                quickReaderMode = readerMode,
+                                                quickReaderResumeLastFloor = resumeLastFloor,
                                             )
                                             coverCache?.maintainSavedCovers(
                                                 activeUrls = database::getActiveBangumiCoverUrls,

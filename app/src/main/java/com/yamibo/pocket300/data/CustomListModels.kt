@@ -9,6 +9,10 @@ import com.yamibo.pocket300.logging.AppLogger
 const val DEFAULT_CUSTOM_LIST_AUTO_REFRESH_INTERVAL_HOURS = 24
 const val DEFAULT_CUSTOM_LIST_AUTO_DOWNLOAD_NEW_THREADS = false
 const val DEFAULT_CUSTOM_LIST_AUTO_DELETE_AFTER_IMAGE_READING = false
+const val DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX = 1
+const val DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR = true
+
+enum class CustomListQuickReaderMode { TEXT, IMAGES }
 
 data class CustomThreadList(
     val id: Long,
@@ -27,6 +31,9 @@ data class CustomThreadList(
     val bangumi: BangumiSubjectBinding? = null,
     val searchForumId: Int? = null,
     val searchForumName: String? = null,
+    val quickReaderPostIndex: Int = DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX,
+    val quickReaderMode: CustomListQuickReaderMode = CustomListQuickReaderMode.TEXT,
+    val quickReaderResumeLastFloor: Boolean = DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR,
 )
 
 data class BangumiSubjectBinding(
@@ -81,6 +88,17 @@ internal fun parseCustomListSearchType(value: String): YamiboThreadSearchType =
             }
             YamiboThreadSearchType.TITLE
         }
+
+internal fun parseCustomListQuickReaderMode(value: String?): CustomListQuickReaderMode {
+    if (value.isNullOrBlank()) return CustomListQuickReaderMode.TEXT
+    return runCatching { CustomListQuickReaderMode.valueOf(value.uppercase()) }
+        .getOrElse { error ->
+            AppLogger.warn("CustomListDatabase", error) {
+                "Invalid saved custom list quick reader mode; using text mode"
+            }
+            CustomListQuickReaderMode.TEXT
+        }
+}
 
 internal fun normalizeCustomListKeywords(value: String): List<String> = value
     .lineSequence()

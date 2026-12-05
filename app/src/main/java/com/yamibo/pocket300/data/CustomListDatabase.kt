@@ -45,7 +45,10 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
                 auto_download_new_threads INTEGER NOT NULL DEFAULT 0,
                 auto_delete_after_image_reading INTEGER NOT NULL DEFAULT 0,
                 search_forum_id INTEGER,
-                search_forum_name TEXT
+                search_forum_name TEXT,
+                quick_reader_post_index INTEGER NOT NULL DEFAULT 1,
+                quick_reader_mode TEXT NOT NULL DEFAULT 'text',
+                quick_reader_resume_last_floor INTEGER NOT NULL DEFAULT 1
             )
             """.trimIndent(),
         )
@@ -115,6 +118,17 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
             database.execSQL("ALTER TABLE custom_lists ADD COLUMN search_forum_id INTEGER")
             database.execSQL("ALTER TABLE custom_lists ADD COLUMN search_forum_name TEXT")
         }
+        if (oldVersion < 8) {
+            database.execSQL(
+                "ALTER TABLE custom_lists ADD COLUMN quick_reader_post_index INTEGER NOT NULL DEFAULT 1",
+            )
+            database.execSQL(
+                "ALTER TABLE custom_lists ADD COLUMN quick_reader_mode TEXT NOT NULL DEFAULT 'text'",
+            )
+            database.execSQL(
+                "ALTER TABLE custom_lists ADD COLUMN quick_reader_resume_last_floor INTEGER NOT NULL DEFAULT 1",
+            )
+        }
     }
 
     fun createList(
@@ -128,10 +142,15 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
             DEFAULT_CUSTOM_LIST_AUTO_DELETE_AFTER_IMAGE_READING,
         searchForumId: Int? = null,
         searchForumName: String? = null,
+        quickReaderPostIndex: Int = DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX,
+        quickReaderMode: CustomListQuickReaderMode = CustomListQuickReaderMode.TEXT,
+        quickReaderResumeLastFloor: Boolean = DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR,
     ): Long = saveList(
         null, name, keywords, searchType, autoRefreshIntervalHours, autoDownloadNewThreads,
         autoDeleteAfterImageReading, bangumi = null, searchForumId = searchForumId,
-        searchForumName = searchForumName, now = now,
+        searchForumName = searchForumName, quickReaderPostIndex = quickReaderPostIndex,
+        quickReaderMode = quickReaderMode, quickReaderResumeLastFloor = quickReaderResumeLastFloor,
+        now = now,
     )
 
     internal fun saveList(
@@ -145,6 +164,9 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         bangumi: BangumiSubjectBinding?,
         searchForumId: Int? = null,
         searchForumName: String? = null,
+        quickReaderPostIndex: Int = DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX,
+        quickReaderMode: CustomListQuickReaderMode = CustomListQuickReaderMode.TEXT,
+        quickReaderResumeLastFloor: Boolean = DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR,
         now: Long = System.currentTimeMillis(),
         requireUnboundBangumiSubject: Boolean = false,
     ): Long = writableDatabase.transaction {
@@ -155,12 +177,14 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
             val values = listValues(
                 name, keywords, searchType, now, autoRefreshIntervalHours, autoDownloadNewThreads,
                 autoDeleteAfterImageReading, searchForumId, searchForumName,
+                quickReaderPostIndex, quickReaderMode, quickReaderResumeLastFloor,
             ).apply { put("created_at", now) }
             insertOrThrow("custom_lists", null, values)
         } else {
             updateList(
                 listId, name, keywords, searchType, now, autoRefreshIntervalHours,
                 autoDownloadNewThreads, autoDeleteAfterImageReading, searchForumId, searchForumName,
+                quickReaderPostIndex, quickReaderMode, quickReaderResumeLastFloor,
             )
             listId
         }
@@ -185,6 +209,9 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
             DEFAULT_CUSTOM_LIST_AUTO_DELETE_AFTER_IMAGE_READING,
         searchForumId: Int? = null,
         searchForumName: String? = null,
+        quickReaderPostIndex: Int = DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX,
+        quickReaderMode: CustomListQuickReaderMode = CustomListQuickReaderMode.TEXT,
+        quickReaderResumeLastFloor: Boolean = DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR,
     ) {
         val existing = getList(id)
         val values = listValues(
@@ -197,6 +224,9 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
             autoDeleteAfterImageReading = autoDeleteAfterImageReading,
             searchForumId = searchForumId,
             searchForumName = searchForumName,
+            quickReaderPostIndex = quickReaderPostIndex,
+            quickReaderMode = quickReaderMode,
+            quickReaderResumeLastFloor = quickReaderResumeLastFloor,
         ).apply {
             if (existing == null ||
                 existing.keywords != keywords ||
@@ -213,6 +243,26 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
             arrayOf(id.toString()),
         )
         AppLogger.info(TAG) { "Updated custom list $id" }
+    }
+
+    fun updateQuickReaderSettings(
+        id: Long,
+        postIndex: Int,
+        mode: CustomListQuickReaderMode,
+        resumeLastFloor: Boolean,
+    ) {
+        require(postIndex > 0) { "quickReaderPostIndex must be a positive integer" }
+        val values = ContentValues().apply {
+            put("quick_reader_post_index", postIndex)
+            put("quick_reader_mode", mode.name.lowercase())
+            put("quick_reader_resume_last_floor", if (resumeLastFloor) 1 else 0)
+        }
+        writableDatabase.update(
+            "custom_lists",
+            values,
+            "id = ?",
+            arrayOf(id.toString()),
+        )
     }
 
     fun deleteList(id: Long) {
@@ -523,9 +573,15 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         autoDeleteAfterImageReading: Boolean,
         searchForumId: Int? = null,
         searchForumName: String? = null,
+        quickReaderPostIndex: Int = DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX,
+        quickReaderMode: CustomListQuickReaderMode = CustomListQuickReaderMode.TEXT,
+        quickReaderResumeLastFloor: Boolean = DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR,
     ) = ContentValues().apply {
         require(autoRefreshIntervalHours > 0) {
             "autoRefreshIntervalHours must be a positive integer"
+        }
+        require(quickReaderPostIndex > 0) {
+            "quickReaderPostIndex must be a positive integer"
         }
         searchForumId?.let {
             require(it > 0) { "searchForumId must be a positive integer" }
@@ -537,6 +593,9 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         put("auto_refresh_interval_hours", autoRefreshIntervalHours)
         put("auto_download_new_threads", autoDownloadNewThreads)
         put("auto_delete_after_image_reading", autoDeleteAfterImageReading)
+        put("quick_reader_post_index", quickReaderPostIndex)
+        put("quick_reader_mode", quickReaderMode.name.lowercase())
+        put("quick_reader_resume_last_floor", if (quickReaderResumeLastFloor) 1 else 0)
         if (searchForumId != null) {
             put("search_forum_id", searchForumId)
             val normalizedForumName = searchForumName?.trim()?.takeIf(String::isNotEmpty)
@@ -604,11 +663,30 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
     private fun android.database.Cursor.toCustomList(): CustomThreadList {
         val searchForumIdIndex = getColumnIndexOrThrow("search_forum_id")
         val searchForumNameIndex = getColumnIndexOrThrow("search_forum_name")
+        val quickReaderPostIndexColumn = getColumnIndexOrThrow("quick_reader_post_index")
+        val quickReaderModeColumn = getColumnIndexOrThrow("quick_reader_mode")
+        val quickReaderResumeColumn = getColumnIndexOrThrow("quick_reader_resume_last_floor")
         val searchForumId = if (isNull(searchForumIdIndex)) null else getInt(searchForumIdIndex).takeIf { it > 0 }
         val searchForumName = if (searchForumId == null || isNull(searchForumNameIndex)) {
             null
         } else {
             getString(searchForumNameIndex)?.takeIf(String::isNotBlank)
+        }
+        val quickReaderPostIndex = if (isNull(quickReaderPostIndexColumn)) {
+            DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX
+        } else {
+            getInt(quickReaderPostIndexColumn).takeIf { it > 0 }
+                ?: DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX
+        }
+        val quickReaderMode = if (isNull(quickReaderModeColumn)) {
+            CustomListQuickReaderMode.TEXT
+        } else {
+            parseCustomListQuickReaderMode(getString(quickReaderModeColumn))
+        }
+        val quickReaderResumeLastFloor = if (isNull(quickReaderResumeColumn)) {
+            DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR
+        } else {
+            getInt(quickReaderResumeColumn) != 0
         }
         return CustomThreadList(
             id = getLong(0),
@@ -628,13 +706,16 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
             bangumi = toBangumiBinding(),
             searchForumId = searchForumId,
             searchForumName = searchForumName,
+            quickReaderPostIndex = quickReaderPostIndex,
+            quickReaderMode = quickReaderMode,
+            quickReaderResumeLastFloor = quickReaderResumeLastFloor,
         )
     }
 
     companion object {
         private const val TAG = "CustomListDatabase"
         private const val DATABASE_NAME = "custom_lists.db"
-        private const val DATABASE_VERSION = 7
+        private const val DATABASE_VERSION = 8
         private val LIST_SELECT = """
             SELECT l.id, l.name, l.keywords, l.search_type, l.created_at, l.updated_at, l.last_synced_at,
                    l.auto_refresh_interval_hours,
@@ -642,6 +723,7 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
                    (SELECT COUNT(*) FROM custom_list_exclusions e WHERE e.list_id = l.id),
                    l.auto_download_new_threads, l.auto_delete_after_image_reading,
                    l.search_forum_id, l.search_forum_name,
+                   l.quick_reader_post_index, l.quick_reader_mode, l.quick_reader_resume_last_floor,
                    b.name AS bangumi_name, b.subject_id, b.subject_type, b.name_cn, b.cover_url,
                    b.summary, b.score, b.rank, b.total_eps, b.total_volumes, b.tags_json, b.aliases_json,
                    b.collection_type, b.ep_status, b.vol_status, b.user_rate, b.metadata_updated_at,

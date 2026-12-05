@@ -313,6 +313,13 @@ fun Pocket300App() {
                     onEdit = { navController.navigate("custom-list/$listId/edit") },
                     onOpenSettings = { navController.navigate("settings") },
                     onThread = { openThread(it.threadId, "thread/${it.threadId}") },
+                    onQuickReader = { thread, targetFloor, targetPostIndex, mode ->
+                        readerContent = null
+                        navController.navigate(
+                            "reader/${thread.threadId}/0/1?offline=false" +
+                                "&postIndex=$targetPostIndex&floor=$targetFloor&mode=${mode.name}",
+                        )
+                    },
                 )
             }
             composable(
@@ -482,7 +489,8 @@ fun Pocket300App() {
                 )
             }
             composable(
-                route = "reader/{threadId}/{postId}/{page}?offline={offline}",
+                route = "reader/{threadId}/{postId}/{page}?offline={offline}" +
+                    "&postIndex={postIndex}&floor={floor}&mode={mode}",
                 arguments = listOf(
                     navArgument("threadId") { type = NavType.IntType },
                     navArgument("postId") { type = NavType.IntType },
@@ -491,15 +499,32 @@ fun Pocket300App() {
                         type = NavType.BoolType
                         defaultValue = false
                     },
+                    navArgument("postIndex") {
+                        type = NavType.IntType
+                        defaultValue = 0
+                    },
+                    navArgument("floor") {
+                        type = NavType.IntType
+                        defaultValue = 0
+                    },
+                    navArgument("mode") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
                 ),
             ) { backStack ->
                 val offlineOnly = backStack.arguments?.getBoolean("offline") ?: false
+                val modeArg = backStack.arguments?.getString("mode").orEmpty()
+                val initialMode = ReaderMode.entries.firstOrNull { it.name.equals(modeArg, ignoreCase = true) }
                 ReaderScreen(
                     threadId = backStack.arguments?.getInt("threadId") ?: return@composable,
                     postId = backStack.arguments?.getInt("postId") ?: return@composable,
                     initialPage = backStack.arguments?.getInt("page") ?: 1,
                     initialContent = readerContent,
                     offlineOnly = offlineOnly,
+                    initialPostIndex = backStack.arguments?.getInt("postIndex") ?: 0,
+                    initialFloor = backStack.arguments?.getInt("floor") ?: 0,
+                    initialMode = initialMode,
                     onBack = navController::navigateUp,
                     onForum = { navController.navigate("forum/$it") },
                     onThread = {
