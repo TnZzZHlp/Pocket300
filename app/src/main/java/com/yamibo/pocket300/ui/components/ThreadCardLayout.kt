@@ -93,6 +93,7 @@ internal fun ThreadCardContent(
     readingFloor: Int? = lastReadFloor(threadId, LocalReadingHistory.current),
     resolveMissingAuthor: Boolean = false,
     headerTrailing: (@Composable () -> Unit)? = null,
+    footerTrailing: (@Composable () -> Unit)? = null,
 ) {
     val resolvedAuthor = rememberThreadAuthor(threadId, author, resolveMissingAuthor)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -179,19 +180,27 @@ internal fun ThreadCardContent(
         supporting?.takeIf(String::isNotBlank)?.let {
             Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        FlowRow(
+        Row(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            replyCount?.let {
-                ThreadMetric(Icons.AutoMirrored.Rounded.Comment, it, stringResource(R.string.thread_card_replies, it))
+            FlowRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                replyCount?.let {
+                    ThreadMetric(Icons.AutoMirrored.Rounded.Comment, it, stringResource(R.string.thread_card_replies, it))
+                }
+                viewCount?.let {
+                    ThreadMetric(Icons.Rounded.Visibility, it, stringResource(R.string.thread_card_views, it))
+                }
+                ThreadDownloadedIndicator(threadId)
+                readingFloor?.let { LastReadPosition(it) }
             }
-            viewCount?.let {
-                ThreadMetric(Icons.Rounded.Visibility, it, stringResource(R.string.thread_card_views, it))
-            }
-            ThreadDownloadedIndicator(threadId)
-            readingFloor?.let { LastReadPosition(it) }
+            footerTrailing?.invoke()
         }
     }
 }

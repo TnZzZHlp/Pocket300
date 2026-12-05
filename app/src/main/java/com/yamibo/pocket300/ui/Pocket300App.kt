@@ -317,7 +317,7 @@ fun Pocket300App() {
                         readerContent = null
                         navController.navigate(
                             "reader/${thread.threadId}/0/1?offline=false" +
-                                "&postIndex=$targetPostIndex&floor=$targetFloor&mode=${mode.name}",
+                                "&postIndex=$targetPostIndex&floor=$targetFloor&mode=${mode.name}&listId=$listId",
                         )
                     },
                 )
@@ -490,7 +490,7 @@ fun Pocket300App() {
             }
             composable(
                 route = "reader/{threadId}/{postId}/{page}?offline={offline}" +
-                    "&postIndex={postIndex}&floor={floor}&mode={mode}",
+                    "&postIndex={postIndex}&floor={floor}&mode={mode}&listId={listId}",
                 arguments = listOf(
                     navArgument("threadId") { type = NavType.IntType },
                     navArgument("postId") { type = NavType.IntType },
@@ -511,6 +511,10 @@ fun Pocket300App() {
                         type = NavType.StringType
                         defaultValue = ""
                     },
+                    navArgument("listId") {
+                        type = NavType.LongType
+                        defaultValue = -1L
+                    },
                 ),
             ) { backStack ->
                 val offlineOnly = backStack.arguments?.getBoolean("offline") ?: false
@@ -525,6 +529,7 @@ fun Pocket300App() {
                     initialPostIndex = backStack.arguments?.getInt("postIndex") ?: 0,
                     initialFloor = backStack.arguments?.getInt("floor") ?: 0,
                     initialMode = initialMode,
+                    bookshelfListId = backStack.arguments?.getLong("listId") ?: -1L,
                     onBack = navController::navigateUp,
                     onForum = { navController.navigate("forum/$it") },
                     onThread = {

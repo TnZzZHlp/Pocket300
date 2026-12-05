@@ -42,6 +42,9 @@ internal fun ReaderFloorBar(
     onPrevious: (() -> Unit)?,
     onNext: (() -> Unit)?,
     onContents: (() -> Unit)?,
+    previousLabel: String = stringResource(R.string.reader_previous_floor),
+    nextLabel: String = stringResource(R.string.reader_next_floor),
+    contentsDescription: String = stringResource(R.string.reader_floor_contents),
 ) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp),
@@ -54,13 +57,13 @@ internal fun ReaderFloorBar(
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
         ) {
             Icon(Icons.Rounded.ChevronLeft, contentDescription = null, Modifier.size(18.dp))
-            Text(stringResource(R.string.reader_previous_floor))
+            Text(previousLabel)
         }
         IconButton(enabled = !switchingFloor && onContents != null, onClick = { onContents?.invoke() }) {
             if (switchingFloor) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             } else {
-                Icon(Icons.AutoMirrored.Rounded.List, stringResource(R.string.reader_floor_contents))
+                Icon(Icons.AutoMirrored.Rounded.List, contentsDescription)
             }
         }
         TextButton(
@@ -68,7 +71,7 @@ internal fun ReaderFloorBar(
             onClick = { onNext?.invoke() },
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
         ) {
-            Text(stringResource(R.string.reader_next_floor))
+            Text(nextLabel)
             Icon(Icons.Rounded.ChevronRight, contentDescription = null, Modifier.size(18.dp))
         }
     }

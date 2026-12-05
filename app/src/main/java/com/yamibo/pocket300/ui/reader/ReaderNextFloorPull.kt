@@ -37,6 +37,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
@@ -176,6 +177,13 @@ internal fun rememberReaderNextFloorPullController(
     )
 }
 
+internal data class ReaderNextFooterLabels(
+    val pull: String,
+    val release: String,
+    val loading: String,
+    val last: String,
+)
+
 @Composable
 internal fun ReaderNextFloorFooter(
     hasNextFloor: Boolean,
@@ -184,6 +192,7 @@ internal fun ReaderNextFloorFooter(
     pullState: ReaderNextFloorPullState,
     onLoadNextFloor: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    labels: ReaderNextFooterLabels? = null,
 ) {
     val arrowRotation by animateFloatAsState(
         targetValue = if (pullState.readyToTrigger) 180f else 0f,
@@ -240,7 +249,7 @@ internal fun ReaderNextFloorFooter(
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            text = stringResource(R.string.reader_loading_next_floor),
+                            text = labels?.loading ?: stringResource(R.string.reader_loading_next_floor),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -256,6 +265,7 @@ internal fun ReaderNextFloorFooter(
                                 .graphicsLayer { rotationZ = arrowRotation },
                         )
                         val label = when {
+                            labels != null -> if (pullState.readyToTrigger) labels.release else labels.pull
                             pullState.readyToTrigger && nextFloorNumber != null -> stringResource(
                                 R.string.reader_release_next_floor_numbered,
                                 nextFloorNumber,
@@ -269,6 +279,8 @@ internal fun ReaderNextFloorFooter(
                         }
                         Text(
                             text = label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelLarge,
                             color = contentColor,
                         )
@@ -276,7 +288,7 @@ internal fun ReaderNextFloorFooter(
 
                     else -> {
                         Text(
-                            text = stringResource(R.string.reader_last_floor),
+                            text = labels?.last ?: stringResource(R.string.reader_last_floor),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

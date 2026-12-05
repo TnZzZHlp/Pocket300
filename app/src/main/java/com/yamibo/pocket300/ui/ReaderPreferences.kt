@@ -68,7 +68,7 @@ internal data class ReaderPreferences(
     val paragraphSpacingDp: Float = 16f,
     val tapNavigation: Boolean = false,
     val keepScreenOn: Boolean = false,
-    val opOnly: Boolean = false,
+    val opOnly: Boolean = true,
 ) {
     fun normalized() = copy(
         fontSizeSp = fontSizeSp.coerceInOrDefault(14f..26f, 18f),
@@ -91,7 +91,7 @@ internal class ReaderPreferencesStore(context: Context) {
         paragraphSpacingDp = preferences.getFloat("paragraph_spacing_dp", 16f),
         tapNavigation = preferences.getBoolean("tap_navigation", false),
         keepScreenOn = preferences.getBoolean("keep_screen_on", false),
-        opOnly = preferences.getBoolean("op_only", false),
+        opOnly = preferences.getBoolean("op_only_v2", true),
         tone = enumPreference("tone", ReaderTone.SYSTEM),
         font = enumPreference("font", ReaderFont.SYSTEM_SANS),
         fontWeight = enumPreference("font_weight", ReaderFontWeight.REGULAR),
@@ -110,7 +110,7 @@ internal class ReaderPreferencesStore(context: Context) {
             putFloat("paragraph_spacing_dp", value.paragraphSpacingDp)
             putBoolean("tap_navigation", value.tapNavigation)
             putBoolean("keep_screen_on", value.keepScreenOn)
-            putBoolean("op_only", value.opOnly)
+            putBoolean("op_only_v2", value.opOnly)
         }
     }
 
