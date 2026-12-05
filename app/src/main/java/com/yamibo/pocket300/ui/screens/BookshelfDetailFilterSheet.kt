@@ -44,6 +44,7 @@ import com.yamibo.pocket300.R
 import com.yamibo.pocket300.data.CustomListQuickReaderMode
 import com.yamibo.pocket300.data.CustomListQuickReaderNavigation
 import com.yamibo.pocket300.data.CustomThreadList
+import com.yamibo.pocket300.data.resolveEffectiveQuickReaderMode
 import com.yamibo.pocket300.data.resolveEffectiveQuickReaderNavigation
 
 internal fun hasNonDefaultBookshelfDetailFilterOrSort(
@@ -175,26 +176,11 @@ internal fun BookshelfDetailFilterSheet(
                             .padding(horizontal = 24.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text(
-                            stringResource(R.string.bookshelf_quick_reader_mode),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
+                        QuickReaderModePicker(
+                            mode = quickReaderMode,
+                            effectiveMode = resolveEffectiveQuickReaderMode(list),
+                            onModeChange = { updateQuickReader(mode = it) },
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            FilterChip(
-                                selected = quickReaderMode == CustomListQuickReaderMode.TEXT,
-                                onClick = { updateQuickReader(mode = CustomListQuickReaderMode.TEXT) },
-                                label = { Text(stringResource(R.string.bookshelf_quick_reader_mode_text)) },
-                            )
-                            FilterChip(
-                                selected = quickReaderMode == CustomListQuickReaderMode.IMAGES,
-                                onClick = { updateQuickReader(mode = CustomListQuickReaderMode.IMAGES) },
-                                label = { Text(stringResource(R.string.bookshelf_quick_reader_mode_images)) },
-                            )
-                        }
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 

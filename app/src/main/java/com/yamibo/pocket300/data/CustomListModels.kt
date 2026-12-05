@@ -12,7 +12,7 @@ const val DEFAULT_CUSTOM_LIST_AUTO_DELETE_AFTER_IMAGE_READING = false
 const val DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX = 1
 const val DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR = true
 
-enum class CustomListQuickReaderMode { TEXT, IMAGES }
+enum class CustomListQuickReaderMode { AUTO, TEXT, IMAGES }
 
 enum class CustomListQuickReaderNavigation { AUTO, THREAD, FLOOR }
 
@@ -34,7 +34,7 @@ data class CustomThreadList(
     val searchForumId: Int? = null,
     val searchForumName: String? = null,
     val quickReaderPostIndex: Int = DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX,
-    val quickReaderMode: CustomListQuickReaderMode = CustomListQuickReaderMode.TEXT,
+    val quickReaderMode: CustomListQuickReaderMode = CustomListQuickReaderMode.AUTO,
     val quickReaderResumeLastFloor: Boolean = DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR,
     val quickReaderNavigation: CustomListQuickReaderNavigation = CustomListQuickReaderNavigation.AUTO,
 )
@@ -93,19 +93,55 @@ internal fun parseCustomListSearchType(value: String): YamiboThreadSearchType =
         }
 
 internal fun parseCustomListQuickReaderMode(value: String?): CustomListQuickReaderMode {
-    if (value.isNullOrBlank()) return CustomListQuickReaderMode.TEXT
+    if (value.isNullOrBlank()) return CustomListQuickReaderMode.AUTO
     return runCatching { CustomListQuickReaderMode.valueOf(value.uppercase()) }
         .getOrElse { error ->
             AppLogger.warn("CustomListDatabase", error) {
-                "Invalid saved custom list quick reader mode; using text mode"
+                "Invalid saved custom list quick reader mode; using auto mode"
             }
-            CustomListQuickReaderMode.TEXT
+            CustomListQuickReaderMode.AUTO
         }
 }
 
 internal fun parseCustomListQuickReaderNavigation(value: String?): CustomListQuickReaderNavigation =
     CustomListQuickReaderNavigation.entries.firstOrNull { it.name.equals(value, ignoreCase = true) }
         ?: CustomListQuickReaderNavigation.AUTO
+
+internal fun resolveEffectiveQuickReaderMode(list: CustomThreadList): CustomListQuickReaderMode =
+    resolveEffectiveQuickReaderMode(
+        mode = list.quickReaderMode,
+        bangumiTags = list.bangumi?.tags,
+        searchForumName = list.searchForumName,
+        navigation = list.quickReaderNavigation,
+    )
+
+internal fun resolveEffectiveQuickReaderMode(
+    mode: CustomListQuickReaderMode,
+    bangumiTags: List<String>?,
+    searchForumName: String?,
+    navigation: CustomListQuickReaderNavigation = CustomListQuickReaderNavigation.AUTO,
+): CustomListQuickReaderMode {
+    if (mode != CustomListQuickReaderMode.AUTO) return mode
+    when (bangumiTags?.let(::resolveBangumiDefaultForumTarget)) {
+        BangumiDefaultForumTarget.MANGA -> return CustomListQuickReaderMode.IMAGES
+        BangumiDefaultForumTarget.NOVEL -> return CustomListQuickReaderMode.TEXT
+        null -> Unit
+    }
+    if (!searchForumName.isNullOrBlank()) {
+        if (searchForumName.contains("贴图") || searchForumName.contains("貼圖")) {
+            return CustomListQuickReaderMode.IMAGES
+        }
+        if (searchForumName.contains("文学") || searchForumName.contains("文學")) {
+            return CustomListQuickReaderMode.TEXT
+        }
+    }
+    return when (navigation) {
+        CustomListQuickReaderNavigation.THREAD -> CustomListQuickReaderMode.IMAGES
+        CustomListQuickReaderNavigation.FLOOR,
+        CustomListQuickReaderNavigation.AUTO,
+        -> CustomListQuickReaderMode.TEXT
+    }
+}
 
 internal fun resolveEffectiveQuickReaderNavigation(list: CustomThreadList): CustomListQuickReaderNavigation =
     resolveEffectiveQuickReaderNavigation(
@@ -137,7 +173,9 @@ internal fun resolveEffectiveQuickReaderNavigation(
     }
     return when (mode) {
         CustomListQuickReaderMode.IMAGES -> CustomListQuickReaderNavigation.THREAD
-        CustomListQuickReaderMode.TEXT -> CustomListQuickReaderNavigation.FLOOR
+        CustomListQuickReaderMode.TEXT,
+        CustomListQuickReaderMode.AUTO,
+        -> CustomListQuickReaderNavigation.FLOOR
     }
 }
 

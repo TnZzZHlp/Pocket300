@@ -17,6 +17,7 @@ import com.yamibo.pocket300.R
 import com.yamibo.pocket300.data.CustomListQuickReaderMode
 import com.yamibo.pocket300.data.CustomListQuickReaderNavigation
 import com.yamibo.pocket300.data.CustomThreadList
+import com.yamibo.pocket300.data.resolveEffectiveQuickReaderMode
 import com.yamibo.pocket300.ui.ReaderMode
 
 internal data class QuickReaderTarget(
@@ -29,9 +30,11 @@ internal fun resolveQuickReaderTarget(
     list: CustomThreadList,
     lastReadFloor: Int?,
 ): QuickReaderTarget {
-    val mode = when (list.quickReaderMode) {
-        CustomListQuickReaderMode.TEXT -> ReaderMode.TEXT
+    val mode = when (resolveEffectiveQuickReaderMode(list)) {
         CustomListQuickReaderMode.IMAGES -> ReaderMode.IMAGES
+        CustomListQuickReaderMode.TEXT,
+        CustomListQuickReaderMode.AUTO,
+        -> ReaderMode.TEXT
     }
     val resumeFloor = lastReadFloor?.takeIf { list.quickReaderResumeLastFloor && it > 0 }
     return if (resumeFloor != null) {
@@ -42,6 +45,52 @@ internal fun resolveQuickReaderTarget(
             targetPostIndex = list.quickReaderPostIndex.coerceAtLeast(1),
             mode = mode,
         )
+    }
+}
+
+@StringRes
+internal fun CustomListQuickReaderMode.labelResource(): Int = when (this) {
+    CustomListQuickReaderMode.AUTO -> R.string.bookshelf_quick_reader_mode_auto
+    CustomListQuickReaderMode.TEXT -> R.string.bookshelf_quick_reader_mode_text
+    CustomListQuickReaderMode.IMAGES -> R.string.bookshelf_quick_reader_mode_images
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun QuickReaderModePicker(
+    mode: CustomListQuickReaderMode,
+    effectiveMode: CustomListQuickReaderMode,
+    onModeChange: (CustomListQuickReaderMode) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            stringResource(R.string.bookshelf_quick_reader_mode),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CustomListQuickReaderMode.entries.forEach { option ->
+                FilterChip(
+                    selected = mode == option,
+                    onClick = { onModeChange(option) },
+                    label = { Text(stringResource(option.labelResource())) },
+                )
+            }
+        }
+        if (mode == CustomListQuickReaderMode.AUTO) {
+            Text(
+                stringResource(
+                    R.string.bookshelf_quick_reader_navigation_auto_hint,
+                    stringResource(effectiveMode.labelResource()),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
