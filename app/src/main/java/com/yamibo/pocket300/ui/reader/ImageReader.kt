@@ -78,6 +78,7 @@ internal fun ImageReader(
     switchingFloor: Boolean = false,
     floorNavigationReady: Boolean = false,
     onLoadNextFloor: (() -> Unit)? = null,
+    nextFooterLabels: ReaderNextFooterLabels? = null,
 ) {
     if (images.isEmpty()) return
 
@@ -100,6 +101,7 @@ internal fun ImageReader(
                         switchingFloor = switchingFloor,
                         floorNavigationReady = floorNavigationReady,
                         onLoadNextFloor = onLoadNextFloor,
+                        nextFooterLabels = nextFooterLabels,
                     )
                 } else {
                     PagedImageReader(
@@ -294,6 +296,7 @@ private fun WebtoonImageReader(
     switchingFloor: Boolean,
     floorNavigationReady: Boolean,
     onLoadNextFloor: (() -> Unit)?,
+    nextFooterLabels: ReaderNextFooterLabels?,
 ) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = currentPage)
     val zoom = remember { ReaderZoom() }
@@ -375,6 +378,7 @@ private fun WebtoonImageReader(
                         switchingFloor = switchingFloor,
                         pullState = pullController.pullState,
                         onLoadNextFloor = onLoadNextFloor,
+                        labels = nextFooterLabels,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
                     )
                 }

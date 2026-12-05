@@ -54,6 +54,7 @@ import com.yamibo.pocket300.ui.ReaderPreferences
 import com.yamibo.pocket300.ui.rememberReaderFontFamily
 import com.yamibo.pocket300.ui.components.PostAuthorAvatar
 import com.yamibo.pocket300.ui.reader.ReaderNextFloorFooter
+import com.yamibo.pocket300.ui.reader.ReaderNextFooterLabels
 import com.yamibo.pocket300.ui.reader.TextReaderTapAction
 import com.yamibo.pocket300.ui.reader.rememberReaderNextFloorPullController
 import com.yamibo.pocket300.ui.reader.textReaderTapAction
@@ -79,6 +80,7 @@ internal fun ReaderTextContent(
     switchingFloor: Boolean = false,
     floorNavigationReady: Boolean = false,
     onLoadNextFloor: (() -> Unit)? = null,
+    nextFooterLabels: ReaderNextFooterLabels? = null,
 ) {
     PersistTextPosition(progressStore, content.thread.id, content.post.id, scrollState)
     val scope = rememberCoroutineScope()
@@ -242,6 +244,7 @@ internal fun ReaderTextContent(
                     switchingFloor = switchingFloor,
                     pullState = pullController.pullState,
                     onLoadNextFloor = onLoadNextFloor,
+                    labels = nextFooterLabels,
                 )
             }
         }

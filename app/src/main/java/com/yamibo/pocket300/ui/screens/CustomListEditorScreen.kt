@@ -54,12 +54,14 @@ import com.yamibo.pocket300.api.YamiboThreadSearchType
 import com.yamibo.pocket300.data.BangumiSubjectBinding
 import com.yamibo.pocket300.data.CustomListDatabase
 import com.yamibo.pocket300.data.CustomListQuickReaderMode
+import com.yamibo.pocket300.data.CustomListQuickReaderNavigation
 import com.yamibo.pocket300.data.DEFAULT_CUSTOM_LIST_AUTO_REFRESH_INTERVAL_HOURS
 import com.yamibo.pocket300.data.DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX
 import com.yamibo.pocket300.data.DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR
 import com.yamibo.pocket300.data.findDefaultForumForTarget
 import com.yamibo.pocket300.data.normalizeCustomListKeywords
 import com.yamibo.pocket300.data.resolveBangumiDefaultForumTarget
+import com.yamibo.pocket300.data.resolveEffectiveQuickReaderNavigation
 import com.yamibo.pocket300.logging.AppLogger
 import com.yamibo.pocket300.ui.Loading
 import com.yamibo.pocket300.ui.ScreenScaffold
@@ -117,6 +119,7 @@ internal fun CustomListEditorScreen(
         mutableStateOf(DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX.toString())
     }
     var quickReaderMode by rememberSaveable(listId) { mutableStateOf(CustomListQuickReaderMode.TEXT) }
+    var quickReaderNavigation by rememberSaveable(listId) { mutableStateOf(CustomListQuickReaderNavigation.AUTO) }
     var quickReaderResumeLastFloor by rememberSaveable(listId) {
         mutableStateOf(DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR)
     }
@@ -152,6 +155,7 @@ internal fun CustomListEditorScreen(
                 autoDeleteAfterImageReading = list.autoDeleteAfterImageReading
                 quickReaderPostIndexText = list.quickReaderPostIndex.toString()
                 quickReaderMode = list.quickReaderMode
+                quickReaderNavigation = list.quickReaderNavigation
                 quickReaderResumeLastFloor = list.quickReaderResumeLastFloor
                 excludedCount = list.excludedCount
             }
@@ -458,6 +462,16 @@ internal fun CustomListEditorScreen(
                                     )
                                 }
                             }
+                            QuickReaderNavigationPicker(
+                                navigation = quickReaderNavigation,
+                                effectiveNavigation = resolveEffectiveQuickReaderNavigation(
+                                    navigation = quickReaderNavigation,
+                                    bangumiTags = binding?.tags,
+                                    searchForumName = searchForumName,
+                                    mode = quickReaderMode,
+                                ),
+                                onNavigationChange = { quickReaderNavigation = it },
+                            )
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -548,6 +562,7 @@ internal fun CustomListEditorScreen(
                                     val forumId = searchForumId
                                     val forumName = searchForumName
                                     val readerMode = quickReaderMode
+                                    val readerNavigation = quickReaderNavigation
                                     val resumeLastFloor = quickReaderResumeLastFloor
                                     runCatching {
                                         withContext(Dispatchers.IO) {
@@ -564,6 +579,7 @@ internal fun CustomListEditorScreen(
                                                 searchForumName = forumName,
                                                 quickReaderPostIndex = postIndex,
                                                 quickReaderMode = readerMode,
+                                                quickReaderNavigation = readerNavigation,
                                                 quickReaderResumeLastFloor = resumeLastFloor,
                                             )
                                             coverCache?.maintainSavedCovers(

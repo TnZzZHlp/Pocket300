@@ -2,6 +2,7 @@ package com.yamibo.pocket300.ui.screens
 
 import com.yamibo.pocket300.api.YamiboThreadSearchType
 import com.yamibo.pocket300.data.CustomListQuickReaderMode
+import com.yamibo.pocket300.data.CustomListQuickReaderNavigation
 import com.yamibo.pocket300.data.CustomThreadList
 import com.yamibo.pocket300.ui.ReaderMode
 import org.junit.Assert.assertEquals
@@ -61,6 +62,20 @@ class BookshelfDetailFilterSheetTest {
         assertEquals(
             QuickReaderTarget(targetFloor = 0, targetPostIndex = 2, mode = ReaderMode.IMAGES),
             resolveQuickReaderTarget(list = resumeDisabledList, lastReadFloor = 15),
+        )
+    }
+
+    @Test
+    fun selectingThreadNavigationDoesNotOverrideTheConfiguredStartingPostOrView() {
+        val list = sampleList(
+            quickReaderPostIndex = 3,
+            quickReaderMode = CustomListQuickReaderMode.TEXT,
+            quickReaderResumeLastFloor = true,
+        ).copy(quickReaderNavigation = CustomListQuickReaderNavigation.THREAD)
+
+        assertEquals(
+            QuickReaderTarget(targetFloor = 0, targetPostIndex = 3, mode = ReaderMode.TEXT),
+            resolveQuickReaderTarget(list = list, lastReadFloor = 0),
         )
     }
 

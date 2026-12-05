@@ -53,6 +53,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +77,7 @@ import com.yamibo.pocket300.api.YamiboPost
 import com.yamibo.pocket300.api.YamiboThreadDetails
 import com.yamibo.pocket300.api.YamiboThreadPostsPage
 import com.yamibo.pocket300.data.CustomListDatabase
+import com.yamibo.pocket300.data.CustomListThread
 import com.yamibo.pocket300.data.ReaderProgressStore
 import com.yamibo.pocket300.data.ReadingHistoryDatabase
 import com.yamibo.pocket300.data.download.DownloadedThread
@@ -100,6 +103,7 @@ import com.yamibo.pocket300.ui.reader.ImageReaderPageRequest
 import com.yamibo.pocket300.ui.reader.ImageReaderPreferences
 import com.yamibo.pocket300.ui.reader.ImageReaderPreferencesStore
 import com.yamibo.pocket300.ui.reader.ImageReaderSettingsSheet
+import com.yamibo.pocket300.ui.reader.ReaderNextFooterLabels
 import com.yamibo.pocket300.ui.resolvePostImageSource
 import com.yamibo.pocket300.ui.resolvePostLink
 import kotlinx.coroutines.CancellationException
@@ -149,6 +153,7 @@ internal fun ReaderScreen(
     initialPostIndex: Int = 0,
     initialFloor: Int = 0,
     initialMode: ReaderMode? = null,
+    bookshelfListId: Long = -1L,
     onBack: () -> Unit,
     onForum: (Int) -> Unit,
     onThread: (PostLinkTarget.Thread) -> Unit,
@@ -158,15 +163,25 @@ internal fun ReaderScreen(
     val historyDatabase = remember(context) { ReadingHistoryDatabase.getInstance(context) }
     val downloadRepository = remember(context) { ThreadDownloadManager.getInstance(context) }
     val downloadStatuses by downloadRepository.statuses.collectAsState()
-    val downloadKey = remember(threadId) { ThreadDownloadKey(threadId) }
+    var activeThreadId by rememberSaveable(threadId, postId, bookshelfListId) { mutableIntStateOf(threadId) }
+    var activeTargetFloor by rememberSaveable(threadId, postId, bookshelfListId, initialFloor) {
+        mutableIntStateOf(initialFloor)
+    }
+    var activeTargetPostIndex by rememberSaveable(threadId, postId, bookshelfListId, initialPostIndex) {
+        mutableIntStateOf(initialPostIndex)
+    }
+    val currentThreadId = activeThreadId
+    val targetFloor = activeTargetFloor
+    val targetPostIndex = activeTargetPostIndex
+    val downloadKey = remember(currentThreadId) { ThreadDownloadKey(currentThreadId) }
     val downloadStatus = downloadStatuses[downloadKey]
     val preferencesStore = remember(context) { ReaderPreferencesStore(context) }
     val imagePreferencesStore = remember(context) { ImageReaderPreferencesStore(context) }
     val progressStore = remember(context) { ReaderProgressStore(context) }
     var preferences by remember { mutableStateOf(preferencesStore.load()) }
     var imagePreferences by remember { mutableStateOf(imagePreferencesStore.load()) }
-    var activePostId by remember(threadId, postId) { mutableIntStateOf(postId) }
-    var activePage by remember(threadId, postId, initialPage) {
+    var activePostId by rememberSaveable(threadId, postId, bookshelfListId) { mutableIntStateOf(postId) }
+    var activePage by rememberSaveable(threadId, postId, bookshelfListId, initialPage) {
         mutableIntStateOf(initialPage.coerceAtLeast(1))
     }
     val openingContent = initialContent?.takeIf {
@@ -175,43 +190,45 @@ internal fun ReaderScreen(
     var activeInitialContent by remember(threadId, postId, openingContent) {
         mutableStateOf(openingContent)
     }
-    var cachedPage by remember(threadId) { mutableStateOf<YamiboThreadPostsPage?>(null) }
-    var switchingFloor by remember(threadId) { mutableStateOf(false) }
-    var reload by remember(threadId, postId, initialFloor, initialPostIndex) { mutableIntStateOf(0) }
-    var lastHandledReload by remember(threadId, postId, initialFloor, initialPostIndex) { mutableIntStateOf(-1) }
+    val requestedPostId = activePostId
+    var cachedPage by remember(currentThreadId) { mutableStateOf<YamiboThreadPostsPage?>(null) }
+    var switchingFloor by remember(currentThreadId) { mutableStateOf(false) }
+    var reload by remember(currentThreadId, targetFloor, targetPostIndex) { mutableIntStateOf(0) }
+    var lastHandledReload by remember(currentThreadId, targetFloor, targetPostIndex) { mutableIntStateOf(-1) }
     val reusableContent = activeInitialContent?.takeUnless {
-        activePostId <= 0 || needsReaderContentLoad(it.thread.id, it.post.id, threadId, activePostId)
+        requestedPostId <= 0 || needsReaderContentLoad(it.thread.id, it.post.id, currentThreadId, requestedPostId)
     }
     var state: LoadState<ReaderContent> by remember(
-        threadId,
-        activePostId,
-        initialFloor,
-        initialPostIndex,
+        currentThreadId,
+        requestedPostId,
+        targetFloor,
+        targetPostIndex,
         offlineOnly,
     ) {
         mutableStateOf(reusableContent?.let { LoadState.Ready(it) } ?: LoadState.Loading)
     }
     val readyContent = (state as? LoadState.Ready)?.value
-    val resolvedPostId = readyContent?.post?.id ?: activePostId
-    var completedDownload by remember(threadId) {
+    val resolvedPostId = readyContent?.post?.id ?: requestedPostId
+    var completedDownload by remember(currentThreadId) {
         mutableStateOf<DownloadedThread?>(null)
     }
     var controlsVisible by remember { mutableStateOf(true) }
     var settingsVisible by remember { mutableStateOf(false) }
     var imageSettingsVisible by remember { mutableStateOf(false) }
-    var floorContentsVisible by remember { mutableStateOf(false) }
-    var deleteDownloadVisible by remember { mutableStateOf(false) }
-    var autoDeleteAttempted by remember(threadId) { mutableStateOf(false) }
-    var imageReadingCompleted by remember(threadId, resolvedPostId) { mutableStateOf(false) }
-    var readerMode by remember(threadId, postId, initialFloor, initialPostIndex, initialMode) {
+    var threadContentsVisible by remember(currentThreadId) { mutableStateOf(false) }
+    var floorContentsVisible by remember(currentThreadId) { mutableStateOf(false) }
+    var deleteDownloadVisible by remember(currentThreadId) { mutableStateOf(false) }
+    var autoDeleteAttempted by remember(currentThreadId) { mutableStateOf(false) }
+    var imageReadingCompleted by remember(currentThreadId, resolvedPostId) { mutableStateOf(false) }
+    var readerMode by rememberSaveable(threadId, postId, bookshelfListId, initialMode) {
         mutableStateOf(openingContent?.initialMode ?: initialMode ?: preferencesStore.loadMode())
     }
-    var selectedImageIndex by remember(threadId, resolvedPostId) { mutableStateOf<Int?>(null) }
-    var imagePageRequest by remember(threadId, resolvedPostId) { mutableStateOf<ImageReaderPageRequest?>(null) }
-    val savedImageIndex = remember(threadId, resolvedPostId) {
-        if (resolvedPostId > 0) progressStore.load(threadId, resolvedPostId).imageIndex else 0
+    var selectedImageIndex by remember(currentThreadId, resolvedPostId) { mutableStateOf<Int?>(null) }
+    var imagePageRequest by remember(currentThreadId, resolvedPostId) { mutableStateOf<ImageReaderPageRequest?>(null) }
+    val savedImageIndex = remember(currentThreadId, resolvedPostId) {
+        if (resolvedPostId > 0) progressStore.load(currentThreadId, resolvedPostId).imageIndex else 0
     }
-    val scrollState = key(threadId, resolvedPostId) { rememberScrollState() }
+    val scrollState = key(currentThreadId, resolvedPostId) { rememberScrollState() }
     val coroutineScope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val view = LocalView.current
@@ -224,6 +241,27 @@ internal fun ReaderScreen(
     val downloadFailedMessage = stringResource(R.string.reader_download_failed)
     val deleteFailedMessage = stringResource(R.string.downloads_delete_failed)
     val autoDeleteSucceededMessage = stringResource(R.string.reader_download_auto_deleted)
+
+    var bookQueueState by remember(bookshelfListId) {
+        mutableStateOf<LoadState<ReaderBookQueue?>>(LoadState.Loading)
+    }
+    LaunchedEffect(bookshelfListId) {
+        if (bookshelfListId <= 0L) return@LaunchedEffect
+        bookQueueState = load {
+            val (list, threads) = withContext(Dispatchers.IO) {
+                customListDatabase.getList(bookshelfListId) to customListDatabase.getThreads(bookshelfListId)
+            }
+            list?.let { withContext(Dispatchers.Default) { ReaderBookQueue(it, threads) } }
+        }
+    }
+    val bookQueueLoading = bookshelfListId > 0L && bookQueueState == LoadState.Loading
+    val bookQueue = (bookQueueState as? LoadState.Ready)?.value
+    val bookNavigation = remember(bookQueue, currentThreadId) { bookQueue?.navigationFor(currentThreadId) }
+    val isThreadNavigation = bookNavigation != null
+    val previousBookThread = bookNavigation?.previous
+    val nextBookThread = bookNavigation?.next
+    val hasNextBookThread by rememberUpdatedState(nextBookThread != null)
+    val latestOnBack by rememberUpdatedState(onBack)
 
     DisposableEffect(window, preferences.keepScreenOn) {
         val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -252,7 +290,7 @@ internal fun ReaderScreen(
         }
     }
 
-    LaunchedEffect(threadId) {
+    LaunchedEffect(currentThreadId) {
         when (load { downloadRepository.awaitInitialized() }) {
             is LoadState.Ready -> downloadRepository.statuses
                 .map { statuses -> statuses[downloadKey]?.completed }
@@ -262,10 +300,11 @@ internal fun ReaderScreen(
             is LoadState.Failed, LoadState.Loading -> Unit
         }
     }
-    LaunchedEffect(threadId, activePostId, initialFloor, initialPostIndex, openingContent, offlineOnly, reload) {
+    val requestedReload = reload
+    LaunchedEffect(currentThreadId, requestedPostId, targetFloor, targetPostIndex, openingContent, offlineOnly, requestedReload) {
         loadReaderContentLocalFirst(
-            threadId = threadId,
-            postId = activePostId,
+            threadId = currentThreadId,
+            postId = requestedPostId,
             initialContent = reusableContent,
             offlineOnly = offlineOnly,
             offlineUnavailableMessage = offlineUnavailableMessage,
@@ -274,53 +313,61 @@ internal fun ReaderScreen(
                 downloadRepository.statuses.value[downloadKey]?.completed
                     .also { completedDownload = it }
                     ?.toReaderContentByTarget(
-                        postId = activePostId,
-                        targetFloor = initialFloor,
-                        targetPostIndex = initialPostIndex,
+                        postId = requestedPostId,
+                        targetFloor = targetFloor,
+                        targetPostIndex = targetPostIndex,
                     )
             },
             loadNetwork = {
-                val pageInMemory = if (activePostId > 0) {
+                val pageInMemory = if (requestedPostId > 0) {
                     cachedPage?.takeIf {
-                        reload == lastHandledReload && it.pagination.page == activePage
+                        requestedReload == lastHandledReload && it.pagination.page == activePage
                     }
                 } else {
                     null
                 }
-                val cachedPost = pageInMemory?.posts?.firstOrNull { it.id == activePostId }
+                val cachedPost = pageInMemory?.posts?.firstOrNull { it.id == requestedPostId }
                 if (pageInMemory != null && cachedPost != null) {
                     ReaderContent(thread = pageInMemory.thread, post = cachedPost)
                 } else {
-                    val forceRefresh = reload != lastHandledReload
+                    val forceRefresh = requestedReload != lastHandledReload
                     val (page, post) = resolveNetworkReaderTarget(
-                        postId = activePostId,
+                        postId = requestedPostId,
                         activePage = activePage,
-                        targetFloor = initialFloor,
-                        targetPostIndex = initialPostIndex,
+                        targetFloor = targetFloor,
+                        targetPostIndex = targetPostIndex,
                         loadPage = { pageNum ->
                             api.posts.getThreadPosts(
-                                GetThreadPostsInput(threadId, pageNum),
+                                GetThreadPostsInput(currentThreadId, pageNum),
                                 forceRefresh = forceRefresh,
                             )
                         },
-                        findPostPage = { targetId -> api.posts.findPostPage(threadId, targetId) },
+                        findPostPage = { targetId -> api.posts.findPostPage(currentThreadId, targetId) },
                         postNotFoundMessage = postNotFoundMessage,
                     )
-                    lastHandledReload = reload
-                    cachedPage = page
-                    activePage = page.pagination.page
+                    if (activeThreadId == currentThreadId &&
+                        activePostId == requestedPostId && reload == requestedReload
+                    ) {
+                        lastHandledReload = requestedReload
+                        cachedPage = page
+                        activePage = page.pagination.page
+                    }
                     ReaderContent(thread = page.thread, post = post)
                 }
             },
-            onState = { state = it },
+            onState = {
+                if (activeThreadId == currentThreadId && activePostId == requestedPostId && reload == requestedReload) {
+                    state = it
+                }
+            },
         )
     }
-    LaunchedEffect(completedDownload, readyContent) {
+    LaunchedEffect(currentThreadId, completedDownload, readyContent) {
         val current = readyContent ?: return@LaunchedEffect
         val downloaded = completedDownload?.toReaderContentByTarget(
             postId = current.post.id,
-            targetFloor = initialFloor,
-            targetPostIndex = initialPostIndex,
+            targetFloor = targetFloor,
+            targetPostIndex = targetPostIndex,
         )
         val reconciled = reconcileReaderDownloadedContent(
             current = current,
@@ -330,7 +377,7 @@ internal fun ReaderScreen(
         )
         if (reconciled != state) state = reconciled
     }
-    LaunchedEffect(readyContent?.thread?.id, readyContent?.post?.id) {
+    LaunchedEffect(currentThreadId, readyContent?.post?.id) {
         val current = readyContent ?: return@LaunchedEffect
         withContext(Dispatchers.IO) {
             historyDatabase.record(current.thread, current.post.number)
@@ -355,33 +402,30 @@ internal fun ReaderScreen(
             imageReadingCompleted = false
         }
     }
-    LaunchedEffect(
-        threadId,
-        completedDownload,
-        imageReadingCompleted,
-        autoDeleteAttempted,
-    ) {
-        if (!imageReadingCompleted || completedDownload == null || autoDeleteAttempted) {
+    LaunchedEffect(currentThreadId, completedDownload, imageReadingCompleted, bookQueueLoading) {
+        if (!imageReadingCompleted || completedDownload == null || autoDeleteAttempted || bookQueueLoading) {
             return@LaunchedEffect
         }
         val shouldDelete = withContext(Dispatchers.IO) {
-            customListDatabase.shouldDeleteAutoDownloadedThreadAfterImageReading(threadId)
+            customListDatabase.shouldDeleteAutoDownloadedThreadAfterImageReading(currentThreadId)
         }
-        if (!shouldDelete) return@LaunchedEffect
+        if (!shouldDelete || activeThreadId != currentThreadId) return@LaunchedEffect
 
         autoDeleteAttempted = true
-        try {
-            downloadRepository.delete(downloadKey)
-            withContext(Dispatchers.IO) {
-                customListDatabase.clearAutoDownloadRecord(threadId)
+        coroutineScope.launch {
+            try {
+                downloadRepository.delete(downloadKey)
+                withContext(Dispatchers.IO) {
+                    customListDatabase.clearAutoDownloadRecord(currentThreadId)
+                }
+                Toast.makeText(context, autoDeleteSucceededMessage, Toast.LENGTH_SHORT).show()
+                if (activeThreadId == currentThreadId && !hasNextBookThread) latestOnBack()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                autoDeleteAttempted = false
+                Toast.makeText(context, deleteFailedMessage, Toast.LENGTH_SHORT).show()
             }
-            Toast.makeText(context, autoDeleteSucceededMessage, Toast.LENGTH_SHORT).show()
-            onBack()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            autoDeleteAttempted = false
-            Toast.makeText(context, deleteFailedMessage, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -414,7 +458,7 @@ internal fun ReaderScreen(
         resolveFloor(forward = false) to resolveFloor(forward = true)
     }
 
-    suspend fun fetchFloorPage(page: Int) = api.posts.getThreadPosts(GetThreadPostsInput(threadId, page))
+    suspend fun fetchFloorPage(page: Int) = api.posts.getThreadPosts(GetThreadPostsInput(currentThreadId, page))
 
     fun openFloor(post: YamiboPost, page: YamiboThreadPostsPage?) {
         val current = readyContent ?: return
@@ -464,13 +508,59 @@ internal fun ReaderScreen(
         }
     }
 
-    val nextFloorNumber = (nextFloorTarget as? AdjacentFloorTarget.PostInMemory)?.post?.number
-    val floorNavigationReady = navigationPosts.isNotEmpty()
-    val onLoadNextFloor: (() -> Unit)? = nextFloorTarget?.let { target -> { navigateToFloor(target) } }
+    fun openBookThread(target: CustomListThread) {
+        val list = bookQueue?.list ?: return
+        if (switchingFloor || target.threadId == currentThreadId) return
+        switchingFloor = true
+        coroutineScope.launch {
+            try {
+                val lastReadFloor = withContext(Dispatchers.IO) {
+                    historyDatabase.entries.value[target.threadId]?.lastReadFloor
+                }
+                val readerTarget = resolveQuickReaderTarget(list, lastReadFloor)
+                activeInitialContent = null
+                cachedPage = null
+                activePostId = 0
+                activePage = 1
+                selectedImageIndex = null
+                imagePageRequest = null
+                imageReadingCompleted = false
+                autoDeleteAttempted = false
+                activeTargetFloor = readerTarget.targetFloor
+                activeTargetPostIndex = readerTarget.targetPostIndex
+                readerMode = readerTarget.mode
+                activeThreadId = target.threadId
+            } finally {
+                switchingFloor = false
+            }
+        }
+    }
+
+    val nextFloorNumber = if (isThreadNavigation) null else {
+        (nextFloorTarget as? AdjacentFloorTarget.PostInMemory)?.post?.number
+    }
+    val floorNavigationReady = !bookQueueLoading && (isThreadNavigation || navigationPosts.isNotEmpty())
+    val onLoadNextFloor: (() -> Unit)? = when {
+        bookQueueLoading -> null
+        isThreadNavigation -> nextBookThread?.let { target -> { openBookThread(target) } }
+        else -> nextFloorTarget?.let { target -> { navigateToFloor(target) } }
+    }
+    val nextFooterLabels = if (isThreadNavigation) {
+        ReaderNextFooterLabels(
+            pull = nextBookThread?.subject?.takeIf(String::isNotBlank)?.let {
+                stringResource(R.string.reader_pull_next_thread_titled, it)
+            } ?: stringResource(R.string.reader_pull_next_thread),
+            release = stringResource(R.string.reader_release_next_thread),
+            loading = stringResource(R.string.reader_loading_next_thread),
+            last = stringResource(R.string.reader_last_thread),
+        )
+    } else null
     val effectiveImageMode = readerMode == ReaderMode.IMAGES && readerImages.isNotEmpty()
     val imageIndex = if (readerImages.isEmpty()) 0 else {
         selectedImageIndex?.coerceIn(0, readerImages.lastIndex) ?: run {
-            val clickedUrl = openingContent?.initialImageUrl.takeIf { activePostId == postId }
+            val clickedUrl = openingContent?.initialImageUrl.takeIf {
+                currentThreadId == threadId && requestedPostId == postId
+            }
             remember(readerImages, clickedUrl, localImageUrls, allowRemoteImages, savedImageIndex) {
                 resolveInitialReaderImageIndex(readerImages, clickedUrl, localImageUrls, allowRemoteImages, savedImageIndex)
             }
@@ -486,6 +576,24 @@ internal fun ReaderScreen(
         imagePreferencesStore.save(it)
     }
     ReaderTheme(preferences.tone) {
+        if (threadContentsVisible && bookNavigation != null && bookQueue != null) {
+            ImageReaderChrome(imagePreferences.background.takeIf { effectiveImageMode }) {
+                ReaderThreadContents(
+                    threads = bookQueue.orderedThreads,
+                    currentIndex = bookNavigation.index,
+                    canShowFloors = readyContent != null,
+                    onShowFloors = {
+                        threadContentsVisible = false
+                        floorContentsVisible = true
+                    },
+                    onSelect = { target ->
+                        threadContentsVisible = false
+                        openBookThread(target)
+                    },
+                    onDismiss = { threadContentsVisible = false },
+                )
+            }
+        }
         if (floorContentsVisible && readyContent != null) {
             ImageReaderChrome(imagePreferences.background.takeIf { effectiveImageMode }) {
                 ReaderFloorContents(
@@ -535,8 +643,9 @@ internal fun ReaderScreen(
                                 try {
                                     downloadRepository.delete(downloadKey)
                                     withContext(Dispatchers.IO) {
-                                        customListDatabase.clearAutoDownloadRecord(threadId)
+                                        customListDatabase.clearAutoDownloadRecord(currentThreadId)
                                     }
+                                    if (activeThreadId != currentThreadId) return@launch
                                     val current = (state as? LoadState.Ready)?.value
                                     if (
                                         offlineOnly ||
@@ -582,26 +691,27 @@ internal fun ReaderScreen(
                     PaddingValues(),
                     onRetry = if (offlineOnly) null else ({ reload++ }),
                 ) { content ->
-                    key(content.post.id) {
+                    key(currentThreadId, content.post.id) {
                         if (effectiveImageMode) {
                             ImageReader(
                                 images = readerImages,
-                                threadId = threadId,
+                                threadId = currentThreadId,
                                 currentPage = imageIndex,
                                 pageRequest = imagePageRequest,
                                 preferences = imagePreferences,
                                 controlsVisible = controlsVisible,
                                 onCurrentPageChange = {
                                     selectedImageIndex = it
-                                    progressStore.saveImage(threadId, content.post.id, it)
+                                    progressStore.saveImage(currentThreadId, content.post.id, it)
                                 },
                                 onToggleControls = { controlsVisible = !controlsVisible },
                                 onImageReadingComplete = { imageReadingCompleted = true },
-                                hasNextFloor = nextFloorTarget != null,
+                                hasNextFloor = onLoadNextFloor != null,
                                 nextFloorNumber = nextFloorNumber,
                                 switchingFloor = switchingFloor,
                                 floorNavigationReady = floorNavigationReady,
                                 onLoadNextFloor = onLoadNextFloor,
+                                nextFooterLabels = nextFooterLabels,
                             )
                         } else {
                             ReaderTextContent(
@@ -632,11 +742,12 @@ internal fun ReaderScreen(
                                     null
                                 },
                                 onToggleControls = { controlsVisible = !controlsVisible },
-                                hasNextFloor = nextFloorTarget != null,
+                                hasNextFloor = onLoadNextFloor != null,
                                 nextFloorNumber = nextFloorNumber,
                                 switchingFloor = switchingFloor,
                                 floorNavigationReady = floorNavigationReady,
                                 onLoadNextFloor = onLoadNextFloor,
+                                nextFooterLabels = nextFooterLabels,
                             )
                         }
                     }
@@ -879,9 +990,27 @@ internal fun ReaderScreen(
                             }
                             ReaderFloorBar(
                                 switchingFloor = switchingFloor,
-                                onPrevious = previousFloorTarget?.let { target -> { navigateToFloor(target) } },
-                                onNext = nextFloorTarget?.let { target -> { navigateToFloor(target) } },
-                                onContents = if (readyContent == null) null else ({ floorContentsVisible = true }),
+                                onPrevious = when {
+                                    bookQueueLoading -> null
+                                    isThreadNavigation -> previousBookThread?.let { target -> { openBookThread(target) } }
+                                    else -> previousFloorTarget?.let { target -> { navigateToFloor(target) } }
+                                },
+                                onNext = onLoadNextFloor,
+                                onContents = when {
+                                    bookQueueLoading -> null
+                                    isThreadNavigation -> ({ threadContentsVisible = true })
+                                    readyContent != null -> ({ floorContentsVisible = true })
+                                    else -> null
+                                },
+                                previousLabel = stringResource(
+                                    if (isThreadNavigation) R.string.reader_previous_thread else R.string.reader_previous_floor,
+                                ),
+                                nextLabel = stringResource(
+                                    if (isThreadNavigation) R.string.reader_next_thread else R.string.reader_next_floor,
+                                ),
+                                contentsDescription = stringResource(
+                                    if (isThreadNavigation) R.string.reader_thread_contents else R.string.reader_floor_contents,
+                                ),
                             )
                         }
                     }

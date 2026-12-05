@@ -28,6 +28,80 @@ class CustomListModelsTest {
     }
 
     @Test
+    fun parsesSavedQuickReaderNavigationOrFallsBackToAuto() {
+        assertEquals(CustomListQuickReaderNavigation.THREAD, parseCustomListQuickReaderNavigation("thread"))
+        assertEquals(CustomListQuickReaderNavigation.FLOOR, parseCustomListQuickReaderNavigation("FLOOR"))
+        listOf("auto", null, "", "  ", "unknown").forEach {
+            assertEquals(CustomListQuickReaderNavigation.AUTO, parseCustomListQuickReaderNavigation(it))
+        }
+    }
+
+    @Test
+    fun resolvesQuickReaderNavigationInOrderOfExplicitChoiceBangumiForumAndView() {
+        val list = CustomThreadList(
+            id = 1L,
+            name = "Book",
+            keywords = emptyList(),
+            searchType = YamiboThreadSearchType.TITLE,
+            createdAt = 0L,
+            updatedAt = 0L,
+            lastSyncedAt = null,
+            threadCount = 0,
+            excludedCount = 0,
+            searchForumName = "文學區",
+            quickReaderMode = CustomListQuickReaderMode.IMAGES,
+        )
+        val manga = BangumiSubjectBinding(
+            subjectId = 1,
+            subjectType = 1,
+            name = "Manga",
+            nameCn = "",
+            coverUrl = null,
+            summary = "",
+            score = null,
+            rank = null,
+            totalEps = 0,
+            totalVolumes = 0,
+            tags = listOf("漫畫"),
+            aliases = emptyList(),
+            metadataUpdatedAt = 0L,
+        )
+        assertEquals(
+            CustomListQuickReaderNavigation.FLOOR,
+            resolveEffectiveQuickReaderNavigation(
+                list.copy(bangumi = manga, quickReaderNavigation = CustomListQuickReaderNavigation.FLOOR),
+            ),
+        )
+        assertEquals(
+            CustomListQuickReaderNavigation.THREAD,
+            resolveEffectiveQuickReaderNavigation(list.copy(bangumi = manga)),
+        )
+        assertEquals(
+            CustomListQuickReaderNavigation.FLOOR,
+            resolveEffectiveQuickReaderNavigation(
+                list.copy(bangumi = manga.copy(tags = listOf("小说")), searchForumName = "贴图区"),
+            ),
+        )
+        assertEquals(CustomListQuickReaderNavigation.FLOOR, resolveEffectiveQuickReaderNavigation(list))
+        assertEquals(
+            CustomListQuickReaderNavigation.THREAD,
+            resolveEffectiveQuickReaderNavigation(
+                list.copy(searchForumName = "貼圖區", quickReaderMode = CustomListQuickReaderMode.TEXT),
+            ),
+        )
+        assertEquals(
+            CustomListQuickReaderNavigation.THREAD,
+            resolveEffectiveQuickReaderNavigation(list.copy(searchForumName = null)),
+        )
+        assertEquals(
+            CustomListQuickReaderNavigation.FLOOR,
+            resolveEffectiveQuickReaderNavigation(
+                list.copy(searchForumName = "讨论区", quickReaderMode = CustomListQuickReaderMode.TEXT),
+            ),
+        )
+    }
+
+    @Test
     fun splitsKeywordsUsingLineBreaks() {
         assertEquals(
             listOf("百合", "轻小说", "漫画", "动画"),

@@ -5,6 +5,10 @@ import com.yamibo.pocket300.api.YamiboPostAuthor
 import com.yamibo.pocket300.api.YamiboThreadDetails
 import com.yamibo.pocket300.api.YamiboThreadPostsPage
 import com.yamibo.pocket300.api.YamiboThreadPostsPagination
+import com.yamibo.pocket300.api.YamiboThreadSearchType
+import com.yamibo.pocket300.data.CustomListQuickReaderNavigation
+import com.yamibo.pocket300.data.CustomListThread
+import com.yamibo.pocket300.data.CustomThreadList
 import com.yamibo.pocket300.data.download.DownloadedThread
 import com.yamibo.pocket300.data.download.ThreadDownloadImage
 import com.yamibo.pocket300.data.download.ThreadDownloadManifest
@@ -28,6 +32,50 @@ class ReaderScreenTest {
         assertFalse(needsReaderContentLoad(1000, 2000, threadId = 1000, postId = 2000))
         assertTrue(needsReaderContentLoad(null, null, threadId = 1000, postId = 2000))
         assertTrue(needsReaderContentLoad(1000, 2001, threadId = 1000, postId = 2000))
+    }
+
+    @Test
+    fun bookThreadNavigationUsesPublicationOrderAndStopsAtQueueBoundaries() {
+        val list = CustomThreadList(
+            id = 1L,
+            name = "Book",
+            keywords = emptyList(),
+            searchType = YamiboThreadSearchType.TITLE,
+            createdAt = 0L,
+            updatedAt = 0L,
+            lastSyncedAt = null,
+            threadCount = 3,
+            excludedCount = 0,
+            searchForumName = "贴图区",
+        )
+        val oldest = CustomListThread(
+            listId = list.id,
+            threadId = 200,
+            forumId = 1,
+            forumName = "贴图区",
+            subject = "First chapter",
+            authorName = "",
+            createdAtText = "2024-04-01",
+            excerpt = null,
+            replyCount = 0,
+            viewCount = 0,
+            webUrl = "",
+        )
+        val second = oldest.copy(threadId = 300)
+        val newest = oldest.copy(threadId = 100, createdAtText = "2024-04-02")
+        val queue = ReaderBookQueue(list, listOf(newest, second, oldest))
+
+        assertEquals(listOf(oldest, second, newest), queue.orderedThreads)
+        assertEquals(ReaderBookThreadNavigation(0, null, second), queue.navigationFor(oldest.threadId))
+        assertEquals(ReaderBookThreadNavigation(1, oldest, newest), queue.navigationFor(second.threadId))
+        assertEquals(ReaderBookThreadNavigation(2, second, null), queue.navigationFor(newest.threadId))
+        assertNull(queue.navigationFor(999))
+        assertNull(
+            ReaderBookQueue(
+                list.copy(quickReaderNavigation = CustomListQuickReaderNavigation.FLOOR),
+                queue.orderedThreads,
+            ).navigationFor(second.threadId),
+        )
     }
 
     @Test

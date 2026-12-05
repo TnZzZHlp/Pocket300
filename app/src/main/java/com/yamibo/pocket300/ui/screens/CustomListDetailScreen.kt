@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,6 +43,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -112,6 +114,8 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal fun shouldUseTransparentBookshelfDetailTopBar(
@@ -151,6 +155,7 @@ internal fun CustomListDetailScreen(
     val context = LocalContext.current
     val resources = LocalResources.current
     val database = remember(context) { CustomListDatabase.getInstance(context) }
+    val quickReaderSettingsMutex = remember(listId) { Mutex() }
     val historyDatabase = remember(context) { ReadingHistoryDatabase.getInstance(context) }
     val downloadRepository = remember(context) {
         ThreadDownloadManager.getInstance(context.applicationContext)
@@ -1073,24 +1078,20 @@ internal fun CustomListDetailScreen(
                 publicationOrder = publicationOrder,
                 onPublicationOrderChange = { publicationOrder = it },
                 counts = displaySnapshot.counts,
-                quickReaderPostIndex = currentList.quickReaderPostIndex,
-                quickReaderMode = currentList.quickReaderMode,
-                quickReaderResumeLastFloor = currentList.quickReaderResumeLastFloor,
-                onQuickReaderSettingsChange = { postIndex, mode, resumeLastFloor ->
-                    val updatedList = currentList.copy(
-                        quickReaderPostIndex = postIndex,
-                        quickReaderMode = mode,
-                        quickReaderResumeLastFloor = resumeLastFloor,
-                    )
+                list = currentList,
+                onQuickReaderSettingsChange = { updatedList ->
                     list = updatedList
                     scope.launch {
-                        withContext(Dispatchers.IO) {
-                            database.updateQuickReaderSettings(
-                                id = listId,
-                                postIndex = postIndex,
-                                mode = mode,
-                                resumeLastFloor = resumeLastFloor,
-                            )
+                        quickReaderSettingsMutex.withLock {
+                            withContext(Dispatchers.IO) {
+                                database.updateQuickReaderSettings(
+                                    id = listId,
+                                    postIndex = updatedList.quickReaderPostIndex,
+                                    mode = updatedList.quickReaderMode,
+                                    resumeLastFloor = updatedList.quickReaderResumeLastFloor,
+                                    navigation = updatedList.quickReaderNavigation,
+                                )
+                            }
                         }
                     }
                 },
@@ -1181,28 +1182,33 @@ private fun CustomListThreadCard(
                 replyCount = thread.replyCount,
                 viewCount = thread.viewCount,
                 resolveMissingAuthor = true,
-                headerTrailing = if (selectionMode) {
-                    null
-                } else {
-                    {
-                        IconButton(
-                            enabled = interactionEnabled,
-                            onClick = onQuickReader,
-                            modifier = Modifier.size(28.dp),
+                footerTrailing = if (selectionMode) null else ({
+                    val imageMode = quickReaderMode == CustomListQuickReaderMode.IMAGES
+                    FilledTonalButton(
+                        enabled = interactionEnabled,
+                        onClick = onQuickReader,
+                        modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                if (quickReaderMode == CustomListQuickReaderMode.IMAGES) {
-                                    Icons.Rounded.Image
-                                } else {
-                                    Icons.AutoMirrored.Rounded.MenuBook
-                                },
-                                contentDescription = stringResource(R.string.bookshelf_quick_reader_action),
-                                modifier = Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.primary,
+                                if (imageMode) Icons.Rounded.Image else Icons.AutoMirrored.Rounded.MenuBook,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                stringResource(
+                                    if (imageMode) R.string.bookshelf_quick_reader_action_images
+                                    else R.string.bookshelf_quick_reader_action_text,
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
                             )
                         }
                     }
-                },
+                }),
             )
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

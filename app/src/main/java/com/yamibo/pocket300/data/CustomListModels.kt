@@ -14,6 +14,8 @@ const val DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR = true
 
 enum class CustomListQuickReaderMode { TEXT, IMAGES }
 
+enum class CustomListQuickReaderNavigation { AUTO, THREAD, FLOOR }
+
 data class CustomThreadList(
     val id: Long,
     val name: String,
@@ -34,6 +36,7 @@ data class CustomThreadList(
     val quickReaderPostIndex: Int = DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX,
     val quickReaderMode: CustomListQuickReaderMode = CustomListQuickReaderMode.TEXT,
     val quickReaderResumeLastFloor: Boolean = DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR,
+    val quickReaderNavigation: CustomListQuickReaderNavigation = CustomListQuickReaderNavigation.AUTO,
 )
 
 data class BangumiSubjectBinding(
@@ -98,6 +101,44 @@ internal fun parseCustomListQuickReaderMode(value: String?): CustomListQuickRead
             }
             CustomListQuickReaderMode.TEXT
         }
+}
+
+internal fun parseCustomListQuickReaderNavigation(value: String?): CustomListQuickReaderNavigation =
+    CustomListQuickReaderNavigation.entries.firstOrNull { it.name.equals(value, ignoreCase = true) }
+        ?: CustomListQuickReaderNavigation.AUTO
+
+internal fun resolveEffectiveQuickReaderNavigation(list: CustomThreadList): CustomListQuickReaderNavigation =
+    resolveEffectiveQuickReaderNavigation(
+        navigation = list.quickReaderNavigation,
+        bangumiTags = list.bangumi?.tags,
+        searchForumName = list.searchForumName,
+        mode = list.quickReaderMode,
+    )
+
+internal fun resolveEffectiveQuickReaderNavigation(
+    navigation: CustomListQuickReaderNavigation,
+    bangumiTags: List<String>?,
+    searchForumName: String?,
+    mode: CustomListQuickReaderMode,
+): CustomListQuickReaderNavigation {
+    if (navigation != CustomListQuickReaderNavigation.AUTO) return navigation
+    when (bangumiTags?.let(::resolveBangumiDefaultForumTarget)) {
+        BangumiDefaultForumTarget.MANGA -> return CustomListQuickReaderNavigation.THREAD
+        BangumiDefaultForumTarget.NOVEL -> return CustomListQuickReaderNavigation.FLOOR
+        null -> Unit
+    }
+    if (!searchForumName.isNullOrBlank()) {
+        if (searchForumName.contains("贴图") || searchForumName.contains("貼圖")) {
+            return CustomListQuickReaderNavigation.THREAD
+        }
+        if (searchForumName.contains("文学") || searchForumName.contains("文學")) {
+            return CustomListQuickReaderNavigation.FLOOR
+        }
+    }
+    return when (mode) {
+        CustomListQuickReaderMode.IMAGES -> CustomListQuickReaderNavigation.THREAD
+        CustomListQuickReaderMode.TEXT -> CustomListQuickReaderNavigation.FLOOR
+    }
 }
 
 internal fun normalizeCustomListKeywords(value: String): List<String> = value

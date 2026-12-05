@@ -42,34 +42,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.data.CustomListQuickReaderMode
+import com.yamibo.pocket300.data.CustomListQuickReaderNavigation
 import com.yamibo.pocket300.data.CustomThreadList
-import com.yamibo.pocket300.ui.ReaderMode
-
-internal data class QuickReaderTarget(
-    val targetFloor: Int,
-    val targetPostIndex: Int,
-    val mode: ReaderMode,
-)
-
-internal fun resolveQuickReaderTarget(
-    list: CustomThreadList,
-    lastReadFloor: Int?,
-): QuickReaderTarget {
-    val mode = when (list.quickReaderMode) {
-        CustomListQuickReaderMode.TEXT -> ReaderMode.TEXT
-        CustomListQuickReaderMode.IMAGES -> ReaderMode.IMAGES
-    }
-    val resumeFloor = lastReadFloor?.takeIf { list.quickReaderResumeLastFloor && it > 0 }
-    return if (resumeFloor != null) {
-        QuickReaderTarget(targetFloor = resumeFloor, targetPostIndex = 0, mode = mode)
-    } else {
-        QuickReaderTarget(
-            targetFloor = 0,
-            targetPostIndex = list.quickReaderPostIndex.coerceAtLeast(1),
-            mode = mode,
-        )
-    }
-}
+import com.yamibo.pocket300.data.resolveEffectiveQuickReaderNavigation
 
 internal fun hasNonDefaultBookshelfDetailFilterOrSort(
     readFilter: ThreadReadFilter,
@@ -92,12 +67,30 @@ internal fun BookshelfDetailFilterSheet(
     publicationOrder: ThreadPublicationOrder,
     onPublicationOrderChange: (ThreadPublicationOrder) -> Unit,
     counts: CustomListFilterCounts,
-    quickReaderPostIndex: Int,
-    quickReaderMode: CustomListQuickReaderMode,
-    quickReaderResumeLastFloor: Boolean,
-    onQuickReaderSettingsChange: (postIndex: Int, mode: CustomListQuickReaderMode, resumeLastFloor: Boolean) -> Unit,
+    list: CustomThreadList,
+    onQuickReaderSettingsChange: (CustomThreadList) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val quickReaderPostIndex = list.quickReaderPostIndex
+    val quickReaderMode = list.quickReaderMode
+    val quickReaderResumeLastFloor = list.quickReaderResumeLastFloor
+
+    fun updateQuickReader(
+        postIndex: Int = quickReaderPostIndex,
+        mode: CustomListQuickReaderMode = quickReaderMode,
+        resumeLastFloor: Boolean = quickReaderResumeLastFloor,
+        navigation: CustomListQuickReaderNavigation = list.quickReaderNavigation,
+    ) {
+        onQuickReaderSettingsChange(
+            list.copy(
+                quickReaderPostIndex = postIndex,
+                quickReaderMode = mode,
+                quickReaderResumeLastFloor = resumeLastFloor,
+                quickReaderNavigation = navigation,
+            ),
+        )
+    }
+
     var tab by rememberSaveable { mutableStateOf(BookshelfDetailSheetTab.FILTER) }
     var postIndexText by remember { mutableStateOf(quickReaderPostIndex.toString()) }
     LaunchedEffect(quickReaderPostIndex) {
@@ -193,27 +186,23 @@ internal fun BookshelfDetailFilterSheet(
                         ) {
                             FilterChip(
                                 selected = quickReaderMode == CustomListQuickReaderMode.TEXT,
-                                onClick = {
-                                    onQuickReaderSettingsChange(
-                                        quickReaderPostIndex,
-                                        CustomListQuickReaderMode.TEXT,
-                                        quickReaderResumeLastFloor,
-                                    )
-                                },
+                                onClick = { updateQuickReader(mode = CustomListQuickReaderMode.TEXT) },
                                 label = { Text(stringResource(R.string.bookshelf_quick_reader_mode_text)) },
                             )
                             FilterChip(
                                 selected = quickReaderMode == CustomListQuickReaderMode.IMAGES,
-                                onClick = {
-                                    onQuickReaderSettingsChange(
-                                        quickReaderPostIndex,
-                                        CustomListQuickReaderMode.IMAGES,
-                                        quickReaderResumeLastFloor,
-                                    )
-                                },
+                                onClick = { updateQuickReader(mode = CustomListQuickReaderMode.IMAGES) },
                                 label = { Text(stringResource(R.string.bookshelf_quick_reader_mode_images)) },
                             )
                         }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                        QuickReaderNavigationPicker(
+                            navigation = list.quickReaderNavigation,
+                            effectiveNavigation = resolveEffectiveQuickReaderNavigation(list),
+                            onNavigationChange = { updateQuickReader(navigation = it) },
+                        )
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
@@ -231,11 +220,7 @@ internal fun BookshelfDetailFilterSheet(
                                     selected = quickReaderPostIndex == preset,
                                     onClick = {
                                         postIndexText = preset.toString()
-                                        onQuickReaderSettingsChange(
-                                            preset,
-                                            quickReaderMode,
-                                            quickReaderResumeLastFloor,
-                                        )
+                                        updateQuickReader(postIndex = preset)
                                     },
                                     label = {
                                         Text(stringResource(R.string.bookshelf_quick_reader_post_index_preset, preset))
@@ -251,11 +236,7 @@ internal fun BookshelfDetailFilterSheet(
                                 postIndexText = raw
                                 val valid = raw.trim().toIntOrNull()?.takeIf { it > 0 }
                                 if (valid != null && valid != quickReaderPostIndex) {
-                                    onQuickReaderSettingsChange(
-                                        valid,
-                                        quickReaderMode,
-                                        quickReaderResumeLastFloor,
-                                    )
+                                    updateQuickReader(postIndex = valid)
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -282,13 +263,7 @@ internal fun BookshelfDetailFilterSheet(
                                 .toggleable(
                                     value = quickReaderResumeLastFloor,
                                     role = Role.Switch,
-                                    onValueChange = { checked ->
-                                        onQuickReaderSettingsChange(
-                                            quickReaderPostIndex,
-                                            quickReaderMode,
-                                            checked,
-                                        )
-                                    },
+                                    onValueChange = { updateQuickReader(resumeLastFloor = it) },
                                 ),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
