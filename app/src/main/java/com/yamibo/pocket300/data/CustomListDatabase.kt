@@ -47,7 +47,7 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
                 search_forum_id INTEGER,
                 search_forum_name TEXT,
                 quick_reader_post_index INTEGER NOT NULL DEFAULT 1,
-                quick_reader_mode TEXT NOT NULL DEFAULT 'text',
+                quick_reader_mode TEXT NOT NULL DEFAULT 'auto',
                 quick_reader_resume_last_floor INTEGER NOT NULL DEFAULT 1,
                 quick_reader_navigation TEXT NOT NULL DEFAULT 'auto'
             )
@@ -135,6 +135,11 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
                 "ALTER TABLE custom_lists ADD COLUMN quick_reader_navigation TEXT NOT NULL DEFAULT 'auto'",
             )
         }
+        if (oldVersion < 10) {
+            database.execSQL(
+                "UPDATE custom_lists SET quick_reader_mode = 'auto' WHERE quick_reader_mode = 'text'",
+            )
+        }
     }
 
     fun createList(
@@ -149,7 +154,7 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         searchForumId: Int? = null,
         searchForumName: String? = null,
         quickReaderPostIndex: Int = DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX,
-        quickReaderMode: CustomListQuickReaderMode = CustomListQuickReaderMode.TEXT,
+        quickReaderMode: CustomListQuickReaderMode = CustomListQuickReaderMode.AUTO,
         quickReaderResumeLastFloor: Boolean = DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR,
         quickReaderNavigation: CustomListQuickReaderNavigation = CustomListQuickReaderNavigation.AUTO,
     ): Long = saveList(
@@ -172,7 +177,7 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         searchForumId: Int? = null,
         searchForumName: String? = null,
         quickReaderPostIndex: Int = DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX,
-        quickReaderMode: CustomListQuickReaderMode = CustomListQuickReaderMode.TEXT,
+        quickReaderMode: CustomListQuickReaderMode = CustomListQuickReaderMode.AUTO,
         quickReaderResumeLastFloor: Boolean = DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR,
         quickReaderNavigation: CustomListQuickReaderNavigation = CustomListQuickReaderNavigation.AUTO,
         now: Long = System.currentTimeMillis(),
@@ -218,7 +223,7 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         searchForumId: Int? = null,
         searchForumName: String? = null,
         quickReaderPostIndex: Int = DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX,
-        quickReaderMode: CustomListQuickReaderMode = CustomListQuickReaderMode.TEXT,
+        quickReaderMode: CustomListQuickReaderMode = CustomListQuickReaderMode.AUTO,
         quickReaderResumeLastFloor: Boolean = DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR,
         quickReaderNavigation: CustomListQuickReaderNavigation = CustomListQuickReaderNavigation.AUTO,
     ) {
@@ -586,7 +591,7 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         searchForumId: Int? = null,
         searchForumName: String? = null,
         quickReaderPostIndex: Int = DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX,
-        quickReaderMode: CustomListQuickReaderMode = CustomListQuickReaderMode.TEXT,
+        quickReaderMode: CustomListQuickReaderMode = CustomListQuickReaderMode.AUTO,
         quickReaderResumeLastFloor: Boolean = DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR,
         quickReaderNavigation: CustomListQuickReaderNavigation = CustomListQuickReaderNavigation.AUTO,
     ) = ContentValues().apply {
@@ -694,7 +699,7 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
                 ?: DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX
         }
         val quickReaderMode = if (isNull(quickReaderModeColumn)) {
-            CustomListQuickReaderMode.TEXT
+            CustomListQuickReaderMode.AUTO
         } else {
             parseCustomListQuickReaderMode(getString(quickReaderModeColumn))
         }
@@ -731,7 +736,7 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
     companion object {
         private const val TAG = "CustomListDatabase"
         private const val DATABASE_NAME = "custom_lists.db"
-        private const val DATABASE_VERSION = 9
+        private const val DATABASE_VERSION = 10
         private val LIST_SELECT = """
             SELECT l.id, l.name, l.keywords, l.search_type, l.created_at, l.updated_at, l.last_synced_at,
                    l.auto_refresh_interval_hours,

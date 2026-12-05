@@ -84,6 +84,7 @@ import com.yamibo.pocket300.data.BangumiTrackingRepository
 import com.yamibo.pocket300.data.CustomListAutoDownloadCoordinator
 import com.yamibo.pocket300.data.CustomListDatabase
 import com.yamibo.pocket300.data.CustomListQuickReaderMode
+import com.yamibo.pocket300.data.resolveEffectiveQuickReaderMode
 import com.yamibo.pocket300.data.CustomListRefreshEvents
 import com.yamibo.pocket300.data.CustomListRefreshMode
 import com.yamibo.pocket300.data.CustomListRepository
@@ -1012,7 +1013,7 @@ internal fun CustomListDetailScreen(
                             CustomListThreadCard(
                                 thread = thread,
                                 onClick = onThread,
-                                quickReaderMode = target.quickReaderMode,
+                                quickReaderMode = resolveEffectiveQuickReaderMode(target),
                                 onQuickReader = {
                                     val readerTarget = resolveQuickReaderTarget(
                                         list = target,

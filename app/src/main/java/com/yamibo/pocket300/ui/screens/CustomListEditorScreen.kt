@@ -61,6 +61,7 @@ import com.yamibo.pocket300.data.DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FL
 import com.yamibo.pocket300.data.findDefaultForumForTarget
 import com.yamibo.pocket300.data.normalizeCustomListKeywords
 import com.yamibo.pocket300.data.resolveBangumiDefaultForumTarget
+import com.yamibo.pocket300.data.resolveEffectiveQuickReaderMode
 import com.yamibo.pocket300.data.resolveEffectiveQuickReaderNavigation
 import com.yamibo.pocket300.logging.AppLogger
 import com.yamibo.pocket300.ui.Loading
@@ -118,7 +119,7 @@ internal fun CustomListEditorScreen(
     var quickReaderPostIndexText by rememberSaveable(listId) {
         mutableStateOf(DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX.toString())
     }
-    var quickReaderMode by rememberSaveable(listId) { mutableStateOf(CustomListQuickReaderMode.TEXT) }
+    var quickReaderMode by rememberSaveable(listId) { mutableStateOf(CustomListQuickReaderMode.AUTO) }
     var quickReaderNavigation by rememberSaveable(listId) { mutableStateOf(CustomListQuickReaderNavigation.AUTO) }
     var quickReaderResumeLastFloor by rememberSaveable(listId) {
         mutableStateOf(DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR)
@@ -440,28 +441,19 @@ internal fun CustomListEditorScreen(
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    stringResource(R.string.bookshelf_quick_reader_mode),
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    FilterChip(
-                                        selected = quickReaderMode == CustomListQuickReaderMode.TEXT,
-                                        onClick = { quickReaderMode = CustomListQuickReaderMode.TEXT },
-                                        label = { Text(stringResource(R.string.bookshelf_quick_reader_mode_text)) },
-                                    )
-                                    FilterChip(
-                                        selected = quickReaderMode == CustomListQuickReaderMode.IMAGES,
-                                        onClick = { quickReaderMode = CustomListQuickReaderMode.IMAGES },
-                                        label = { Text(stringResource(R.string.bookshelf_quick_reader_mode_images)) },
-                                    )
-                                }
-                            }
+                            QuickReaderModePicker(
+                                mode = quickReaderMode,
+                                effectiveMode = resolveEffectiveQuickReaderMode(
+                                    mode = quickReaderMode,
+                                    bangumiTags = binding?.tags,
+                                    searchForumName = searchForumName,
+                                    navigation = quickReaderNavigation,
+                                ),
+                                onModeChange = { quickReaderMode = it },
+                            )
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            )
                             QuickReaderNavigationPicker(
                                 navigation = quickReaderNavigation,
                                 effectiveNavigation = resolveEffectiveQuickReaderNavigation(

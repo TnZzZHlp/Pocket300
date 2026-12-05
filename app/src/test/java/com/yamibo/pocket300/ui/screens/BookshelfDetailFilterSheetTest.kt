@@ -79,6 +79,25 @@ class BookshelfDetailFilterSheetTest {
         )
     }
 
+    @Test
+    fun autoQuickReaderModeFollowsBookshelfMetadata() {
+        val mangaList = sampleList(
+            quickReaderPostIndex = 1,
+            quickReaderMode = CustomListQuickReaderMode.AUTO,
+            quickReaderResumeLastFloor = false,
+        ).copy(searchForumName = "贴图区")
+        assertEquals(
+            QuickReaderTarget(targetFloor = 0, targetPostIndex = 1, mode = ReaderMode.IMAGES),
+            resolveQuickReaderTarget(list = mangaList, lastReadFloor = null),
+        )
+
+        val novelList = mangaList.copy(searchForumName = "文学区")
+        assertEquals(
+            QuickReaderTarget(targetFloor = 0, targetPostIndex = 1, mode = ReaderMode.TEXT),
+            resolveQuickReaderTarget(list = novelList, lastReadFloor = null),
+        )
+    }
+
     private fun sampleList(
         quickReaderPostIndex: Int,
         quickReaderMode: CustomListQuickReaderMode,

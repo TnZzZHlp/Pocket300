@@ -728,6 +728,7 @@
     <string name="bookshelf_quick_reader_action_text">阅读</string>
     <string name="bookshelf_quick_reader_section">快捷阅读设置</string>
     <string name="bookshelf_quick_reader_mode">默认阅读视图</string>
+    <string name="bookshelf_quick_reader_mode_auto">自动</string>
     <string name="bookshelf_quick_reader_mode_text">小说阅读视图</string>
     <string name="bookshelf_quick_reader_mode_images">图片阅读视图</string>
     <string name="bookshelf_quick_reader_navigation">翻章方式</string>

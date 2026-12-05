@@ -19,12 +19,78 @@ class CustomListModelsTest {
     }
 
     @Test
-    fun parsesStoredQuickReaderModesAndFallsBackToText() {
+    fun parsesStoredQuickReaderModesAndFallsBackToAuto() {
+        assertEquals(CustomListQuickReaderMode.AUTO, parseCustomListQuickReaderMode("auto"))
         assertEquals(CustomListQuickReaderMode.TEXT, parseCustomListQuickReaderMode("text"))
         assertEquals(CustomListQuickReaderMode.IMAGES, parseCustomListQuickReaderMode("images"))
         assertEquals(CustomListQuickReaderMode.IMAGES, parseCustomListQuickReaderMode("IMAGES"))
-        assertEquals(CustomListQuickReaderMode.TEXT, parseCustomListQuickReaderMode(null))
-        assertEquals(CustomListQuickReaderMode.TEXT, parseCustomListQuickReaderMode("unknown"))
+        assertEquals(CustomListQuickReaderMode.AUTO, parseCustomListQuickReaderMode(null))
+        assertEquals(CustomListQuickReaderMode.AUTO, parseCustomListQuickReaderMode("unknown"))
+    }
+
+    @Test
+    fun resolvesQuickReaderModeInOrderOfExplicitChoiceBangumiForumAndNavigation() {
+        val list = CustomThreadList(
+            id = 1L,
+            name = "Book",
+            keywords = emptyList(),
+            searchType = YamiboThreadSearchType.TITLE,
+            createdAt = 0L,
+            updatedAt = 0L,
+            lastSyncedAt = null,
+            threadCount = 0,
+            excludedCount = 0,
+            searchForumName = "文學區",
+            quickReaderNavigation = CustomListQuickReaderNavigation.THREAD,
+        )
+        val manga = BangumiSubjectBinding(
+            subjectId = 1,
+            subjectType = 1,
+            name = "Manga",
+            nameCn = "",
+            coverUrl = null,
+            summary = "",
+            score = null,
+            rank = null,
+            totalEps = 0,
+            totalVolumes = 0,
+            tags = listOf("漫畫"),
+            aliases = emptyList(),
+            metadataUpdatedAt = 0L,
+        )
+        assertEquals(
+            CustomListQuickReaderMode.TEXT,
+            resolveEffectiveQuickReaderMode(
+                list.copy(bangumi = manga, quickReaderMode = CustomListQuickReaderMode.TEXT),
+            ),
+        )
+        assertEquals(
+            CustomListQuickReaderMode.IMAGES,
+            resolveEffectiveQuickReaderMode(list.copy(bangumi = manga)),
+        )
+        assertEquals(
+            CustomListQuickReaderMode.TEXT,
+            resolveEffectiveQuickReaderMode(
+                list.copy(bangumi = manga.copy(tags = listOf("小说")), searchForumName = "贴图区"),
+            ),
+        )
+        assertEquals(CustomListQuickReaderMode.TEXT, resolveEffectiveQuickReaderMode(list))
+        assertEquals(
+            CustomListQuickReaderMode.IMAGES,
+            resolveEffectiveQuickReaderMode(
+                list.copy(searchForumName = "貼圖區", quickReaderNavigation = CustomListQuickReaderNavigation.FLOOR),
+            ),
+        )
+        assertEquals(
+            CustomListQuickReaderMode.IMAGES,
+            resolveEffectiveQuickReaderMode(list.copy(searchForumName = null)),
+        )
+        assertEquals(
+            CustomListQuickReaderMode.TEXT,
+            resolveEffectiveQuickReaderMode(
+                list.copy(searchForumName = "讨论区", quickReaderNavigation = CustomListQuickReaderNavigation.AUTO),
+            ),
+        )
     }
 
     @Test
