@@ -1,7 +1,13 @@
 package com.yamibo.pocket300.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -208,13 +214,21 @@ internal fun BookshelfDetailHeader(
 internal fun BookshelfBangumiSummary(bangumi: BangumiSubjectBinding) {
     var expanded by rememberSaveable(bangumi.subjectId) { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        if (bangumi.summary.isNotBlank()) {
+    val hasSummary = bangumi.summary.isNotBlank()
+    val hasTags = bangumi.tags.isNotEmpty()
+    val toggleLabel = stringResource(
+        if (expanded) R.string.bookshelf_collapse_summary else R.string.bookshelf_expand_summary,
+    )
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .animateContentSize()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        if (hasSummary) {
             var overflows by remember(bangumi.summary) { mutableStateOf(false) }
-            val toggleLabel = stringResource(
-                if (expanded) R.string.bookshelf_collapse_summary else R.string.bookshelf_expand_summary,
-            )
-            val summaryModifier = if (overflows || expanded) {
+            val canExpand = overflows || hasTags || expanded
+            val summaryModifier = if (canExpand) {
                 Modifier.clickable(role = Role.Button, onClickLabel = toggleLabel) { expanded = !expanded }
             } else {
                 Modifier
@@ -222,14 +236,14 @@ internal fun BookshelfBangumiSummary(bangumi: BangumiSubjectBinding) {
             Box(Modifier.fillMaxWidth().heightIn(min = 20.dp).then(summaryModifier)) {
                 Text(
                     bangumi.summary,
-                    modifier = Modifier.fillMaxWidth().padding(end = 24.dp),
+                    modifier = Modifier.fillMaxWidth().padding(end = if (canExpand) 24.dp else 0.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                     maxLines = if (expanded) Int.MAX_VALUE else 3,
                     overflow = TextOverflow.Ellipsis,
                     onTextLayout = { if (!expanded) overflows = it.hasVisualOverflow },
                 )
-                if (overflows || expanded) {
+                if (canExpand) {
                     Icon(
                         if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                         contentDescription = null,
@@ -238,24 +252,51 @@ internal fun BookshelfBangumiSummary(bangumi: BangumiSubjectBinding) {
                     )
                 }
             }
-        }
-        if (bangumi.tags.isNotEmpty()) {
-            FlowRow(
-                modifier = Modifier.padding(top = if (bangumi.summary.isNotBlank()) 8.dp else 0.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+        } else if (hasTags) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 28.dp)
+                    .clickable(role = Role.Button, onClickLabel = toggleLabel) { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                bangumi.tags.forEach { tag ->
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = colors.secondaryContainer,
-                        contentColor = colors.onSecondaryContainer,
-                    ) {
-                        Text(
-                            tag,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                        )
+                Text(
+                    stringResource(R.string.bookshelf_tags_accordion, bangumi.tags.size),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+                Icon(
+                    if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = colors.onSurfaceVariant,
+                )
+            }
+        }
+        if (hasTags) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                FlowRow(
+                    modifier = Modifier.padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    bangumi.tags.forEach { tag ->
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = colors.secondaryContainer,
+                            contentColor = colors.onSecondaryContainer,
+                        ) {
+                            Text(
+                                tag,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
                     }
                 }
             }

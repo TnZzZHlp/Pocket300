@@ -17,15 +17,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -33,21 +30,22 @@ import com.yamibo.pocket300.ui.icons.Block
 import androidx.compose.material.icons.rounded.Close
 import com.yamibo.pocket300.ui.icons.DoneAll
 import com.yamibo.pocket300.ui.icons.Download
+import com.yamibo.pocket300.ui.icons.Image
 import com.yamibo.pocket300.ui.icons.MarkAsUnread
+import com.yamibo.pocket300.ui.icons.MenuBook
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import com.yamibo.pocket300.ui.icons.SelectAll
-import com.yamibo.pocket300.ui.icons.SwapVert
-import androidx.compose.material3.AlertDialog
+import com.yamibo.pocket300.ui.icons.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -83,6 +81,7 @@ import com.yamibo.pocket300.api.GetThreadPostsInput
 import com.yamibo.pocket300.data.BangumiTrackingRepository
 import com.yamibo.pocket300.data.CustomListAutoDownloadCoordinator
 import com.yamibo.pocket300.data.CustomListDatabase
+import com.yamibo.pocket300.data.CustomListQuickReaderMode
 import com.yamibo.pocket300.data.CustomListRefreshEvents
 import com.yamibo.pocket300.data.CustomListRefreshMode
 import com.yamibo.pocket300.data.CustomListRepository
@@ -98,6 +97,7 @@ import com.yamibo.pocket300.ui.ContentFadeInDurationMillis
 import com.yamibo.pocket300.ui.ContentFadeOutDurationMillis
 import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LocalReadingHistory
+import com.yamibo.pocket300.ui.ReaderMode
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.components.LocalSearchField
@@ -146,6 +146,7 @@ internal fun CustomListDetailScreen(
     onEdit: () -> Unit,
     onOpenSettings: () -> Unit,
     onThread: (CustomListThread) -> Unit,
+    onQuickReader: (thread: CustomListThread, targetFloor: Int, targetPostIndex: Int, mode: ReaderMode) -> Unit,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -194,7 +195,7 @@ internal fun CustomListDetailScreen(
     var syncing by remember(listId) { mutableStateOf(false) }
     val syncProgress = remember(listId) { mutableStateOf<CustomListSyncProgress?>(null) }
     var error by remember(listId) { mutableStateOf<String?>(null) }
-    var pendingExcludeThread by remember(listId) { mutableStateOf<CustomListThread?>(null) }
+    var filterSheetOpen by rememberSaveable(listId) { mutableStateOf(false) }
     var refreshMenuExpanded by remember(listId) { mutableStateOf(false) }
     var downloadDialogOpen by rememberSaveable(listId) {
         mutableStateOf(openDownloadDialog && canSyncAndEdit)
@@ -538,7 +539,6 @@ internal fun CustomListDetailScreen(
         if (!canSyncAndEdit) {
             refreshMenuExpanded = false
             downloadDialogOpen = false
-            pendingExcludeThread = null
             if (selectionMode && !applyingSelectionAction) exitSelectionMode()
         }
     }
@@ -767,6 +767,23 @@ internal fun CustomListDetailScreen(
                         )
                     }
                 }
+                if (list != null) {
+                    val hasActiveFilter = hasNonDefaultBookshelfDetailFilterOrSort(readFilter, publicationOrder)
+                    IconButton(
+                        enabled = !applyingSelectionAction,
+                        onClick = { filterSheetOpen = true },
+                    ) {
+                        Icon(
+                            Icons.Rounded.Tune,
+                            contentDescription = stringResource(R.string.bookshelf_detail_filter_options),
+                            tint = if (hasActiveFilter) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                LocalContentColor.current
+                            },
+                        )
+                    }
+                }
                 if (canSyncAndEdit) {
                     Box {
                         IconButton(
@@ -819,7 +836,7 @@ internal fun CustomListDetailScreen(
         ) { targetPagePhase ->
             when (targetPagePhase) {
                 CustomListDetailPagePhase.LOADING -> Box(Modifier.fillMaxSize().padding(padding)) {
-                    ThreadListLoadingSkeleton(showFilters = true, animate = entranceFinished)
+                    ThreadListLoadingSkeleton(showFilters = false, animate = entranceFinished)
                 }
                 CustomListDetailPagePhase.NOT_FOUND -> EmptyState(
                     stringResource(R.string.custom_list_not_found),
@@ -944,7 +961,7 @@ internal fun CustomListDetailScreen(
                                     .height(420.dp),
                             ) {
                                 ThreadListLoadingSkeleton(
-                                    showFilters = true,
+                                    showFilters = false,
                                     animate = phase == CustomListDetailThreadsPhase.LOADING,
                                 )
                             }
@@ -954,23 +971,16 @@ internal fun CustomListDetailScreen(
                         val displayedThreads = snapshot.displayedThreads
                         val fadeInSpec = if (snapshot === fadeInSnapshot) tween<Float>(ContentFadeInDurationMillis) else null
                         if (snapshot.threads.isNotEmpty()) {
-                            stickyHeader(key = "bookshelf-thread-controls") {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surface,
+                            item(key = "bookshelf-thread-count") {
+                                BookshelfThreadCountHeader(
+                                    displayedCount = displayedThreads.size,
+                                    totalCount = snapshot.counts.all,
                                     modifier = Modifier.animateItem(
                                         fadeInSpec = fadeInSpec,
                                         fadeOutSpec = fadeOutSpec,
                                         placementSpec = null,
-                                    ).fillMaxWidth(),
-                                ) {
-                                    CustomListDisplayControls(
-                                        readFilter = readFilter,
-                                        onReadFilterChange = { readFilter = it },
-                                        publicationOrder = publicationOrder,
-                                        onPublicationOrderChange = { publicationOrder = it },
-                                        counts = snapshot.counts,
-                                    )
-                                }
+                                    ),
+                                )
                             }
                         }
                         if (displayedThreads.isEmpty() && !syncing) {
@@ -997,6 +1007,19 @@ internal fun CustomListDetailScreen(
                             CustomListThreadCard(
                                 thread = thread,
                                 onClick = onThread,
+                                quickReaderMode = target.quickReaderMode,
+                                onQuickReader = {
+                                    val readerTarget = resolveQuickReaderTarget(
+                                        list = target,
+                                        lastReadFloor = histories[thread.threadId]?.lastReadFloor,
+                                    )
+                                    onQuickReader(
+                                        thread,
+                                        readerTarget.targetFloor,
+                                        readerTarget.targetPostIndex,
+                                        readerTarget.mode,
+                                    )
+                                },
                                 selectionMode = selectionMode,
                                 canModify = canSyncAndEdit,
                                 selected = thread.threadId in selectedThreadIds,
@@ -1013,7 +1036,6 @@ internal fun CustomListDetailScreen(
                                         animatedVisibilityScope,
                                     )
                                 }),
-                                onExclude = { pendingExcludeThread = thread },
                             )
                         }
                     }
@@ -1044,73 +1066,35 @@ internal fun CustomListDetailScreen(
                 onDismiss = { downloadDialogOpen = false },
             )
         }
-        pendingExcludeThread?.let { target ->
-            AlertDialog(
-                onDismissRequest = { pendingExcludeThread = null },
-                title = { Text(stringResource(R.string.custom_list_exclude_confirm_title)) },
-                text = {
-                    Text(
-                        stringResource(
-                            R.string.custom_list_exclude_confirm_message,
-                            target.subject,
-                        ),
+        if (filterSheetOpen && currentList != null) {
+            BookshelfDetailFilterSheet(
+                readFilter = readFilter,
+                onReadFilterChange = { readFilter = it },
+                publicationOrder = publicationOrder,
+                onPublicationOrderChange = { publicationOrder = it },
+                counts = displaySnapshot.counts,
+                quickReaderPostIndex = currentList.quickReaderPostIndex,
+                quickReaderMode = currentList.quickReaderMode,
+                quickReaderResumeLastFloor = currentList.quickReaderResumeLastFloor,
+                onQuickReaderSettingsChange = { postIndex, mode, resumeLastFloor ->
+                    val updatedList = currentList.copy(
+                        quickReaderPostIndex = postIndex,
+                        quickReaderMode = mode,
+                        quickReaderResumeLastFloor = resumeLastFloor,
                     )
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            val targetId = target.threadId
-                            pendingExcludeThread = null
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    database.excludeThread(listId, targetId)
-                                }
-                                val remaining = displaySnapshot.threads.filterNot { it.threadId == targetId }
-                                val snapshotReadThreadIds = latestReadThreadIds
-                                val snapshotReadFilter = latestReadFilter
-                                val snapshotPublicationOrder = latestPublicationOrder
-                                val snapshotQuery = latestDisplayQuery
-                                val updated = withContext(Dispatchers.Default) {
-                                    buildCustomListThreadsDisplaySnapshot(
-                                        threads = remaining,
-                                        readThreadIds = snapshotReadThreadIds,
-                                        readFilter = snapshotReadFilter,
-                                        publicationOrder = snapshotPublicationOrder,
-                                        today = today,
-                                        query = snapshotQuery,
-                                    )
-                                }
-                                val nextVersion = threadsVersion + 1L
-                                threadsVersion = nextVersion
-                                displaySnapshot = updated
-                                displayQueryKey = CustomListDisplayQueryKey(
-                                    threadsVersion = nextVersion,
-                                    readThreadIds = snapshotReadThreadIds,
-                                    readFilter = snapshotReadFilter,
-                                    publicationOrder = snapshotPublicationOrder,
-                                    today = today,
-                                    query = snapshotQuery,
-                                )
-                                selectedThreadIds = selectedThreadIds - targetId
-                                list = list?.copy(
-                                    threadCount = (list?.threadCount ?: 1)
-                                        .minus(1).coerceAtLeast(0),
-                                    excludedCount = (list?.excludedCount ?: 0) + 1,
-                                )
-                            }
-                        },
-                    ) {
-                        Text(
-                            stringResource(R.string.custom_list_exclude_confirm_action),
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                    list = updatedList
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            database.updateQuickReaderSettings(
+                                id = listId,
+                                postIndex = postIndex,
+                                mode = mode,
+                                resumeLastFloor = resumeLastFloor,
+                            )
+                        }
                     }
                 },
-                dismissButton = {
-                    TextButton(onClick = { pendingExcludeThread = null }) {
-                        Text(stringResource(R.string.custom_list_cancel))
-                    }
-                },
+                onDismiss = { filterSheetOpen = false },
             )
         }
     }
@@ -1119,95 +1103,22 @@ internal fun CustomListDetailScreen(
 private const val TAG = "CustomListScreen"
 
 @Composable
-private fun CustomListDisplayControls(
-    readFilter: ThreadReadFilter,
-    onReadFilterChange: (ThreadReadFilter) -> Unit,
-    publicationOrder: ThreadPublicationOrder,
-    onPublicationOrderChange: (ThreadPublicationOrder) -> Unit,
-    counts: CustomListFilterCounts,
+private fun BookshelfThreadCountHeader(
+    displayedCount: Int,
+    totalCount: Int,
+    modifier: Modifier = Modifier,
 ) {
-    var orderMenuExpanded by remember { mutableStateOf(false) }
-    val readFilterLabel = stringResource(R.string.custom_list_read_filter)
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            LazyRow(
-                modifier = Modifier
-                    .weight(1f)
-                    .semantics { contentDescription = readFilterLabel },
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(listOf(ThreadReadFilter.UNREAD, ThreadReadFilter.READ, ThreadReadFilter.ALL)) { filter ->
-                    FilterChip(
-                        selected = readFilter == filter,
-                        onClick = { onReadFilterChange(filter) },
-                        label = {
-                            val labelText = when (filter) {
-                                ThreadReadFilter.UNREAD -> if (counts.all > 0) {
-                                    stringResource(R.string.custom_list_filter_unread_count, counts.unread)
-                                } else {
-                                    stringResource(R.string.custom_list_unread_only)
-                                }
-                                ThreadReadFilter.READ -> if (counts.all > 0) {
-                                    stringResource(R.string.custom_list_filter_read_count, counts.read)
-                                } else {
-                                    stringResource(R.string.custom_list_read_only)
-                                }
-                                ThreadReadFilter.ALL -> if (counts.all > 0) {
-                                    stringResource(R.string.custom_list_filter_all_count, counts.all)
-                                } else {
-                                    stringResource(R.string.custom_list_read_all)
-                                }
-                            }
-                            Text(labelText)
-                        },
-                    )
-                }
-            }
-            Box {
-                TextButton(onClick = { orderMenuExpanded = true }) {
-                    Icon(
-                        Icons.Rounded.SwapVert,
-                        contentDescription = stringResource(R.string.custom_list_publication_order),
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        stringResource(
-                            if (publicationOrder == ThreadPublicationOrder.NEWEST_FIRST) {
-                                R.string.custom_list_newest_first
-                            } else {
-                                R.string.custom_list_oldest_first
-                            },
-                        ),
-                    )
-                }
-                DropdownMenu(
-                    expanded = orderMenuExpanded,
-                    onDismissRequest = { orderMenuExpanded = false },
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.custom_list_newest_first)) },
-                        onClick = {
-                            orderMenuExpanded = false
-                            onPublicationOrderChange(ThreadPublicationOrder.NEWEST_FIRST)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.custom_list_oldest_first)) },
-                        onClick = {
-                            orderMenuExpanded = false
-                            onPublicationOrderChange(ThreadPublicationOrder.OLDEST_FIRST)
-                        },
-                    )
-                }
-            }
-        }
+    Column(modifier.fillMaxWidth()) {
+        Text(
+            text = if (displayedCount == totalCount) {
+                stringResource(R.string.bookshelf_detail_thread_count, totalCount)
+            } else {
+                stringResource(R.string.bookshelf_detail_thread_count_filtered, displayedCount, totalCount)
+            },
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+        )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     }
 }
@@ -1216,7 +1127,8 @@ private fun CustomListDisplayControls(
 private fun CustomListThreadCard(
     thread: CustomListThread,
     onClick: (CustomListThread) -> Unit,
-    onExclude: () -> Unit,
+    quickReaderMode: CustomListQuickReaderMode,
+    onQuickReader: () -> Unit,
     selectionMode: Boolean,
     canModify: Boolean,
     selected: Boolean,
@@ -1269,19 +1181,24 @@ private fun CustomListThreadCard(
                 replyCount = thread.replyCount,
                 viewCount = thread.viewCount,
                 resolveMissingAuthor = true,
-                headerTrailing = if (selectionMode || !canModify) {
+                headerTrailing = if (selectionMode) {
                     null
                 } else {
                     {
                         IconButton(
-                            onClick = onExclude,
+                            enabled = interactionEnabled,
+                            onClick = onQuickReader,
                             modifier = Modifier.size(28.dp),
                         ) {
                             Icon(
-                                Icons.Rounded.Block,
-                                contentDescription = stringResource(R.string.custom_list_exclude_thread),
+                                if (quickReaderMode == CustomListQuickReaderMode.IMAGES) {
+                                    Icons.Rounded.Image
+                                } else {
+                                    Icons.AutoMirrored.Rounded.MenuBook
+                                },
+                                contentDescription = stringResource(R.string.bookshelf_quick_reader_action),
                                 modifier = Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }

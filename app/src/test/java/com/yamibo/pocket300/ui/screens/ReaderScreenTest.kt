@@ -519,6 +519,133 @@ class ReaderScreenTest {
         assertEquals(1, resolveInitialReaderImageIndex(images, null, emptyMap(), fallbackIndex = 9))
     }
 
+    @Test
+    fun selectsDownloadedPostByFloorOrIndexWithFallbacks() {
+        val base = readerContent(source = ReaderContentSource.DOWNLOAD)
+        val post1 = base.post.copy(id = 2001, number = 1, position = 1)
+        val post2 = base.post.copy(id = 2002, number = 2, position = 2)
+        val post5 = base.post.copy(id = 2005, number = 5, position = 5)
+        val downloaded = DownloadedThread(
+            manifest = ThreadDownloadManifest(
+                snapshot = ThreadDownloadSnapshot(
+                    thread = base.thread,
+                    poll = null,
+                    posts = listOf(post1, post2, post5),
+                    capturedPageCount = 1,
+                    sourcePageSize = 20,
+                    sourceTotalPosts = 3,
+                ),
+                images = emptyList(),
+                requestedAt = 1L,
+                completedAt = 2L,
+            ),
+            directory = File("/tmp/thread-1000"),
+        )
+
+        assertEquals(2002, downloaded.toReaderContentByTarget(postId = 0, targetPostIndex = 2)?.post?.id)
+        assertEquals(2005, downloaded.toReaderContentByTarget(postId = 0, targetPostIndex = 99)?.post?.id)
+        assertEquals(2005, downloaded.toReaderContentByTarget(postId = 0, targetFloor = 5)?.post?.id)
+        assertEquals(2002, downloaded.toReaderContentByTarget(postId = 0, targetFloor = 4)?.post?.id)
+    }
+
+    @Test
+    fun resolvesNetworkReaderTargetByPostIndexAcrossPages() = runBlocking {
+        val base = readerContent()
+        val page1Posts = (1..2).map { index ->
+            base.post.copy(id = 2000 + index, number = index, position = index)
+        }
+        val page2Posts = (3..4).map { index ->
+            base.post.copy(id = 2000 + index, number = index, position = index)
+        }
+        val pages = mapOf(
+            1 to YamiboThreadPostsPage(
+                canComment = false,
+                pagination = YamiboThreadPostsPagination(true, 1, 2, 2, 4),
+                poll = null,
+                posts = page1Posts,
+                thread = base.thread,
+            ),
+            2 to YamiboThreadPostsPage(
+                canComment = false,
+                pagination = YamiboThreadPostsPagination(false, 2, 2, 2, 4),
+                poll = null,
+                posts = page2Posts,
+                thread = base.thread,
+            ),
+        )
+
+        val (page, post) = resolveNetworkReaderTarget(
+            postId = 0,
+            activePage = 1,
+            targetFloor = 0,
+            targetPostIndex = 3,
+            loadPage = { pages.getValue(it) },
+            findPostPage = { null },
+            postNotFoundMessage = "not found",
+        )
+        assertEquals(2, page.pagination.page)
+        assertEquals(2003, post.id)
+
+        val (_, clampedPost) = resolveNetworkReaderTarget(
+            postId = 0,
+            activePage = 1,
+            targetFloor = 0,
+            targetPostIndex = 99,
+            loadPage = { pages.getValue(it) },
+            findPostPage = { null },
+            postNotFoundMessage = "not found",
+        )
+        assertEquals(2004, clampedPost.id)
+    }
+
+    @Test
+    fun resolvesNetworkReaderTargetByFloorEvenWhenEarlierFloorsWereDeleted() = runBlocking {
+        val base = readerContent()
+        val page1 = YamiboThreadPostsPage(
+            canComment = false,
+            pagination = YamiboThreadPostsPagination(true, 1, 2, 3, 6),
+            poll = null,
+            posts = listOf(
+                base.post.copy(id = 2001, number = 1, position = 1),
+                base.post.copy(id = 2005, number = 5, position = 5),
+            ),
+            thread = base.thread,
+        )
+        val page2 = YamiboThreadPostsPage(
+            canComment = false,
+            pagination = YamiboThreadPostsPagination(true, 2, 2, 3, 6),
+            poll = null,
+            posts = listOf(
+                base.post.copy(id = 2006, number = 6, position = 6),
+                base.post.copy(id = 2008, number = 8, position = 8),
+            ),
+            thread = base.thread,
+        )
+        val page3 = YamiboThreadPostsPage(
+            canComment = false,
+            pagination = YamiboThreadPostsPagination(false, 3, 2, 3, 6),
+            poll = null,
+            posts = listOf(
+                base.post.copy(id = 2010, number = 10, position = 10),
+                base.post.copy(id = 2012, number = 12, position = 12),
+            ),
+            thread = base.thread,
+        )
+        val pages = mapOf(1 to page1, 2 to page2, 3 to page3)
+
+        val (resolvedPage, resolvedPost) = resolveNetworkReaderTarget(
+            postId = 0,
+            activePage = 1,
+            targetFloor = 6,
+            targetPostIndex = 0,
+            loadPage = { pages.getValue(it) },
+            findPostPage = { null },
+            postNotFoundMessage = "not found",
+        )
+        assertEquals(2, resolvedPage.pagination.page)
+        assertEquals(2006, resolvedPost.id)
+    }
+
     private fun readerContent(
         source: ReaderContentSource = ReaderContentSource.NETWORK,
         localImages: Map<String, String> = emptyMap(),

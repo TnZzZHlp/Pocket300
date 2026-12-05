@@ -19,6 +19,15 @@ class CustomListModelsTest {
     }
 
     @Test
+    fun parsesStoredQuickReaderModesAndFallsBackToText() {
+        assertEquals(CustomListQuickReaderMode.TEXT, parseCustomListQuickReaderMode("text"))
+        assertEquals(CustomListQuickReaderMode.IMAGES, parseCustomListQuickReaderMode("images"))
+        assertEquals(CustomListQuickReaderMode.IMAGES, parseCustomListQuickReaderMode("IMAGES"))
+        assertEquals(CustomListQuickReaderMode.TEXT, parseCustomListQuickReaderMode(null))
+        assertEquals(CustomListQuickReaderMode.TEXT, parseCustomListQuickReaderMode("unknown"))
+    }
+
+    @Test
     fun splitsKeywordsUsingLineBreaks() {
         assertEquals(
             listOf("百合", "轻小说", "漫画", "动画"),
