@@ -20,6 +20,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
@@ -29,6 +30,33 @@ import com.yamibo.pocket300.api.POCKET300_USER_AGENT
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
+
+internal data class ReplyEditorColors(
+    val surface: String,
+    val ink: String,
+    val muted: String,
+    val accent: String,
+    val panel: String,
+    val dark: Boolean,
+) {
+    fun toJson(): JSONObject = JSONObject(
+        mapOf(
+            "surface" to surface,
+            "ink" to ink,
+            "muted" to muted,
+            "accent" to accent,
+            "panel" to panel,
+            "scheme" to if (dark) "dark" else "light",
+        ),
+    )
+}
+
+internal fun applyInitialEditorTheme(html: String, colors: ReplyEditorColors): String {
+    val scheme = if (colors.dark) "dark" else "light"
+    val rootRule = ":root { color-scheme: $scheme; --surface: ${colors.surface}; --ink: ${colors.ink}; " +
+        "--muted: ${colors.muted}; --accent: ${colors.accent}; --panel: ${colors.panel}; }"
+    return html.replaceFirst(EDITOR_ROOT_STYLE_REGEX, rootRule)
+}
 
 internal data class ReplyFormat(
     val bold: Boolean = false,
@@ -86,12 +114,19 @@ internal class ReplyEditorPage {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    fun create(context: Context, initialHtml: () -> String, onContent: (String?) -> Unit): WebView {
+    fun create(
+        context: Context,
+        backgroundColor: Int,
+        initialColors: ReplyEditorColors,
+        initialHtml: () -> String,
+        onContent: (String?) -> Unit,
+    ): WebView {
         ready = false
         failed = false
         format = ReplyFormat()
         return WebView(context).also { view ->
             webView = view
+            view.setBackgroundColor(backgroundColor)
             view.settings.apply {
                 javaScriptEnabled = true
                 allowFileAccess = false
@@ -105,8 +140,13 @@ internal class ReplyEditorPage {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
 
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = when {
-                    request.isForMainFrame && request.url == editorUri ->
-                        WebResourceResponse("text/html", "UTF-8", context.assets.open("reply_editor.html"))
+                    request.isForMainFrame && request.url == editorUri -> {
+                        val template = context.assets.open("reply_editor.html").bufferedReader(Charsets.UTF_8).use {
+                            it.readText()
+                        }
+                        val themedHtml = applyInitialEditorTheme(template, initialColors)
+                        WebResourceResponse("text/html", "UTF-8", ByteArrayInputStream(themedHtml.toByteArray(Charsets.UTF_8)))
+                    }
                     !request.isForMainFrame && request.method == "GET" &&
                         request.url.scheme == "https" && request.url.authority == EDITOR_HOST ->
                         replyAttachmentPreview(context.cacheDir, request.url.path)
@@ -127,10 +167,19 @@ internal class ReplyEditorPage {
                 override fun onPageFinished(view: WebView, url: String?) {
                     if (webView !== view || url != EDITOR_URL || ready || failed) return
                     val html = JSONObject.quote(initialHtml())
-                    view.evaluateJavascript("window.replyEditor.load($html); true;") {
+                    val appliedSettings = settings
+                    val initScript = buildString {
+                        append("window.replyEditor.load(").append(html).append(");")
+                        if (appliedSettings != null) append(appliedSettings)
+                        append("true;")
+                    }
+                    view.evaluateJavascript(initScript) {
                         if (webView === view) {
                             if (it == "true") {
-                                settings?.let { script -> view.evaluateJavascript(script, null) }
+                                val latestSettings = settings
+                                if (latestSettings != null && latestSettings != appliedSettings) {
+                                    view.evaluateJavascript(latestSettings, null)
+                                }
                                 ready = true
                                 smileys?.takeIf { urls -> urls.isNotEmpty() }?.let { urls ->
                                     evaluate("hydrateSmilies(${JSONObject(urls)})")
@@ -184,8 +233,9 @@ internal class ReplyEditorPage {
 private const val EDITOR_HOST = "reply-editor.pocket300.invalid"
 internal const val REPLY_EDITOR_ORIGIN = "https://$EDITOR_HOST"
 private const val EDITOR_URL = "$REPLY_EDITOR_ORIGIN/reply_editor.html"
-private val editorUri = EDITOR_URL.toUri()
+private val editorUri by lazy { EDITOR_URL.toUri() }
 private const val BRIDGE_NAME = "ReplyEditor"
+private val EDITOR_ROOT_STYLE_REGEX = Regex(""":root\s*\{[^}]*\}""")
 
 @Composable
 internal fun ReplyEditorWebView(
@@ -199,25 +249,34 @@ internal fun ReplyEditorWebView(
     val currentInitialHtml = rememberUpdatedState(initialHtml)
     val currentOnContent = rememberUpdatedState(onContent)
     val scheme = MaterialTheme.colorScheme
-    val colors = remember(scheme) {
-        JSONObject(
-            mapOf(
-                "surface" to scheme.surface.cssColor(),
-                "ink" to scheme.onSurface.cssColor(),
-                "muted" to scheme.onSurfaceVariant.cssColor(),
-                "accent" to scheme.primary.cssColor(),
-                "panel" to scheme.surfaceContainerLow.cssColor(),
-            ),
+    val editorColors = remember(scheme) {
+        ReplyEditorColors(
+            surface = scheme.surface.cssColor(),
+            ink = scheme.onSurface.cssColor(),
+            muted = scheme.onSurfaceVariant.cssColor(),
+            accent = scheme.primary.cssColor(),
+            panel = scheme.surfaceContainerLow.cssColor(),
+            dark = scheme.surface.luminance() < 0.5f,
         )
     }
+    val colorsJson = remember(editorColors) { editorColors.toJson() }
+    val surfaceArgb = scheme.surface.toArgb()
     val hint = stringResource(R.string.thread_reply_hint)
     val imageLabel = stringResource(R.string.reply_editor_attachment)
     AndroidView(
         modifier = modifier,
-        factory = { context -> page.create(context, { currentInitialHtml.value() }, { currentOnContent.value(it) }) },
+        factory = { context ->
+            page.create(
+                context = context,
+                backgroundColor = surfaceArgb,
+                initialColors = editorColors,
+                initialHtml = { currentInitialHtml.value() },
+                onContent = { currentOnContent.value(it) },
+            )
+        },
         update = { view ->
-            view.setBackgroundColor(scheme.surface.toArgb())
-            page.update(colors, hint, imageLabel, enabled, smileys)
+            view.setBackgroundColor(surfaceArgb)
+            page.update(colorsJson, hint, imageLabel, enabled, smileys)
         },
         onRelease = page::release,
     )

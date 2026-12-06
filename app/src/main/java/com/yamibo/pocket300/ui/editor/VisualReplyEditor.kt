@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -256,6 +257,9 @@ internal fun VisualReplyEditor(
                             smileys = smileyUrls,
                             modifier = Modifier.fillMaxSize(),
                         )
+                        if (!page.ready && !page.failed) {
+                            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface))
+                        }
                         if (page.failed) {
                             Surface(Modifier.fillMaxSize()) {
                                 Text(stringResource(R.string.reply_editor_visual_failed), Modifier.padding(16.dp))
