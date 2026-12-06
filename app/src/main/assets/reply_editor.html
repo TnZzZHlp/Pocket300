@@ -107,6 +107,7 @@ window.replyEditor = {
         savedRange = null;
     },
     setTheme(colors) {
+        if (colors.scheme) document.documentElement.style.colorScheme = colors.scheme;
         for (const name of ['surface', 'ink', 'muted', 'accent', 'panel']) {
             document.documentElement.style.setProperty('--' + name, colors[name]);
         }
