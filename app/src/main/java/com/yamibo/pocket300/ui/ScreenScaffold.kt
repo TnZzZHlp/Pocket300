@@ -1,6 +1,8 @@
 package com.yamibo.pocket300.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -263,6 +265,7 @@ internal fun <T> LoadContent(
     onRetry: (() -> Unit)? = null,
     failureMessage: String = "",
     loading: @Composable () -> Unit = { Loading() },
+    fadeContentChange: () -> Boolean = { true },
     content: @Composable (T) -> Unit,
 ) {
     var lastReady by remember { mutableStateOf<LoadState.Ready<T>?>(null) }
@@ -273,7 +276,11 @@ internal fun <T> LoadContent(
         targetState = state.toPhase(),
         modifier = Modifier.fillMaxSize().padding(padding),
         transitionSpec = {
-            fadeIn(tween(ContentFadeInDurationMillis)) togetherWith fadeOut(tween(ContentFadeOutDurationMillis))
+            if (fadeContentChange()) {
+                fadeIn(tween(ContentFadeInDurationMillis)) togetherWith fadeOut(tween(ContentFadeOutDurationMillis))
+            } else {
+                EnterTransition.None togetherWith ExitTransition.None
+            }
         },
         label = "load-content",
     ) { phase ->

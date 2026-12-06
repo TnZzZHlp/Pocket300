@@ -1009,7 +1009,7 @@ internal fun CustomListDetailScreen(
                                 )
                             }
                         }
-                        items(displayedThreads, key = CustomListThread::threadId) { thread ->
+                        items(displayedThreads, key = CustomListThread::threadId, contentType = { "thread" }) { thread ->
                             CustomListThreadCard(
                                 thread = thread,
                                 onClick = onThread,

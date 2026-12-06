@@ -1,11 +1,10 @@
 package com.yamibo.pocket300.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -77,7 +76,6 @@ internal fun ThreadCardSurface(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ThreadCardContent(
     threadId: Int,
@@ -107,11 +105,10 @@ internal fun ThreadCardContent(
                 size = 22.dp,
                 useInitials = false,
             )
-            FlowRow(
+            ThreadCardMetadata(
                 modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
+                horizontalSpacing = 6.dp,
+                verticalSpacing = 2.dp,
             ) {
                 resolvedAuthor?.name?.takeIf(String::isNotBlank)?.let {
                     Text(
@@ -154,19 +151,17 @@ internal fun ThreadCardContent(
                 }
             }
             category?.takeIf(String::isNotBlank)?.let {
-                Surface(
-                    shape = MaterialTheme.shapes.extraSmall,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ) {
-                    Text(
-                        text = it,
-                        modifier = Modifier.widthIn(max = 120.dp).padding(horizontal = 6.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    text = it,
+                    modifier = Modifier
+                        .widthIn(max = 120.dp)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.extraSmall)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             headerTrailing?.invoke()
         }
@@ -185,11 +180,10 @@ internal fun ThreadCardContent(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FlowRow(
+            ThreadCardMetadata(
                 modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
+                horizontalSpacing = 12.dp,
+                verticalSpacing = 6.dp,
             ) {
                 replyCount?.let {
                     ThreadMetric(Icons.AutoMirrored.Rounded.Comment, it, stringResource(R.string.thread_card_replies, it))
