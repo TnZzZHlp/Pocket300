@@ -43,7 +43,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -67,6 +69,7 @@ internal fun BookshelfCover(
     list: CustomThreadList,
     modifier: Modifier = Modifier,
     thumbnailWidth: Dp = BookshelfCoverThumbnailWidth,
+    placeholderIcon: Painter? = null,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     BookshelfCover(
@@ -76,6 +79,7 @@ internal fun BookshelfCover(
         modifier,
         persistCover = true,
         thumbnailWidth = thumbnailWidth,
+        placeholderIcon = placeholderIcon,
         overlay = overlay,
     )
 }
@@ -88,6 +92,7 @@ internal fun BookshelfCover(
     modifier: Modifier = Modifier,
     persistCover: Boolean = false,
     thumbnailWidth: Dp? = null,
+    placeholderIcon: Painter? = null,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
@@ -111,7 +116,12 @@ internal fun BookshelfCover(
             if (initial.isNotEmpty()) {
                 Text(initial, color = foreground, style = MaterialTheme.typography.headlineSmall)
             }
-            Icon(Icons.Rounded.AutoStories, null, Modifier.size(16.dp), tint = foreground)
+            Icon(
+                placeholderIcon ?: rememberVectorPainter(Icons.Rounded.AutoStories),
+                null,
+                Modifier.size(16.dp),
+                tint = foreground,
+            )
         }
         coverUrl?.takeIf(String::isNotBlank)?.let { url ->
             AsyncImage(
@@ -132,7 +142,7 @@ internal fun BookshelfCoverCard(
     settings: BookshelfDisplaySettings,
     unreadCount: Int,
     downloadedCount: Int,
-    syncTime: String,
+    placeholderIcon: Painter,
     refreshing: Boolean,
     refreshEnabled: Boolean,
     onOpen: () -> Unit,
@@ -164,7 +174,7 @@ internal fun BookshelfCoverCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BookshelfCover(list, Modifier.width(68.dp).then(coverModifier), coverThumbnailWidth) {
+                BookshelfCover(list, Modifier.width(68.dp).then(coverModifier), coverThumbnailWidth, placeholderIcon) {
                     if (refreshing) SyncIndicator(Modifier.align(Alignment.TopEnd).padding(4.dp))
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -186,7 +196,7 @@ internal fun BookshelfCoverCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        syncTime,
+                        bookshelfSyncTimeText(list.lastSyncedAt, System.currentTimeMillis()),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -230,7 +240,7 @@ internal fun BookshelfCoverCard(
         } else {
             val compact = settings.layoutMode == BookshelfLayoutMode.COMPACT_GRID
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                BookshelfCover(list, Modifier.fillMaxWidth().then(coverModifier), coverThumbnailWidth) {
+                BookshelfCover(list, Modifier.fillMaxWidth().then(coverModifier), coverThumbnailWidth, placeholderIcon) {
                     if (compact) {
                         Text(
                             title,

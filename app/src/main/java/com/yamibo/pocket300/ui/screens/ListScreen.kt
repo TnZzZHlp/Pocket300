@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import com.yamibo.pocket300.ui.icons.AutoStories
 import com.yamibo.pocket300.ui.icons.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -45,6 +46,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -354,6 +356,7 @@ internal fun ListScreen(
                         val availableWidth = gridWidth - gridPadding * 2 - columnSpacing * (columns - 1)
                         maxOf(BookshelfCoverThumbnailWidth, availableWidth / columns)
                     }
+                    val placeholderIcon = rememberVectorPainter(Icons.Rounded.AutoStories)
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
                         state = gridState,
@@ -377,7 +380,7 @@ internal fun ListScreen(
                                 settings = settings,
                                 unreadCount = unreadCount,
                                 downloadedCount = downloadedCount,
-                                syncTime = bookshelfSyncTimeText(list.lastSyncedAt, System.currentTimeMillis()),
+                                placeholderIcon = placeholderIcon,
                                 refreshing = list.id == activeRefreshListId,
                                 refreshEnabled = canRefresh && list.id != activeRefreshListId,
                                 coverThumbnailWidth = coverThumbnailWidth,
