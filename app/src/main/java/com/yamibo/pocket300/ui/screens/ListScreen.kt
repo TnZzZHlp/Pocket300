@@ -292,6 +292,7 @@ internal fun ListScreen(
                 onRetry = { reload++ },
                 failureMessage = (state as? LoadState.Failed)?.message.orEmpty(),
                 loading = { CustomListOverviewLoadingSkeleton() },
+                fadeContentChange = { !animatedVisibilityScope.transition.isRunning },
             ) { lists ->
                 val filter = settings.filter
                 val sort = settings.sort
