@@ -1,7 +1,9 @@
 package com.yamibo.pocket300.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -31,26 +33,40 @@ internal fun PostAuthorAvatar(
     allowRemoteImage: Boolean = true,
     useInitials: Boolean = true,
 ) {
+    val avatarUrl = author.avatarUrl?.takeIf { allowRemoteImage }
+    val colors = MaterialTheme.colorScheme
+    if (avatarUrl == null && !useInitials) {
+        Icon(
+            Icons.Rounded.Person,
+            contentDescription = null,
+            modifier = modifier
+                .size(size)
+                .background(colors.primaryContainer, CircleShape)
+                .padding(size * 0.175f),
+            tint = colors.onPrimaryContainer,
+        )
+        return
+    }
     Surface(
         modifier = modifier.size(size),
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.primaryContainer,
+        color = colors.primaryContainer,
     ) {
         Box(contentAlignment = Alignment.Center) {
             if (useInitials) {
                 Text(
                     text = author.name.firstOrNull()?.toString().orEmpty(),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = colors.onPrimaryContainer,
                 )
             } else {
                 Icon(
                     Icons.Rounded.Person,
                     contentDescription = null,
                     modifier = Modifier.size(size * 0.65f),
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    tint = colors.onPrimaryContainer,
                 )
             }
-            author.avatarUrl?.takeIf { allowRemoteImage }?.let { avatarUrl ->
+            if (avatarUrl != null) {
                 AsyncImage(
                     model = rememberPostImageRequest(resolveYamiboAvatarUrl(avatarUrl)),
                     contentDescription = stringResource(R.string.post_author_avatar, author.name),
