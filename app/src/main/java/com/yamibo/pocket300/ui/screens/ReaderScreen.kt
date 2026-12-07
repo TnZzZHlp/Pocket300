@@ -60,7 +60,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -99,6 +101,7 @@ import com.yamibo.pocket300.ui.postImageUrls
 import com.yamibo.pocket300.ui.reader.ImageReader
 import com.yamibo.pocket300.ui.reader.ImageReaderBottomBar
 import com.yamibo.pocket300.ui.reader.ImageReaderChrome
+import com.yamibo.pocket300.ui.reader.ImageReaderMode
 import com.yamibo.pocket300.ui.reader.ImageReaderPageRequest
 import com.yamibo.pocket300.ui.reader.ImageReaderPreferences
 import com.yamibo.pocket300.ui.reader.ImageReaderPreferencesStore
@@ -545,9 +548,10 @@ internal fun ReaderScreen(
         isThreadNavigation -> nextBookThread?.let { target -> { openBookThread(target) } }
         else -> nextFloorTarget?.let { target -> { navigateToFloor(target) } }
     }
+    val nextThreadTitle = nextBookThread?.subject?.takeIf(String::isNotBlank)
     val nextFooterLabels = if (isThreadNavigation) {
         ReaderNextFooterLabels(
-            pull = nextBookThread?.subject?.takeIf(String::isNotBlank)?.let {
+            pull = nextThreadTitle?.let {
                 stringResource(R.string.reader_pull_next_thread_titled, it)
             } ?: stringResource(R.string.reader_pull_next_thread),
             release = stringResource(R.string.reader_release_next_thread),
@@ -556,6 +560,7 @@ internal fun ReaderScreen(
         )
     } else null
     val effectiveImageMode = readerMode == ReaderMode.IMAGES && readerImages.isNotEmpty()
+    var controlsBottomHeightPx by remember { mutableIntStateOf(0) }
     val imageIndex = if (readerImages.isEmpty()) 0 else {
         selectedImageIndex?.coerceIn(0, readerImages.lastIndex) ?: run {
             val clickedUrl = openingContent?.initialImageUrl.takeIf {
@@ -712,6 +717,12 @@ internal fun ReaderScreen(
                                 floorNavigationReady = floorNavigationReady,
                                 onLoadNextFloor = onLoadNextFloor,
                                 nextFooterLabels = nextFooterLabels,
+                                nextThreadTitle = nextThreadTitle,
+                                controlsBottomInset = if (controlsVisible && imagePreferences.mode == ImageReaderMode.VERTICAL) {
+                                    with(LocalDensity.current) { controlsBottomHeightPx.toDp() }
+                                } else {
+                                    0.dp
+                                },
                             )
                         } else {
                             ReaderTextContent(
@@ -967,7 +978,9 @@ internal fun ReaderScreen(
                         color = colors.surface,
                         contentColor = colors.onSurface,
                         tonalElevation = if (effectiveImageMode && imagePreferences.background.isDark) 0.dp else 3.dp,
-                        modifier = Modifier.pointerInput(Unit) { detectTapGestures {} },
+                        modifier = Modifier
+                            .onSizeChanged { controlsBottomHeightPx = it.height }
+                            .pointerInput(Unit) { detectTapGestures {} },
                     ) {
                         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
                             HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))

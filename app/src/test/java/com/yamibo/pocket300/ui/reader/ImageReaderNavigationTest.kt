@@ -116,6 +116,63 @@ class ImageReaderNavigationTest {
         assertFalse(imageReaderAtFinalPage(page = 0, pageCount = 0))
     }
 
+    @Test
+    fun nextTapBeforeFinalImageStillAdvancesPage() {
+        assertEquals(
+            PagedImageNextTapOutcome.ADVANCE_PAGE,
+            resolvePagedImageNextTapOutcome(
+                atFinalPage = false,
+                hasNextFloor = true,
+                switchingFloor = true,
+                floorNavigationReady = true,
+                hasLoadNextFloor = true,
+            ),
+        )
+    }
+
+    @Test
+    fun nextTapAtFinalImageLoadsAnAvailableTarget() {
+        assertEquals(
+            PagedImageNextTapOutcome.LOAD_NEXT,
+            resolvePagedImageNextTapOutcome(
+                atFinalPage = true,
+                hasNextFloor = true,
+                switchingFloor = false,
+                floorNavigationReady = true,
+                hasLoadNextFloor = true,
+            ),
+        )
+    }
+
+    @Test
+    fun nextTapAtFinalImageShowsBoundaryOnlyWhenNavigationIsReady() {
+        assertEquals(PagedImageNextTapOutcome.SHOW_BOUNDARY, finalImageTap(floorNavigationReady = true))
+        assertEquals(PagedImageNextTapOutcome.NONE, finalImageTap(floorNavigationReady = false))
+    }
+
+    @Test
+    fun nextTapAtFinalImageDoesNothingWhileSwitchingOrWhenCallbackIsMissing() {
+        assertEquals(
+            PagedImageNextTapOutcome.NONE,
+            finalImageTap(hasNextFloor = true, switchingFloor = true, hasLoadNextFloor = true),
+        )
+        assertEquals(PagedImageNextTapOutcome.NONE, finalImageTap(switchingFloor = true))
+        assertEquals(PagedImageNextTapOutcome.NONE, finalImageTap(hasNextFloor = true))
+    }
+
+    private fun finalImageTap(
+        floorNavigationReady: Boolean = true,
+        hasNextFloor: Boolean = false,
+        switchingFloor: Boolean = false,
+        hasLoadNextFloor: Boolean = false,
+    ) = resolvePagedImageNextTapOutcome(
+        atFinalPage = true,
+        hasNextFloor = hasNextFloor,
+        switchingFloor = switchingFloor,
+        floorNavigationReady = floorNavigationReady,
+        hasLoadNextFloor = hasLoadNextFloor,
+    )
+
     private fun tap(
         x: Float,
         y: Float,

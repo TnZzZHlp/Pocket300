@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.ui.reader
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -8,13 +9,18 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.VerticalPager
@@ -52,9 +58,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
@@ -81,6 +90,8 @@ internal fun ImageReader(
     floorNavigationReady: Boolean = false,
     onLoadNextFloor: (() -> Unit)? = null,
     nextFooterLabels: ReaderNextFooterLabels? = null,
+    nextThreadTitle: String? = null,
+    controlsBottomInset: Dp = 0.dp,
 ) {
     if (images.isEmpty()) return
 
@@ -111,6 +122,15 @@ internal fun ImageReader(
                     PagedImageReader(
                         images, threadId, retryState, page, pageRequest, preferences,
                         onCurrentPageChange, onToggleControls, onImageReadingComplete,
+                        hasNextFloor = hasNextFloor,
+                        switchingFloor = switchingFloor,
+                        floorNavigationReady = floorNavigationReady,
+                        onLoadNextFloor = onLoadNextFloor,
+                        nextFloorNumber = nextFloorNumber,
+                        nextFooterLabels = nextFooterLabels,
+                        nextThreadTitle = nextThreadTitle,
+                        controlsBottomInset = controlsBottomInset,
+                        showCompactProgress = !controlsVisible && preferences.showPageNumber,
                     )
                 }
             }
@@ -148,11 +168,46 @@ private fun PagedImageReader(
     onCurrentPageChange: (Int) -> Unit,
     onToggleControls: () -> Unit,
     onImageReadingComplete: () -> Unit,
+    hasNextFloor: Boolean,
+    switchingFloor: Boolean,
+    floorNavigationReady: Boolean,
+    onLoadNextFloor: (() -> Unit)?,
+    nextFloorNumber: Int?,
+    nextFooterLabels: ReaderNextFooterLabels?,
+    nextThreadTitle: String?,
+    controlsBottomInset: Dp,
+    showCompactProgress: Boolean,
 ) {
     val pager = rememberPagerState(initialPage = currentPage) { images.size }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val reportPage by rememberUpdatedState(onCurrentPageChange)
     var zoomedPage by remember(preferences.scaleType) { mutableIntStateOf(-1) }
+    val direction = when (preferences.mode) {
+        ImageReaderMode.LEFT_TO_RIGHT -> PagedImageNextPullDirection.LEFT
+        ImageReaderMode.RIGHT_TO_LEFT -> PagedImageNextPullDirection.RIGHT
+        ImageReaderMode.VERTICAL -> PagedImageNextPullDirection.UP
+        ImageReaderMode.WEBTOON -> error("Expected a paged image reader mode")
+    }
+    val labels = pagedImageNextFooterLabels(direction, nextFooterLabels, nextThreadTitle, nextFloorNumber)
+    val vertical = direction == PagedImageNextPullDirection.UP
+    val finalPageList = if (vertical && preferences.scaleType == ImageReaderScaleType.FIT_WIDTH) {
+        key(threadId, images.lastIndex, images.last()) { rememberLazyListState() }
+    } else null
+    fun atUnzoomedFinalPage() = imageReaderAtFinalPage(pager.currentPage, images.size) &&
+        zoomedPage != pager.currentPage
+
+    val pullController = key(threadId, preferences.scaleType, images.lastIndex, images.last()) {
+        rememberPagedImageNextPullController(
+            direction = direction,
+            canPull = {
+                floorNavigationReady && !switchingFloor && atUnzoomedFinalPage() &&
+                    !pager.canScrollForward && (!vertical || finalPageList?.canScrollForward != true)
+            },
+            canTrigger = hasNextFloor && !switchingFloor && onLoadNextFloor != null,
+            onLoadNextFloor = onLoadNextFloor,
+        )
+    }
 
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.collect { reportPage(it) }
@@ -168,11 +223,32 @@ private fun PagedImageReader(
         LaunchedEffect(isCurrentPage, zoom.isZoomed) {
             if (isCurrentPage) zoomedPage = if (zoom.isZoomed) page else -1
         }
-        val onTapAction: (ImageReaderTapAction) -> Unit = { action ->
+        val onTapAction: (ImageReaderTapAction) -> Unit = tap@{ action ->
             when (action) {
                 ImageReaderTapAction.TOGGLE_CONTROLS -> onToggleControls()
-                ImageReaderTapAction.PREVIOUS, ImageReaderTapAction.NEXT -> scope.launch {
+                ImageReaderTapAction.PREVIOUS -> scope.launch {
                     pager.animateScrollToPage(imageReaderPageAfterAction(page, images.size, action))
+                }
+                ImageReaderTapAction.NEXT -> {
+                    val atFinalPage = imageReaderAtFinalPage(page, images.size)
+                    if (atFinalPage && page != pager.currentPage) return@tap
+
+                    val outcome = resolvePagedImageNextTapOutcome(
+                        atFinalPage = atFinalPage,
+                        hasNextFloor = hasNextFloor,
+                        switchingFloor = switchingFloor,
+                        floorNavigationReady = floorNavigationReady,
+                        hasLoadNextFloor = onLoadNextFloor != null,
+                    )
+                    when (outcome) {
+                        PagedImageNextTapOutcome.ADVANCE_PAGE -> scope.launch {
+                            pager.animateScrollToPage(page + 1)
+                        }
+                        PagedImageNextTapOutcome.LOAD_NEXT -> onLoadNextFloor?.invoke()
+                        PagedImageNextTapOutcome.SHOW_BOUNDARY ->
+                            Toast.makeText(context, labels.last, Toast.LENGTH_SHORT).show()
+                        PagedImageNextTapOutcome.NONE -> Unit
+                    }
                 }
                 ImageReaderTapAction.NONE -> Unit
             }
@@ -185,30 +261,53 @@ private fun PagedImageReader(
                 preferences.tapNavigation, zoom, onTapAction, notifyWhenLoaded, onImageReadingComplete,
             )
         } else {
+            val list = finalPageList.takeIf { page == images.lastIndex } ?: rememberLazyListState()
             FitWidthReaderImage(
                 images[page], threadId, page, retryState, description, preferences.mode,
-                preferences.tapNavigation, zoom, onTapAction, notifyWhenLoaded, onImageReadingComplete,
+                preferences.tapNavigation, list, zoom, onTapAction, notifyWhenLoaded, onImageReadingComplete,
             )
         }
     }
 
-    if (preferences.mode == ImageReaderMode.VERTICAL) {
-        VerticalPager(
-            state = pager,
-            userScrollEnabled = zoomedPage != pager.currentPage,
-            beyondViewportPageCount = 2,
-            key = { imageReaderPageKey(it, images[it]) },
-            modifier = Modifier.fillMaxSize(),
-        ) { Page(it) }
-    } else {
-        HorizontalPager(
-            state = pager,
-            reverseLayout = preferences.mode == ImageReaderMode.RIGHT_TO_LEFT,
-            userScrollEnabled = zoomedPage != pager.currentPage,
-            beyondViewportPageCount = 2,
-            key = { imageReaderPageKey(it, images[it]) },
-            modifier = Modifier.fillMaxSize(),
-        ) { Page(it) }
+    val layoutDirection = if (vertical) LocalLayoutDirection.current else LayoutDirection.Ltr
+    CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+        Box(Modifier.fillMaxSize().nestedScroll(pullController.nestedScrollConnection)) {
+            if (vertical) {
+                VerticalPager(
+                    state = pager,
+                    userScrollEnabled = zoomedPage != pager.currentPage,
+                    beyondViewportPageCount = 2,
+                    key = { imageReaderPageKey(it, images[it]) },
+                    modifier = Modifier.fillMaxSize(),
+                ) { Page(it) }
+            } else {
+                HorizontalPager(
+                    state = pager,
+                    reverseLayout = direction == PagedImageNextPullDirection.RIGHT,
+                    userScrollEnabled = zoomedPage != pager.currentPage,
+                    beyondViewportPageCount = 2,
+                    key = { imageReaderPageKey(it, images[it]) },
+                    modifier = Modifier.fillMaxSize(),
+                ) { Page(it) }
+            }
+
+            if (atUnzoomedFinalPage() && (switchingFloor || pullController.state.pullDistancePx > 0f)) {
+                val position = when (direction) {
+                    PagedImageNextPullDirection.LEFT -> Modifier.align(Alignment.CenterEnd).navigationBarsPadding()
+                    PagedImageNextPullDirection.RIGHT -> Modifier.align(Alignment.CenterStart).navigationBarsPadding()
+                    PagedImageNextPullDirection.UP -> {
+                        val systemInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        val progressInset = if (showCompactProgress) 56.dp else 0.dp
+                        Modifier.align(Alignment.BottomCenter)
+                            .padding(bottom = maxOf(controlsBottomInset, systemInset, progressInset))
+                    }
+                }
+                PagedImageNextEdgeIndicator(
+                    direction, pullController.state, hasNextFloor, switchingFloor, labels,
+                    modifier = position.padding(12.dp),
+                )
+            }
+        }
     }
 }
 
@@ -262,12 +361,12 @@ private fun FitWidthReaderImage(
     contentDescription: String,
     mode: ImageReaderMode,
     tapNavigation: Boolean,
+    list: LazyListState,
     zoom: ReaderZoom,
     onTapAction: (ImageReaderTapAction) -> Unit,
     notifyWhenLoaded: Boolean,
     onLoaded: () -> Unit,
 ) {
-    val list = rememberLazyListState()
     val gestures = Modifier.readerZoomGestures(zoom, mode, tapNavigation, onTapAction, fitWidth = true) { centroid, scale, pan ->
         zoom.transformFitWidth(list, centroid, scale, pan)
     }

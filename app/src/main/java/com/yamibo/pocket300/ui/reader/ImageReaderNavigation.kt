@@ -82,6 +82,27 @@ internal fun imageReaderPageAfterAction(
     }
 }
 
+internal enum class PagedImageNextTapOutcome {
+    ADVANCE_PAGE,
+    LOAD_NEXT,
+    SHOW_BOUNDARY,
+    NONE,
+}
+
+internal fun resolvePagedImageNextTapOutcome(
+    atFinalPage: Boolean,
+    hasNextFloor: Boolean,
+    switchingFloor: Boolean,
+    floorNavigationReady: Boolean,
+    hasLoadNextFloor: Boolean,
+): PagedImageNextTapOutcome = when {
+    !atFinalPage -> PagedImageNextTapOutcome.ADVANCE_PAGE
+    switchingFloor -> PagedImageNextTapOutcome.NONE
+    hasNextFloor && hasLoadNextFloor -> PagedImageNextTapOutcome.LOAD_NEXT
+    !hasNextFloor && floorNavigationReady -> PagedImageNextTapOutcome.SHOW_BOUNDARY
+    else -> PagedImageNextTapOutcome.NONE
+}
+
 internal fun imageReaderPageFromSlider(value: Float, pageCount: Int): Int =
     if (pageCount <= 0) 0 else value.roundToInt().coerceIn(0, pageCount - 1)
 

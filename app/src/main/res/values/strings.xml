@@ -586,6 +586,14 @@
     <string name="reader_release_next_floor_numbered">松开加载第 %1$d 楼</string>
     <string name="reader_loading_next_floor">正在加载下一楼…</string>
     <string name="reader_last_floor">已是最后一楼</string>
+    <string name="reader_swipe_left_next_thread">继续左滑进入下一主题</string>
+    <string name="reader_swipe_left_next_thread_titled">继续左滑进入下一主题：%1$s</string>
+    <string name="reader_swipe_right_next_thread">继续右滑进入下一主题</string>
+    <string name="reader_swipe_right_next_thread_titled">继续右滑进入下一主题：%1$s</string>
+    <string name="reader_swipe_left_next_floor">继续左滑加载下一楼</string>
+    <string name="reader_swipe_left_next_floor_numbered">继续左滑加载第 %1$d 楼</string>
+    <string name="reader_swipe_right_next_floor">继续右滑加载下一楼</string>
+    <string name="reader_swipe_right_next_floor_numbered">继续右滑加载第 %1$d 楼</string>
     <string name="forum_empty_threads_title">暂无帖子</string>
     <string name="forum_empty_threads_message">当前筛选条件下没有帖子，试试切换条件或刷新</string>
     <string name="favorites_empty_message">在帖子详情页收藏后，会显示在这里</string>
