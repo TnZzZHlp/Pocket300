@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
 import com.yamibo.pocket300.R
+import com.yamibo.pocket300.ui.ImageCascadeRetryState
 import com.yamibo.pocket300.ui.rememberPostImageRequest
 import kotlinx.coroutines.launch
 
@@ -83,6 +85,7 @@ internal fun ImageReader(
     if (images.isEmpty()) return
 
     val page = currentPage.coerceIn(images.indices)
+    val retryState = remember(preferences.mode, images, threadId) { ImageCascadeRetryState() }
     CompositionLocalProvider(LocalContentColor provides preferences.background.contentColor) {
         Box(modifier.fillMaxSize().background(preferences.background.color)) {
             key(preferences.mode) {
@@ -90,6 +93,7 @@ internal fun ImageReader(
                     WebtoonImageReader(
                         images = images,
                         threadId = threadId,
+                        retryState = retryState,
                         currentPage = page,
                         pageRequest = pageRequest,
                         tapNavigation = preferences.tapNavigation,
@@ -105,7 +109,7 @@ internal fun ImageReader(
                     )
                 } else {
                     PagedImageReader(
-                        images, threadId, page, pageRequest, preferences,
+                        images, threadId, retryState, page, pageRequest, preferences,
                         onCurrentPageChange, onToggleControls, onImageReadingComplete,
                     )
                 }
@@ -137,6 +141,7 @@ internal fun ImageReader(
 private fun PagedImageReader(
     images: List<String>,
     threadId: Int,
+    retryState: ImageCascadeRetryState,
     currentPage: Int,
     pageRequest: ImageReaderPageRequest?,
     preferences: ImageReaderPreferences,
@@ -176,13 +181,13 @@ private fun PagedImageReader(
         val notifyWhenLoaded = isCurrentPage && imageReaderAtFinalPage(page, images.size)
         if (preferences.scaleType == ImageReaderScaleType.FIT_SCREEN) {
             ZoomableReaderImage(
-                images[page], threadId, description, preferences.mode, preferences.tapNavigation,
-                zoom, onTapAction, notifyWhenLoaded, onImageReadingComplete,
+                images[page], threadId, page, retryState, description, preferences.mode,
+                preferences.tapNavigation, zoom, onTapAction, notifyWhenLoaded, onImageReadingComplete,
             )
         } else {
             FitWidthReaderImage(
-                images[page], threadId, description, preferences.mode, preferences.tapNavigation,
-                zoom, onTapAction, notifyWhenLoaded, onImageReadingComplete,
+                images[page], threadId, page, retryState, description, preferences.mode,
+                preferences.tapNavigation, zoom, onTapAction, notifyWhenLoaded, onImageReadingComplete,
             )
         }
     }
@@ -211,6 +216,8 @@ private fun PagedImageReader(
 private fun ZoomableReaderImage(
     imageUrl: String,
     threadId: Int,
+    page: Int,
+    retryState: ImageCascadeRetryState,
     contentDescription: String,
     mode: ImageReaderMode,
     tapNavigation: Boolean,
@@ -225,9 +232,11 @@ private fun ZoomableReaderImage(
         zoom.transformFitScreen(viewport, imageSize, centroid, scale, pan)
     }
     Box(Modifier.fillMaxSize().onSizeChanged { viewport = it }.clipToBounds().then(gestures)) {
-        ReaderImage(
+        ReaderPageImage(
             imageUrl = imageUrl,
             threadId = threadId,
+            page = page,
+            retryState = retryState,
             contentDescription = contentDescription,
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize(),
@@ -248,6 +257,8 @@ private fun ZoomableReaderImage(
 private fun FitWidthReaderImage(
     imageUrl: String,
     threadId: Int,
+    page: Int,
+    retryState: ImageCascadeRetryState,
     contentDescription: String,
     mode: ImageReaderMode,
     tapNavigation: Boolean,
@@ -265,9 +276,11 @@ private fun FitWidthReaderImage(
         val viewportHeightDp = maxHeight
         LazyColumn(Modifier.fillMaxSize(), state = list) {
             item {
-                ReaderImage(
+                ReaderPageImage(
                     imageUrl = imageUrl,
                     threadId = threadId,
+                    page = page,
+                    retryState = retryState,
                     contentDescription = contentDescription,
                     contentScale = ContentScale.FillWidth,
                     modifier = Modifier.fillMaxWidth(),
@@ -285,6 +298,7 @@ private fun FitWidthReaderImage(
 private fun WebtoonImageReader(
     images: List<String>,
     threadId: Int,
+    retryState: ImageCascadeRetryState,
     currentPage: Int,
     pageRequest: ImageReaderPageRequest?,
     tapNavigation: Boolean,
@@ -359,9 +373,11 @@ private fun WebtoonImageReader(
             state = list,
         ) {
             items(count = images.size, key = { imageReaderPageKey(it, images[it]) }) { page ->
-                ReaderImage(
+                ReaderPageImage(
                     imageUrl = images[page],
                     threadId = threadId,
+                    page = page,
+                    retryState = retryState,
                     contentDescription = stringResource(R.string.reader_image_description, page + 1, images.size),
                     contentScale = ContentScale.FillWidth,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
@@ -388,9 +404,11 @@ private fun WebtoonImageReader(
 }
 
 @Composable
-private fun ReaderImage(
+private fun ReaderPageImage(
     imageUrl: String,
     threadId: Int,
+    page: Int,
+    retryState: ImageCascadeRetryState,
     contentDescription: String,
     contentScale: ContentScale,
     modifier: Modifier,
@@ -400,16 +418,60 @@ private fun ReaderImage(
     onLoaded: () -> Unit,
     onImageSize: (Size) -> Unit = {},
 ) {
-    var retry by remember(imageUrl) { mutableIntStateOf(0) }
+    key(retryState) {
+        DisposableEffect(page, imageUrl) {
+            onDispose { retryState.clear(page) }
+        }
+        ReaderImage(
+            imageUrl = imageUrl,
+            threadId = threadId,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier,
+            imageModifier = imageModifier,
+            placeholderMinHeight = placeholderMinHeight,
+            retryCount = retryState.retryCount(page),
+            onLoadStart = { retryState.markLoading(page) },
+            onLoadSuccess = { retryState.markLoaded(page) },
+            onLoadError = { retryState.markFailed(page) },
+            onRetry = { retryState.retryFrom(page) },
+            notifyWhenLoaded = notifyWhenLoaded,
+            onLoaded = onLoaded,
+            onImageSize = onImageSize,
+        )
+    }
+}
+
+@Composable
+private fun ReaderImage(
+    imageUrl: String,
+    threadId: Int,
+    contentDescription: String,
+    contentScale: ContentScale,
+    modifier: Modifier,
+    imageModifier: Modifier,
+    placeholderMinHeight: Dp,
+    retryCount: Int,
+    onLoadStart: () -> Unit,
+    onLoadSuccess: () -> Unit,
+    onLoadError: () -> Unit,
+    onRetry: () -> Unit,
+    notifyWhenLoaded: Boolean,
+    onLoaded: () -> Unit,
+    onImageSize: (Size) -> Unit,
+) {
     val contentColor = LocalContentColor.current
-    val request = rememberPostImageRequest(imageUrl, threadId, retry)
+    val request = rememberPostImageRequest(imageUrl, threadId, retryCount)
     val placeholder = Modifier.fillMaxWidth().height(maxOf(160.dp, placeholderMinHeight))
-    key(retry) {
+    key(retryCount) {
         SubcomposeAsyncImage(
             model = request,
             contentDescription = contentDescription,
             contentScale = contentScale,
             modifier = modifier,
+            onLoading = { onLoadStart() },
+            onSuccess = { onLoadSuccess() },
+            onError = { onLoadError() },
             loading = {
                 Box(placeholder, contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = contentColor)
@@ -421,7 +483,7 @@ private fun ReaderImage(
                         Icon(Icons.Rounded.BrokenImage, contentDescription = null)
                         Text(stringResource(R.string.reader_image_load_error), style = MaterialTheme.typography.bodyMedium)
                         TextButton(
-                            onClick = { retry++ },
+                            onClick = onRetry,
                             colors = ButtonDefaults.textButtonColors(contentColor = contentColor),
                         ) { Text(stringResource(R.string.action_retry)) }
                     }

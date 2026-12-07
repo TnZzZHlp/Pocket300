@@ -35,11 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -115,15 +111,27 @@ internal fun PostHtml(
 ) {
     val parts = remember(html, attachmentUrls) { postHtmlParts(html, attachmentUrls) }
     val renderParts = remember(parts) { groupPostHtmlParts(parts) }
+    val retryState = remember(renderParts, threadId, localImageUrls, allowRemoteImages) {
+        ImageCascadeRetryState()
+    }
     val imageCount = remember(renderParts) {
         renderParts.count { it is PostRenderPart.Image }
     }
     val body: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(paragraphSpacing ?: 8.dp)) {
             var imageNumber = 0
+            var nextImageIndex = 0
             renderParts.forEach { part ->
-                if (part is PostRenderPart.Image) imageNumber++
+                val url = if (part is PostRenderPart.Image) {
+                    imageNumber++
+                    remember(part.url, localImageUrls, allowRemoteImages) {
+                        resolvePostImageSource(part.url, localImageUrls, allowRemoteImages)
+                    }
+                } else {
+                    null
+                }
                 val partImageNumber = imageNumber
+                val imageIndex = if (url != null) nextImageIndex++ else -1
                 PostPartContainer(quoted = part.quoted) {
                     when (part) {
                         is PostRenderPart.Inline -> PostInlineHtml(
@@ -140,13 +148,6 @@ internal fun PostHtml(
                             paragraphSpacing = paragraphSpacing,
                         )
                         is PostRenderPart.Image -> {
-                            val url = resolvePostImageSource(
-                                part.url,
-                                localImageUrls,
-                                allowRemoteImages,
-                            )
-                            var retryKey by remember(url) { mutableIntStateOf(0) }
-                            var failed by remember(url, retryKey) { mutableStateOf(false) }
                             if (url == null) {
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
@@ -172,13 +173,9 @@ internal fun PostHtml(
                                     }
                                 }
                             } else {
-                                val request = rememberPostImageRequest(url, threadId, retryKey)
-                                if (failed) {
+                                if (retryState.isFailed(imageIndex)) {
                                     Surface(
-                                        onClick = {
-                                            failed = false
-                                            retryKey++
-                                        },
+                                        onClick = { retryState.retryFrom(imageIndex) },
                                         shape = RoundedCornerShape(10.dp),
                                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
                                         modifier = Modifier.fillMaxWidth(),
@@ -203,14 +200,16 @@ internal fun PostHtml(
                                     }
                                 } else {
                                     AsyncImage(
-                                        model = request,
+                                        model = rememberPostImageRequest(url, threadId, retryState.retryCount(imageIndex)),
                                         contentDescription = stringResource(
                                             R.string.reader_image_description,
                                             partImageNumber,
                                             imageCount,
                                         ),
                                         contentScale = ContentScale.FillWidth,
-                                        onError = { failed = true },
+                                        onLoading = { retryState.markLoading(imageIndex) },
+                                        onSuccess = { retryState.markLoaded(imageIndex) },
+                                        onError = { retryState.markFailed(imageIndex) },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 48.dp)
