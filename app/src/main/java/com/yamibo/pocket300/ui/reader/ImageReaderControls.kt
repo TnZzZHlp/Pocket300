@@ -72,6 +72,7 @@ internal fun ImageReaderBottomBar(
     onOpenSettings: () -> Unit,
     onScaleTypeChange: (ImageReaderScaleType) -> Unit,
     modifier: Modifier = Modifier,
+    spreads: Boolean = false,
 ) {
     val page = currentPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
     val isRightToLeft = preferences.mode == ImageReaderMode.RIGHT_TO_LEFT
@@ -79,18 +80,20 @@ internal fun ImageReaderBottomBar(
         preferences.mode == ImageReaderMode.WEBTOON
     val previousPage = {
         onCurrentPageChange(
-            imageReaderPageAfterAction(page, pageCount, ImageReaderTapAction.PREVIOUS),
+            imageReaderNavigationTarget(page, pageCount, ImageReaderTapAction.PREVIOUS, spreads),
         )
     }
     val nextPage = {
         onCurrentPageChange(
-            imageReaderPageAfterAction(page, pageCount, ImageReaderTapAction.NEXT),
+            imageReaderNavigationTarget(page, pageCount, ImageReaderTapAction.NEXT, spreads),
         )
     }
+    val canGoPrevious = imageReaderCanNavigate(page, pageCount, ImageReaderTapAction.PREVIOUS, spreads)
+    val canGoNext = imageReaderCanNavigate(page, pageCount, ImageReaderTapAction.NEXT, spreads)
     val leftAction = if (isRightToLeft) nextPage else previousPage
     val rightAction = if (isRightToLeft) previousPage else nextPage
-    val leftEnabled = if (isRightToLeft) page < pageCount - 1 else page > 0
-    val rightEnabled = if (isRightToLeft) page > 0 else page < pageCount - 1
+    val leftEnabled = if (isRightToLeft) canGoNext else canGoPrevious
+    val rightEnabled = if (isRightToLeft) canGoPrevious else canGoNext
 
     Column(
         modifier = modifier

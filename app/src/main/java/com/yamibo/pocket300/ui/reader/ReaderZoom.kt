@@ -59,14 +59,25 @@ internal class ReaderZoom {
         scale = nextScale
     }
 
-    fun transformFitWidth(listState: LazyListState, centroid: Offset, zoom: Float, pan: Offset) {
+    /**
+     * [contentWidth] is the width of the centered image column in px; it defaults to the whole
+     * viewport and is narrower on wide windows, where the column is capped and centered.
+     */
+    fun transformFitWidth(
+        listState: LazyListState,
+        centroid: Offset,
+        zoom: Float,
+        pan: Offset,
+        contentWidth: Float? = null,
+    ) {
         val layout = listState.layoutInfo
         val viewport = layout.viewportSize
         val center = Offset(viewport.width / 2f, viewport.height / 2f)
         val anchor = if (centroid.isSpecified) centroid else center
         val nextScale = scaleAfterZoom(zoom)
         val ratio = nextScale / scale
-        val limit = center.x * (nextScale - 1f)
+        val viewportWidth = viewport.width.toFloat()
+        val limit = fitWidthZoomPanLimit(viewportWidth, contentWidth ?: viewportWidth, nextScale)
         val x = (offset.x * ratio + pan.x + (anchor.x - center.x) * (1f - ratio)).coerceIn(-limit, limit)
         offset = Offset(x, 0f)
         scale = nextScale
@@ -88,6 +99,10 @@ internal class ReaderZoom {
         (scale * zoom).coerceIn(MIN_READER_ZOOM, MAX_READER_ZOOM)
             .let { if (it < MIN_READER_ZOOM + 0.0001f) MIN_READER_ZOOM else it }
 }
+
+/** Max horizontal pan (each way) of a fit-width column of [contentWidth] scaled about its center. */
+internal fun fitWidthZoomPanLimit(viewportWidth: Float, contentWidth: Float, scale: Float): Float =
+    ((contentWidth * scale - viewportWidth) / 2f).coerceAtLeast(0f)
 
 internal fun clampReaderZoomOffset(offset: Offset, scale: Float, viewport: Size, image: Size): Offset {
     val horizontal = ((image.width * scale - viewport.width) / 2f).coerceAtLeast(0f)

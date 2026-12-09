@@ -14,4 +14,25 @@ class ReaderZoomTest {
         assertEquals(Offset(0f, -300f), clampReaderZoomOffset(Offset(900f, -900f), 2f, viewport, image))
         assertEquals(Offset(50f, 0f), clampReaderZoomOffset(Offset(900f, 0f), 5f, viewport, image))
     }
+
+    @Test
+    fun fitWidthPanLimitMatchesFullWidthFormulaWhenColumnFillsViewport() {
+        assertEquals(500f, fitWidthZoomPanLimit(1000f, 1000f, 2f), 0.001f)
+    }
+
+    @Test
+    fun fitWidthPanLimitIsZeroAtUnitScale() {
+        assertEquals(0f, fitWidthZoomPanLimit(1000f, 1000f, 1f), 0.001f)
+    }
+
+    @Test
+    fun fitWidthPanLimitAllowsOnlyOverflowOfNarrowColumn() {
+        assertEquals(100f, fitWidthZoomPanLimit(1000f, 600f, 2f), 0.001f)
+        assertEquals(1000f, fitWidthZoomPanLimit(1000f, 600f, 5f), 0.001f)
+    }
+
+    @Test
+    fun fitWidthPanLimitIsZeroWhileZoomedColumnIsNarrowerThanViewport() {
+        assertEquals(0f, fitWidthZoomPanLimit(1000f, 600f, 1.5f), 0.001f)
+    }
 }

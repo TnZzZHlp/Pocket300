@@ -82,6 +82,47 @@ internal fun imageReaderPageAfterAction(
     }
 }
 
+/** Previous/next target page; with [spreads] it moves a whole spread and lands on its first page. */
+internal fun imageReaderNavigationTarget(
+    page: Int,
+    pageCount: Int,
+    action: ImageReaderTapAction,
+    spreads: Boolean,
+): Int {
+    if (!spreads) return imageReaderPageAfterAction(page, pageCount, action)
+    if (pageCount <= 0) return 0
+    val spread = imageSpreadForPage(page, pageCount)
+    val target = when (action) {
+        ImageReaderTapAction.PREVIOUS -> (spread - 1).coerceAtLeast(0)
+        ImageReaderTapAction.NEXT -> (spread + 1).coerceAtMost(imageSpreadCount(pageCount) - 1)
+        ImageReaderTapAction.TOGGLE_CONTROLS,
+        ImageReaderTapAction.NONE,
+        -> spread
+    }
+    return imageSpreadPages(target, pageCount).first
+}
+
+internal fun imageReaderCanNavigate(
+    page: Int,
+    pageCount: Int,
+    action: ImageReaderTapAction,
+    spreads: Boolean,
+): Boolean {
+    if (pageCount <= 0) return false
+    val (position, lastPosition) = if (spreads) {
+        imageSpreadForPage(page, pageCount) to imageSpreadCount(pageCount) - 1
+    } else {
+        page.coerceIn(0, pageCount - 1) to pageCount - 1
+    }
+    return when (action) {
+        ImageReaderTapAction.PREVIOUS -> position > 0
+        ImageReaderTapAction.NEXT -> position < lastPosition
+        ImageReaderTapAction.TOGGLE_CONTROLS,
+        ImageReaderTapAction.NONE,
+        -> false
+    }
+}
+
 internal enum class PagedImageNextTapOutcome {
     ADVANCE_PAGE,
     LOAD_NEXT,
