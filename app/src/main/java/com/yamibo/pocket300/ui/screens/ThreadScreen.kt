@@ -155,6 +155,8 @@ import com.yamibo.pocket300.data.download.ThreadDownloadPhase
 import com.yamibo.pocket300.data.download.ThreadDownloadManager
 import com.yamibo.pocket300.data.download.ThreadDownloadRequest
 import com.yamibo.pocket300.ui.LoadContent
+import com.yamibo.pocket300.ui.centeredListInset
+import com.yamibo.pocket300.ui.plusHorizontal
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.LocalReadingHistory
 import com.yamibo.pocket300.ui.RESUME_PROMPT_MIN_FLOOR
@@ -790,7 +792,7 @@ internal fun ThreadScreen(
                 contentPadding = PaddingValues(
                     top = 4.dp,
                     bottom = navBarBottom + if (authActionsEnabled) 88.dp else 24.dp,
-                ),
+                ).plusHorizontal(centeredListInset()),
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 item {

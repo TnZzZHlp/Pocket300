@@ -17,6 +17,12 @@ internal enum class ImageReaderScaleType {
     FIT_WIDTH,
 }
 
+/** Reading direction of webtoon mode when it scrolls horizontally in a wide landscape window. */
+internal enum class ImageReaderScrollDirection {
+    LEFT_TO_RIGHT,
+    RIGHT_TO_LEFT,
+}
+
 internal enum class ImageReaderBackground(val color: Color, val isDark: Boolean) {
     BLACK(Color.Black, true),
     GRAY(Color(0xFF202124), true),
@@ -33,6 +39,7 @@ internal data class ImageReaderPreferences(
     val background: ImageReaderBackground = ImageReaderBackground.BLACK,
     val tapNavigation: Boolean = true,
     val showPageNumber: Boolean = true,
+    val webtoonLandscapeDirection: ImageReaderScrollDirection = ImageReaderScrollDirection.RIGHT_TO_LEFT,
 )
 
 internal class ImageReaderPreferencesStore(context: Context) {
@@ -44,6 +51,10 @@ internal class ImageReaderPreferencesStore(context: Context) {
         background = enumPreference(BACKGROUND_KEY, ImageReaderBackground.BLACK),
         tapNavigation = preferences.getBoolean(TAP_NAVIGATION_KEY, true),
         showPageNumber = preferences.getBoolean(SHOW_PAGE_NUMBER_KEY, true),
+        webtoonLandscapeDirection = enumPreference(
+            WEBTOON_LANDSCAPE_DIRECTION_KEY,
+            ImageReaderScrollDirection.RIGHT_TO_LEFT,
+        ),
     )
 
     fun save(value: ImageReaderPreferences) {
@@ -53,6 +64,7 @@ internal class ImageReaderPreferencesStore(context: Context) {
             putString(BACKGROUND_KEY, value.background.name)
             putBoolean(TAP_NAVIGATION_KEY, value.tapNavigation)
             putBoolean(SHOW_PAGE_NUMBER_KEY, value.showPageNumber)
+            putString(WEBTOON_LANDSCAPE_DIRECTION_KEY, value.webtoonLandscapeDirection.name)
         }
     }
 
@@ -72,5 +84,6 @@ internal class ImageReaderPreferencesStore(context: Context) {
         const val BACKGROUND_KEY = "background"
         const val TAP_NAVIGATION_KEY = "tap_navigation"
         const val SHOW_PAGE_NUMBER_KEY = "show_page_number"
+        const val WEBTOON_LANDSCAPE_DIRECTION_KEY = "webtoon_landscape_direction"
     }
 }

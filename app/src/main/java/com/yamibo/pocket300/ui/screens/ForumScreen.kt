@@ -1,5 +1,7 @@
 package com.yamibo.pocket300.ui.screens
 
+import com.yamibo.pocket300.ui.centeredListInset
+import com.yamibo.pocket300.ui.plusHorizontal
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -425,7 +427,7 @@ private fun ForumThreadList(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = state,
-            contentPadding = PaddingValues(bottom = 16.dp),
+            contentPadding = PaddingValues(bottom = 16.dp).plusHorizontal(centeredListInset()),
             content = content,
         )
         AnimatedVisibility(

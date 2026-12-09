@@ -160,6 +160,126 @@ class ImageReaderNavigationTest {
         assertEquals(PagedImageNextTapOutcome.NONE, finalImageTap(hasNextFloor = true))
     }
 
+    @Test
+    fun nonSpreadNavigationTargetMatchesSinglePageNavigation() {
+        assertEquals(3, imageReaderNavigationTarget(2, pageCount = 6, ImageReaderTapAction.NEXT, spreads = false))
+        assertEquals(1, imageReaderNavigationTarget(2, pageCount = 6, ImageReaderTapAction.PREVIOUS, spreads = false))
+        assertEquals(5, imageReaderNavigationTarget(5, pageCount = 6, ImageReaderTapAction.NEXT, spreads = false))
+        for (action in ImageReaderTapAction.entries) {
+            for (page in -1..7) {
+                assertEquals(
+                    imageReaderPageAfterAction(page, 6, action),
+                    imageReaderNavigationTarget(page, pageCount = 6, action, spreads = false),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun spreadNextFromCoverMovesToFirstPair() {
+        assertEquals(1, spreadTarget(0, ImageReaderTapAction.NEXT))
+    }
+
+    @Test
+    fun spreadNextMovesToFirstPageOfFollowingSpread() {
+        assertEquals(3, spreadTarget(1, ImageReaderTapAction.NEXT))
+    }
+
+    @Test
+    fun spreadNextFromSecondPageOfSpreadDoesNotGetStuck() {
+        assertEquals(3, spreadTarget(2, ImageReaderTapAction.NEXT))
+    }
+
+    @Test
+    fun spreadPreviousFromFirstPairReturnsToCover() {
+        assertEquals(0, spreadTarget(2, ImageReaderTapAction.PREVIOUS))
+    }
+
+    @Test
+    fun spreadPreviousMovesToFirstPageOfPrecedingSpread() {
+        assertEquals(1, spreadTarget(3, ImageReaderTapAction.PREVIOUS))
+        assertEquals(1, spreadTarget(4, ImageReaderTapAction.PREVIOUS))
+    }
+
+    @Test
+    fun spreadNavigationStaysWithinBounds() {
+        assertEquals(5, spreadTarget(5, ImageReaderTapAction.NEXT))
+        assertEquals(0, spreadTarget(0, ImageReaderTapAction.PREVIOUS))
+    }
+
+    @Test
+    fun spreadNonNavigationActionsSnapToFirstPageOfCurrentSpread() {
+        assertEquals(3, spreadTarget(4, ImageReaderTapAction.NONE))
+        assertEquals(3, spreadTarget(4, ImageReaderTapAction.TOGGLE_CONTROLS))
+    }
+
+    @Test
+    fun spreadNavigationTargetIsFirstPageWithoutPages() {
+        assertEquals(0, imageReaderNavigationTarget(3, pageCount = 0, ImageReaderTapAction.NEXT, spreads = true))
+        assertEquals(0, imageReaderNavigationTarget(3, pageCount = 0, ImageReaderTapAction.PREVIOUS, spreads = true))
+    }
+
+    @Test
+    fun spreadPreviousIsEnabledOnlyAfterTheCoverSpread() {
+        assertFalse(canSpreadNavigate(0, pageCount = 6, ImageReaderTapAction.PREVIOUS))
+        assertTrue(canSpreadNavigate(1, pageCount = 6, ImageReaderTapAction.PREVIOUS))
+        assertTrue(canSpreadNavigate(5, pageCount = 6, ImageReaderTapAction.PREVIOUS))
+    }
+
+    @Test
+    fun spreadNextIsEnabledUntilTheLastSpread() {
+        assertTrue(canSpreadNavigate(0, pageCount = 6, ImageReaderTapAction.NEXT))
+        assertTrue(canSpreadNavigate(4, pageCount = 6, ImageReaderTapAction.NEXT))
+        assertFalse(canSpreadNavigate(5, pageCount = 6, ImageReaderTapAction.NEXT))
+    }
+
+    @Test
+    fun spreadNextIsDisabledOnEitherPageOfTheLastPair() {
+        assertFalse(canSpreadNavigate(3, pageCount = 5, ImageReaderTapAction.NEXT))
+        assertFalse(canSpreadNavigate(4, pageCount = 5, ImageReaderTapAction.NEXT))
+    }
+
+    @Test
+    fun spreadNavigationIsDisabledForSinglePage() {
+        assertFalse(canSpreadNavigate(0, pageCount = 1, ImageReaderTapAction.NEXT))
+        assertFalse(canSpreadNavigate(0, pageCount = 1, ImageReaderTapAction.PREVIOUS))
+    }
+
+    @Test
+    fun nonSpreadNavigationIsEnabledAwayFromTheEnds() {
+        assertFalse(imageReaderCanNavigate(0, pageCount = 6, ImageReaderTapAction.PREVIOUS, spreads = false))
+        assertFalse(imageReaderCanNavigate(5, pageCount = 6, ImageReaderTapAction.NEXT, spreads = false))
+        assertTrue(imageReaderCanNavigate(3, pageCount = 6, ImageReaderTapAction.NEXT, spreads = false))
+    }
+
+    @Test
+    fun nonNavigationActionsAreNeverEnabled() {
+        for (spreads in listOf(false, true)) {
+            assertFalse(imageReaderCanNavigate(2, pageCount = 6, ImageReaderTapAction.TOGGLE_CONTROLS, spreads))
+            assertFalse(imageReaderCanNavigate(2, pageCount = 6, ImageReaderTapAction.NONE, spreads))
+        }
+    }
+
+    @Test
+    fun navigationIsDisabledWithoutPages() {
+        for (spreads in listOf(false, true)) {
+            for (action in ImageReaderTapAction.entries) {
+                assertFalse(imageReaderCanNavigate(0, pageCount = 0, action, spreads))
+            }
+        }
+    }
+
+    private fun spreadTarget(
+        page: Int,
+        action: ImageReaderTapAction,
+    ) = imageReaderNavigationTarget(page, pageCount = 6, action, spreads = true)
+
+    private fun canSpreadNavigate(
+        page: Int,
+        pageCount: Int,
+        action: ImageReaderTapAction,
+    ) = imageReaderCanNavigate(page, pageCount, action, spreads = true)
+
     private fun finalImageTap(
         floorNavigationReady: Boolean = true,
         hasNextFloor: Boolean = false,

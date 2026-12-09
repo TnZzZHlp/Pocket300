@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -100,6 +101,10 @@ import com.yamibo.pocket300.ui.normalizePostImageUrl
 import com.yamibo.pocket300.ui.postImageUrls
 import com.yamibo.pocket300.ui.reader.ImageReader
 import com.yamibo.pocket300.ui.reader.ImageReaderBottomBar
+import com.yamibo.pocket300.ui.reader.shouldUseImageSpreads
+import com.yamibo.pocket300.ui.reader.shouldUseHorizontalWebtoon
+import com.yamibo.pocket300.ui.reader.imageReaderNavigationMode
+import com.yamibo.pocket300.ui.centeredListInset
 import com.yamibo.pocket300.ui.reader.ImageReaderChrome
 import com.yamibo.pocket300.ui.reader.ImageReaderMode
 import com.yamibo.pocket300.ui.reader.ImageReaderPageRequest
@@ -561,6 +566,19 @@ internal fun ReaderScreen(
     } else null
     val effectiveImageMode = readerMode == ReaderMode.IMAGES && readerImages.isNotEmpty()
     var controlsBottomHeightPx by remember { mutableIntStateOf(0) }
+    val windowSize = LocalWindowInfo.current.containerDpSize
+    val imageSpreads = shouldUseImageSpreads(
+        mode = imagePreferences.mode,
+        scaleType = imagePreferences.scaleType,
+        width = windowSize.width,
+        height = windowSize.height,
+    )
+    val horizontalWebtoon = shouldUseHorizontalWebtoon(imagePreferences.mode, windowSize.width, windowSize.height)
+    val imageNavigationMode = imageReaderNavigationMode(
+        imagePreferences.mode,
+        horizontalWebtoon,
+        imagePreferences.webtoonLandscapeDirection,
+    )
     val imageIndex = if (readerImages.isEmpty()) 0 else {
         selectedImageIndex?.coerceIn(0, readerImages.lastIndex) ?: run {
             val clickedUrl = openingContent?.initialImageUrl.takeIf {
@@ -723,6 +741,8 @@ internal fun ReaderScreen(
                                 } else {
                                     0.dp
                                 },
+                                spreads = imageSpreads,
+                                horizontalWebtoon = horizontalWebtoon,
                             )
                         } else {
                             ReaderTextContent(
@@ -984,6 +1004,7 @@ internal fun ReaderScreen(
                     ) {
                         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
                             HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
+                            Column(Modifier.fillMaxWidth().padding(horizontal = centeredListInset())) {
                             if (effectiveImageMode) {
                                 ImageReaderBottomBar(
                                     currentPage = imageIndex,
@@ -997,6 +1018,8 @@ internal fun ReaderScreen(
                                     onScaleTypeChange = { scaleType ->
                                         updateImagePreferences(imagePreferences.copy(scaleType = scaleType))
                                     },
+                                    spreads = imageSpreads,
+                                    navigationMode = imageNavigationMode,
                                 )
                             } else {
                                 ReaderTextProgressSlider(scrollState, Modifier.fillMaxWidth().padding(horizontal = 16.dp))
@@ -1025,6 +1048,7 @@ internal fun ReaderScreen(
                                     if (isThreadNavigation) R.string.reader_thread_contents else R.string.reader_floor_contents,
                                 ),
                             )
+                            }
                         }
                     }
                 }

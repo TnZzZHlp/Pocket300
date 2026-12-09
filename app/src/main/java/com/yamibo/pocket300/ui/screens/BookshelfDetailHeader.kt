@@ -69,6 +69,7 @@ internal fun BookshelfDetailHeader(
     list: CustomThreadList,
     showBackground: Boolean,
     topPadding: Dp = 0.dp,
+    contentHorizontalInset: Dp = 0.dp,
     coverSharedModifier: Modifier = Modifier,
 ) {
     val bangumi = list.bangumi
@@ -101,7 +102,12 @@ internal fun BookshelfDetailHeader(
             }
         }
         Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, top = topPadding + 8.dp, end = 16.dp, bottom = 16.dp),
+            Modifier.fillMaxWidth().padding(
+                start = 16.dp + contentHorizontalInset,
+                top = topPadding + 8.dp,
+                end = 16.dp + contentHorizontalInset,
+                bottom = 16.dp,
+            ),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

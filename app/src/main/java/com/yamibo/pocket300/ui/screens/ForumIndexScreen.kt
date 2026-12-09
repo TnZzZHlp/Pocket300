@@ -1,5 +1,7 @@
 package com.yamibo.pocket300.ui.screens
 
+import com.yamibo.pocket300.ui.centeredListInset
+import com.yamibo.pocket300.ui.plusHorizontal
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
@@ -159,7 +161,7 @@ private fun ForumIndexContent(
     val collapsedSet = remember(collapsedCategoryIds) { collapsedCategoryIds.toSet() }
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(horizontal = PocketSpacing.screen, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = PocketSpacing.screen, vertical = 12.dp).plusHorizontal(centeredListInset()),
         verticalArrangement = Arrangement.spacedBy(PocketSpacing.itemGap),
     ) {
         index.categories.forEachIndexed { categoryIndex, category ->

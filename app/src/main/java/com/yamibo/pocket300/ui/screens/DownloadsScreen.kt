@@ -1,5 +1,7 @@
 package com.yamibo.pocket300.ui.screens
 
+import com.yamibo.pocket300.ui.centeredListInset
+import com.yamibo.pocket300.ui.plusHorizontal
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -278,7 +280,7 @@ internal fun DownloadsScreen(
                             LazyColumn(
                                 state = listState,
                                 modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(16.dp),
+                                contentPadding = PaddingValues(16.dp).plusHorizontal(centeredListInset()),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 items(

@@ -11,7 +11,16 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
@@ -24,8 +33,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
@@ -42,7 +55,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import android.net.Uri
 import androidx.navigation.NavType
@@ -99,6 +114,22 @@ private val tabs = listOf(
     Tab("favorites", R.string.tab_favorites, Icons.Rounded.Favorite),
     Tab("profile", R.string.tab_profile, Icons.Rounded.AccountCircle),
 )
+
+/**
+ * Keeps top-level tab screens clear of the navigation rail on wide windows. The rail already
+ * draws behind the start system inset, so that inset is consumed here instead of padded twice.
+ */
+@Composable
+private fun TabScreenFrame(railPadding: Dp, content: @Composable () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .padding(start = railPadding)
+            .consumeWindowInsets(PaddingValues(start = railPadding)),
+    ) {
+        CompositionLocalProvider(LocalNavigationRailPadding provides railPadding, content = content)
+    }
+}
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -192,8 +223,37 @@ fun Pocket300App() {
         ) {
         SharedTransitionLayout {
       val sharedTransitionScope = this
+      val navigationLayout = appNavigationLayoutFor(
+          windowWidthClassFor(LocalWindowInfo.current.containerDpSize.width),
+      )
+      val useNavigationRail = navigationLayout == AppNavigationLayout.NAVIGATION_RAIL
       var bottomBarHeightPx by remember { mutableIntStateOf(0) }
-      val bottomBarPadding = with(LocalDensity.current) { bottomBarHeightPx.toDp() }
+      var navigationRailWidthPx by remember { mutableIntStateOf(0) }
+      val density = LocalDensity.current
+      val bottomBarPadding = if (useNavigationRail) 0.dp else with(density) { bottomBarHeightPx.toDp() }
+      val navigationRailPadding = when {
+          !useNavigationRail -> 0.dp
+          navigationRailWidthPx > 0 -> with(density) { navigationRailWidthPx.toDp() }
+          else -> 80.dp // Rail width before its first measurement.
+      }
+
+      fun onTabClick(tab: Tab) {
+          if (shouldScrollTabToTopOnClick(route, tab.route)) {
+              when (tab.route) {
+                  "home" -> homeScrollToTop++
+                  "list" -> listScrollToTop++
+                  "favorites" -> favoritesScrollToTop++
+                  "profile" -> profileScrollToTop++
+              }
+          } else {
+              navController.navigate(tab.route) {
+                  popUpTo("home") { saveState = true }
+                  launchSingleTop = true
+                  restoreState = true
+              }
+          }
+      }
+
       Surface(
           modifier = Modifier.fillMaxSize(),
           color = MaterialTheme.colorScheme.background,
@@ -209,7 +269,7 @@ fun Pocket300App() {
             popEnterTransition = { fadeIn(tween(240)) },
             popExitTransition = { fadeOut(tween(180)) },
         ) {
-            composable("home") {
+            composable("home") { TabScreenFrame(navigationRailPadding) {
                 ForumIndexScreen(
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = this,
@@ -218,8 +278,8 @@ fun Pocket300App() {
                     onForum = { navController.navigate("forum/${it.id}") },
                     onSearch = if (isAuthenticated) ({ navController.navigate("search") }) else null,
                 )
-            }
-            composable("favorites") {
+            } }
+            composable("favorites") { TabScreenFrame(navigationRailPadding) {
                 FavoritesScreen(
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = this,
@@ -232,8 +292,8 @@ fun Pocket300App() {
                         )
                     },
                 )
-            }
-            composable("list") {
+            } }
+            composable("list") { TabScreenFrame(navigationRailPadding) {
                 ListScreen(
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = this,
@@ -251,7 +311,7 @@ fun Pocket300App() {
                         navController.navigate("custom-list/${it.id}")
                     },
                 )
-            }
+            } }
             composable("bookshelf/import-bangumi") {
                 val session = (context.applicationContext as Pocket300Application).bangumiSession
                 val importer = remember(session, customListDatabase) {
@@ -386,7 +446,7 @@ fun Pocket300App() {
                     },
                 )
             }
-            composable("profile") {
+            composable("profile") { TabScreenFrame(navigationRailPadding) {
                 ProfileScreen(
                     scrollToTopTrigger = profileScrollToTop,
                     onAuthStateChanged = { authStateVersion++ },
@@ -394,7 +454,7 @@ fun Pocket300App() {
                     onHistory = { navController.navigate("history") },
                     onSettings = { navController.navigate("settings") },
                 )
-            }
+            } }
             composable("settings") {
                 SettingsScreen(
                     colorTheme = colorTheme,
@@ -561,7 +621,15 @@ fun Pocket300App() {
             exit = slideOutVertically { it } + fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = bottomBarPadding + 12.dp, start = 16.dp, end = 16.dp),
+                .padding(
+                    bottom = 12.dp + if (useNavigationRail) {
+                        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    } else {
+                        bottomBarPadding
+                    },
+                    start = navigationRailPadding + 16.dp,
+                    end = 16.dp,
+                ),
         ) {
             if (update != null) {
                 UpdateAvailablePill(
@@ -572,7 +640,7 @@ fun Pocket300App() {
             }
         }
         AnimatedVisibility(
-            visible = isTopLevel,
+            visible = isTopLevel && !useNavigationRail,
             enter = fadeIn(tween(240)),
             exit = fadeOut(tween(180)),
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -583,22 +651,7 @@ fun Pocket300App() {
                     visibleTabs.forEach { tab ->
                         NavigationBarItem(
                             selected = route == tab.route,
-                            onClick = {
-                                if (shouldScrollTabToTopOnClick(route, tab.route)) {
-                                    when (tab.route) {
-                                        "home" -> homeScrollToTop++
-                                        "list" -> listScrollToTop++
-                                        "favorites" -> favoritesScrollToTop++
-                                        "profile" -> profileScrollToTop++
-                                    }
-                                } else {
-                                    navController.navigate(tab.route) {
-                                        popUpTo("home") { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                }
-                            },
+                            onClick = { onTabClick(tab) },
                             icon = { Icon(tab.icon, contentDescription = null) },
                             label = { Text(stringResource(tab.label)) },
                             colors = NavigationBarItemDefaults.colors(
@@ -611,6 +664,34 @@ fun Pocket300App() {
                         )
                     }
                 }
+            }
+        }
+        AnimatedVisibility(
+            visible = isTopLevel && useNavigationRail,
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.align(Alignment.CenterStart).fillMaxHeight(),
+        ) {
+            Row(Modifier.fillMaxHeight().onSizeChanged { navigationRailWidthPx = it.width }) {
+                NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Spacer(Modifier.height(8.dp))
+                    visibleTabs.forEach { tab ->
+                        NavigationRailItem(
+                            selected = route == tab.route,
+                            onClick = { onTabClick(tab) },
+                            icon = { Icon(tab.icon, contentDescription = null) },
+                            label = { Text(stringResource(tab.label)) },
+                            colors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                        )
+                    }
+                }
+                VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
         }

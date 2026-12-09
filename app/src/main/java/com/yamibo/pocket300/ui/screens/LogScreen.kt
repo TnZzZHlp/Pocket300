@@ -1,5 +1,7 @@
 package com.yamibo.pocket300.ui.screens
 
+import com.yamibo.pocket300.ui.centeredListInset
+import com.yamibo.pocket300.ui.plusHorizontal
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
@@ -204,7 +206,7 @@ internal fun LogScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
-                        contentPadding = PaddingValues(12.dp),
+                        contentPadding = PaddingValues(12.dp).plusHorizontal(centeredListInset()),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(filteredEntries, key = AppLogEntry::id) { entry ->
