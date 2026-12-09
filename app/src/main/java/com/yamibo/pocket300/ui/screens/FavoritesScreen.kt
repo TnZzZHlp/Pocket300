@@ -1,5 +1,7 @@
 package com.yamibo.pocket300.ui.screens
 
+import com.yamibo.pocket300.ui.centeredListInset
+import com.yamibo.pocket300.ui.plusHorizontal
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -167,7 +169,7 @@ internal fun FavoritesScreen(
                         else -> {
                             LazyColumn(
                                 state = listState,
-                                contentPadding = PaddingValues(bottom = 16.dp),
+                                contentPadding = PaddingValues(bottom = 16.dp).plusHorizontal(centeredListInset()),
                                 verticalArrangement = Arrangement.spacedBy(0.dp),
                             ) {
                                 items(filteredFavorites, key = { it.favoriteId }) { favorite ->

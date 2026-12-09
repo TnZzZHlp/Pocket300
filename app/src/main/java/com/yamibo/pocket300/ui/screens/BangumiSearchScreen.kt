@@ -63,6 +63,8 @@ import com.yamibo.pocket300.api.BangumiApi
 import com.yamibo.pocket300.api.BangumiSubjectSearchItem
 import com.yamibo.pocket300.data.BangumiSubjectBinding
 import com.yamibo.pocket300.ui.EmptyState
+import com.yamibo.pocket300.ui.centeredListInset
+import com.yamibo.pocket300.ui.plusHorizontal
 import com.yamibo.pocket300.ui.Loading
 import com.yamibo.pocket300.ui.theme.PocketSpacing
 import com.yamibo.pocket300.ui.theme.pocketCardBorder
@@ -287,7 +289,7 @@ internal fun BangumiSearchScreen(
                         contentPadding = PaddingValues(
                             horizontal = PocketSpacing.screen,
                             vertical = 8.dp,
-                        ),
+                        ).plusHorizontal(centeredListInset()),
                         verticalArrangement = Arrangement.spacedBy(PocketSpacing.itemGap),
                     ) {
                         items(results.orEmpty(), key = { it.id }) { item ->

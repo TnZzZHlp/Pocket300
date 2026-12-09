@@ -1,5 +1,7 @@
 package com.yamibo.pocket300.ui.screens
 
+import com.yamibo.pocket300.ui.centeredListInset
+import com.yamibo.pocket300.ui.plusHorizontal
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
@@ -305,7 +307,7 @@ private fun SearchResults(
     )
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp).plusHorizontal(centeredListInset()),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
         item(key = "search-summary") {

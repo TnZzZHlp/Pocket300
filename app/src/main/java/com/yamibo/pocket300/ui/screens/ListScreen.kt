@@ -82,6 +82,8 @@ import com.yamibo.pocket300.ui.components.matchesLocalSearchTerms
 import com.yamibo.pocket300.ui.components.parseLocalSearchTerms
 import com.yamibo.pocket300.ui.load
 import com.yamibo.pocket300.ui.tabContentPadding
+import com.yamibo.pocket300.ui.LocalNavigationRailPadding
+import com.yamibo.pocket300.ui.adaptiveBookshelfColumns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
@@ -348,11 +350,14 @@ internal fun ListScreen(
                     )
                 } else {
                     val isList = settings.layoutMode == BookshelfLayoutMode.LIST
-                    val columns = if (isList) 1 else settings.gridColumns
+                    val gridWidth = LocalWindowInfo.current.containerDpSize.width - LocalNavigationRailPadding.current
+                    val columns = adaptiveBookshelfColumns(
+                        preferredColumns = if (isList) 1 else settings.gridColumns,
+                        containerWidth = gridWidth,
+                    )
                     val gridPadding = 12.dp
                     val columnSpacing = 8.dp
                     val coverThumbnailWidth = if (isList) BookshelfCoverThumbnailWidth else {
-                        val gridWidth = LocalWindowInfo.current.containerDpSize.width
                         val availableWidth = gridWidth - gridPadding * 2 - columnSpacing * (columns - 1)
                         maxOf(BookshelfCoverThumbnailWidth, availableWidth / columns)
                     }

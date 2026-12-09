@@ -1,5 +1,7 @@
 package com.yamibo.pocket300.ui.screens
 
+import com.yamibo.pocket300.ui.centeredListInset
+import com.yamibo.pocket300.ui.plusHorizontal
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -78,7 +80,7 @@ internal fun RatingsScreen(threadId: Int, postId: Int, onBack: () -> Unit) {
                 val creditSummaries = remember(ratings) { summarizePostRatings(ratings) }
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(horizontal = PocketSpacing.screen, vertical = 12.dp),
+                    contentPadding = PaddingValues(horizontal = PocketSpacing.screen, vertical = 12.dp).plusHorizontal(centeredListInset()),
                     verticalArrangement = Arrangement.spacedBy(PocketSpacing.itemGap),
                 ) {
                     if (creditSummaries.isNotEmpty()) {

@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.ui.screens
 
+import com.yamibo.pocket300.ui.centeredListInset
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -922,6 +923,8 @@ internal fun CustomListDetailScreen(
                 if (entranceFinished && !selectionMode) {
                     CustomListBulkDownloadBanner(bulkDownloadProgress)
                 }
+                val listInset = centeredListInset()
+                val insetModifier = Modifier.padding(horizontal = listInset)
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.weight(1f),
@@ -932,6 +935,7 @@ internal fun CustomListDetailScreen(
                             list = target,
                             showBackground = entranceFinished,
                             topPadding = if (hasTopBanner) 0.dp else padding.calculateTopPadding(),
+                            contentHorizontalInset = listInset,
                             coverSharedModifier = with(sharedTransitionScope) {
                                 Modifier.sharedElement(
                                     rememberSharedContentState("custom-list-cover-${target.id}"),
@@ -940,7 +944,7 @@ internal fun CustomListDetailScreen(
                             },
                         )
                     }
-                    item(key = "bookshelf-actions") {
+                    item(key = "bookshelf-actions") { Box(insetModifier) {
                         BookshelfDetailActions(
                             bangumi = target.bangumi,
                             canModify = canSyncAndEdit && !selectionMode && !applyingSelectionAction,
@@ -952,17 +956,18 @@ internal fun CustomListDetailScreen(
                             onEdit = onEdit,
                             onTrackBangumi = { bangumiSheetOpen = true },
                         )
-                    }
+                    } }
                     target.bangumi
                         ?.takeIf { it.summary.isNotBlank() || it.tags.isNotEmpty() }
                         ?.let { bangumi ->
-                            item(key = "bookshelf-summary") { BookshelfBangumiSummary(bangumi) }
+                            item(key = "bookshelf-summary") { Box(insetModifier) { BookshelfBangumiSummary(bangumi) } }
                         }
                     val fadeOutSpec = tween<Float>(ContentFadeOutDurationMillis)
                     if (phase != CustomListDetailThreadsPhase.CONTENT) {
                         item(key = "bookshelf-threads-loading") {
                             Box(
                                 Modifier.animateItem(fadeInSpec = null, fadeOutSpec = fadeOutSpec, placementSpec = null)
+                                    .then(insetModifier)
                                     .fillMaxWidth()
                                     .height(420.dp),
                             ) {
@@ -985,7 +990,7 @@ internal fun CustomListDetailScreen(
                                         fadeInSpec = fadeInSpec,
                                         fadeOutSpec = fadeOutSpec,
                                         placementSpec = null,
-                                    ),
+                                    ).then(insetModifier),
                                 )
                             }
                         }
@@ -1005,7 +1010,7 @@ internal fun CustomListDetailScreen(
                                         fadeInSpec = fadeInSpec,
                                         fadeOutSpec = fadeOutSpec,
                                         placementSpec = null,
-                                    ),
+                                    ).then(insetModifier),
                                 )
                             }
                         }
@@ -1036,7 +1041,7 @@ internal fun CustomListDetailScreen(
                                     fadeInSpec = fadeInSpec,
                                     fadeOutSpec = fadeOutSpec,
                                     placementSpec = null,
-                                ).then(with(sharedTransitionScope) {
+                                ).then(insetModifier).then(with(sharedTransitionScope) {
                                     Modifier.sharedBounds(
                                         rememberSharedContentState("thread-${thread.threadId}"),
                                         animatedVisibilityScope,
