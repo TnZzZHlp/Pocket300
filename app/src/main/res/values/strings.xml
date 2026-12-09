@@ -304,6 +304,8 @@
     <string name="reader_image_mode_right_to_left">从右到左</string>
     <string name="reader_image_mode_vertical">竖向分页</string>
     <string name="reader_image_mode_webtoon">Webtoon 连续阅读</string>
+    <string name="reader_image_webtoon_landscape_direction">横屏滚动方向</string>
+    <string name="reader_image_webtoon_landscape_direction_summary">横屏宽窗口中改为横向连续滚动</string>
     <string name="reader_image_scale_type">图片缩放方式</string>
     <string name="reader_image_scale_fit_screen">适应屏幕</string>
     <string name="reader_image_scale_fit_width">适应宽度</string>

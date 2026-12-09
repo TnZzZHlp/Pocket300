@@ -73,11 +73,12 @@ internal fun ImageReaderBottomBar(
     onScaleTypeChange: (ImageReaderScaleType) -> Unit,
     modifier: Modifier = Modifier,
     spreads: Boolean = false,
+    navigationMode: ImageReaderMode = preferences.mode,
 ) {
     val page = currentPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
-    val isRightToLeft = preferences.mode == ImageReaderMode.RIGHT_TO_LEFT
-    val isVertical = preferences.mode == ImageReaderMode.VERTICAL ||
-        preferences.mode == ImageReaderMode.WEBTOON
+    val isRightToLeft = navigationMode == ImageReaderMode.RIGHT_TO_LEFT
+    val isVertical = navigationMode == ImageReaderMode.VERTICAL ||
+        navigationMode == ImageReaderMode.WEBTOON
     val previousPage = {
         onCurrentPageChange(
             imageReaderNavigationTarget(page, pageCount, ImageReaderTapAction.PREVIOUS, spreads),
@@ -238,6 +239,33 @@ internal fun ImageReaderSettingsSheet(
             }
         }
 
+        if (preferences.mode == ImageReaderMode.WEBTOON) {
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 12.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            )
+            SettingsSectionTitle(R.string.reader_image_webtoon_landscape_direction)
+            Text(
+                text = stringResource(R.string.reader_image_webtoon_landscape_direction_summary),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            FlowRow(
+                modifier = Modifier.padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ImageReaderScrollDirection.entries.forEach { direction ->
+                    FilterChip(
+                        selected = preferences.webtoonLandscapeDirection == direction,
+                        onClick = { onChange(preferences.copy(webtoonLandscapeDirection = direction)) },
+                        label = { Text(stringResource(direction.labelResource)) },
+                    )
+                }
+            }
+        }
+
         HorizontalDivider(
             modifier = Modifier.padding(vertical = 12.dp),
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
@@ -361,6 +389,12 @@ private val ImageReaderMode.labelResource: Int
         ImageReaderMode.RIGHT_TO_LEFT -> R.string.reader_image_mode_right_to_left
         ImageReaderMode.VERTICAL -> R.string.reader_image_mode_vertical
         ImageReaderMode.WEBTOON -> R.string.reader_image_mode_webtoon
+    }
+
+private val ImageReaderScrollDirection.labelResource: Int
+    @StringRes get() = when (this) {
+        ImageReaderScrollDirection.LEFT_TO_RIGHT -> R.string.reader_image_mode_left_to_right
+        ImageReaderScrollDirection.RIGHT_TO_LEFT -> R.string.reader_image_mode_right_to_left
     }
 
 private val ImageReaderScaleType.labelResource: Int

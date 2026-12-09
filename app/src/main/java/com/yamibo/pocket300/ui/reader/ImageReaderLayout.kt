@@ -25,6 +25,26 @@ internal fun shouldUseImageSpreads(
     return width >= ImageSpreadMinWidth && width > height
 }
 
+/** Webtoon mode scrolls horizontally, page after page fitted to the height, in a wide landscape window. */
+internal fun shouldUseHorizontalWebtoon(mode: ImageReaderMode, width: Dp, height: Dp): Boolean {
+    if (mode != ImageReaderMode.WEBTOON) return false
+    if (!width.isSpecified || !height.isSpecified) return false
+    return width >= ImageSpreadMinWidth && width > height
+}
+
+/** The mode whose tap zones and arrow directions apply; horizontal webtoon reads like its direction. */
+internal fun imageReaderNavigationMode(
+    mode: ImageReaderMode,
+    horizontalWebtoon: Boolean,
+    direction: ImageReaderScrollDirection,
+): ImageReaderMode {
+    if (!horizontalWebtoon || mode != ImageReaderMode.WEBTOON) return mode
+    return when (direction) {
+        ImageReaderScrollDirection.LEFT_TO_RIGHT -> ImageReaderMode.LEFT_TO_RIGHT
+        ImageReaderScrollDirection.RIGHT_TO_LEFT -> ImageReaderMode.RIGHT_TO_LEFT
+    }
+}
+
 /** The cover is shown alone, then pages are paired (1, 2), (3, 4), …; a trailing odd page is alone. */
 internal fun imageSpreadCount(pageCount: Int): Int =
     if (pageCount <= 0) 0 else 1 + pageCount / 2

@@ -199,4 +199,116 @@ class ImageReaderLayoutTest {
     fun displaysNothingForEmptySpread() {
         assertEquals(emptyList<Int>(), imageSpreadDisplayOrder(IntRange.EMPTY, ImageReaderMode.LEFT_TO_RIGHT))
     }
+
+    @Test
+    fun defaultsWebtoonLandscapeDirectionToRightToLeft() {
+        assertEquals(ImageReaderScrollDirection.RIGHT_TO_LEFT, ImageReaderPreferences().webtoonLandscapeDirection)
+    }
+
+    @Test
+    fun usesHorizontalWebtoonInLandscapeWindow() {
+        assertTrue(shouldUseHorizontalWebtoon(ImageReaderMode.WEBTOON, 1280.dp, 720.dp))
+    }
+
+    @Test
+    fun usesHorizontalWebtoonAtTheMinimumLandscapeWidth() {
+        assertTrue(shouldUseHorizontalWebtoon(ImageReaderMode.WEBTOON, 600.dp, 599.dp))
+    }
+
+    @Test
+    fun doesNotUseHorizontalWebtoonWhenWindowIsTooNarrow() {
+        assertFalse(shouldUseHorizontalWebtoon(ImageReaderMode.WEBTOON, 599.dp, 300.dp))
+    }
+
+    @Test
+    fun doesNotUseHorizontalWebtoonForSquareWindow() {
+        assertFalse(shouldUseHorizontalWebtoon(ImageReaderMode.WEBTOON, 800.dp, 800.dp))
+    }
+
+    @Test
+    fun doesNotUseHorizontalWebtoonForPortraitTablet() {
+        assertFalse(shouldUseHorizontalWebtoon(ImageReaderMode.WEBTOON, 800.dp, 1280.dp))
+    }
+
+    @Test
+    fun doesNotUseHorizontalWebtoonWhenWindowSizeIsUnspecified() {
+        assertFalse(shouldUseHorizontalWebtoon(ImageReaderMode.WEBTOON, Dp.Unspecified, 720.dp))
+        assertFalse(shouldUseHorizontalWebtoon(ImageReaderMode.WEBTOON, 1280.dp, Dp.Unspecified))
+        assertFalse(shouldUseHorizontalWebtoon(ImageReaderMode.WEBTOON, Dp.Unspecified, Dp.Unspecified))
+    }
+
+    @Test
+    fun doesNotUseHorizontalWebtoonForPagedModes() {
+        assertFalse(shouldUseHorizontalWebtoon(ImageReaderMode.LEFT_TO_RIGHT, 1280.dp, 720.dp))
+        assertFalse(shouldUseHorizontalWebtoon(ImageReaderMode.RIGHT_TO_LEFT, 1280.dp, 720.dp))
+    }
+
+    @Test
+    fun doesNotUseHorizontalWebtoonForVerticalMode() {
+        assertFalse(shouldUseHorizontalWebtoon(ImageReaderMode.VERTICAL, 1280.dp, 720.dp))
+    }
+
+    @Test
+    fun navigatesHorizontalWebtoonLeftToRightWhenDirectionIsLeftToRight() {
+        assertEquals(
+            ImageReaderMode.LEFT_TO_RIGHT,
+            imageReaderNavigationMode(ImageReaderMode.WEBTOON, true, ImageReaderScrollDirection.LEFT_TO_RIGHT),
+        )
+    }
+
+    @Test
+    fun navigatesHorizontalWebtoonRightToLeftWhenDirectionIsRightToLeft() {
+        assertEquals(
+            ImageReaderMode.RIGHT_TO_LEFT,
+            imageReaderNavigationMode(ImageReaderMode.WEBTOON, true, ImageReaderScrollDirection.RIGHT_TO_LEFT),
+        )
+    }
+
+    @Test
+    fun keepsWebtoonNavigationWhenNotHorizontal() {
+        assertEquals(
+            ImageReaderMode.WEBTOON,
+            imageReaderNavigationMode(ImageReaderMode.WEBTOON, false, ImageReaderScrollDirection.LEFT_TO_RIGHT),
+        )
+        assertEquals(
+            ImageReaderMode.WEBTOON,
+            imageReaderNavigationMode(ImageReaderMode.WEBTOON, false, ImageReaderScrollDirection.RIGHT_TO_LEFT),
+        )
+    }
+
+    @Test
+    fun keepsNonWebtoonModeEvenWhenHorizontalWebtoonFlagIsSet() {
+        assertEquals(
+            ImageReaderMode.RIGHT_TO_LEFT,
+            imageReaderNavigationMode(ImageReaderMode.RIGHT_TO_LEFT, true, ImageReaderScrollDirection.LEFT_TO_RIGHT),
+        )
+        assertEquals(
+            ImageReaderMode.LEFT_TO_RIGHT,
+            imageReaderNavigationMode(ImageReaderMode.LEFT_TO_RIGHT, true, ImageReaderScrollDirection.RIGHT_TO_LEFT),
+        )
+        assertEquals(
+            ImageReaderMode.VERTICAL,
+            imageReaderNavigationMode(ImageReaderMode.VERTICAL, true, ImageReaderScrollDirection.RIGHT_TO_LEFT),
+        )
+    }
+
+    @Test
+    fun resolvesNavigationModeForEveryModeFlagAndDirection() {
+        for (mode in ImageReaderMode.entries) {
+            for (horizontalWebtoon in listOf(false, true)) {
+                for (direction in ImageReaderScrollDirection.entries) {
+                    val expected = when {
+                        mode != ImageReaderMode.WEBTOON || !horizontalWebtoon -> mode
+                        direction == ImageReaderScrollDirection.LEFT_TO_RIGHT -> ImageReaderMode.LEFT_TO_RIGHT
+                        else -> ImageReaderMode.RIGHT_TO_LEFT
+                    }
+                    assertEquals(
+                        "mode $mode, horizontalWebtoon $horizontalWebtoon, direction $direction",
+                        expected,
+                        imageReaderNavigationMode(mode, horizontalWebtoon, direction),
+                    )
+                }
+            }
+        }
+    }
 }

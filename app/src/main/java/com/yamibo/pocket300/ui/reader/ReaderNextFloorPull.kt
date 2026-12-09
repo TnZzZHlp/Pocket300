@@ -87,6 +87,28 @@ internal fun updateReaderNextFloorPullOnPostScroll(
     ) to availableDeltaY
 }
 
+/**
+ * The list's forward-axis delta for a nested-scroll delta in pointer space; negative means pulling
+ * past the end. Reversed lists (a right-to-left row) run against the pointer axis.
+ */
+internal fun readerNextFloorPullAxisDelta(available: Offset, horizontal: Boolean, reverse: Boolean): Float {
+    val delta = if (horizontal) available.x else available.y
+    return if (reverse) -delta else delta
+}
+
+internal fun readerNextFloorPullAxisOffset(consumed: Float, horizontal: Boolean, reverse: Boolean): Offset {
+    if (consumed == 0f) return Offset.Zero
+    val delta = if (reverse) -consumed else consumed
+    return if (horizontal) Offset(delta, 0f) else Offset(0f, delta)
+}
+
+/** Base clockwise rotation of the down arrow so it points in the reading direction. */
+internal fun nextFloorFooterArrowRotation(horizontal: Boolean, reverse: Boolean): Float = when {
+    !horizontal -> 0f
+    reverse -> 90f
+    else -> -90f
+}
+
 internal fun shouldTriggerReaderNextFloorOnRelease(
     state: ReaderNextFloorPullState,
     enabled: Boolean,
@@ -102,6 +124,8 @@ internal data class ReaderNextFloorPullController(
 internal fun rememberReaderNextFloorPullController(
     enabled: Boolean,
     onLoadNextFloor: () -> Unit,
+    horizontal: Boolean = false,
+    reverse: Boolean = false,
 ): ReaderNextFloorPullController {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -123,16 +147,16 @@ internal fun rememberReaderNextFloorPullController(
         }
     }
 
-    val nestedScrollConnection = remember(thresholdPx, maxPullPx) {
+    val nestedScrollConnection = remember(thresholdPx, maxPullPx, horizontal, reverse) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                val (next, consumedY) = updateReaderNextFloorPullOnPreScroll(
+                val (next, consumed) = updateReaderNextFloorPullOnPreScroll(
                     state = pullState,
-                    availableDeltaY = available.y,
+                    availableDeltaY = readerNextFloorPullAxisDelta(available, horizontal, reverse),
                     thresholdPx = thresholdPx,
                 )
                 pullState = next
-                return if (consumedY != 0f) Offset(0f, consumedY) else Offset.Zero
+                return readerNextFloorPullAxisOffset(consumed, horizontal, reverse)
             }
 
             override fun onPostScroll(
@@ -140,16 +164,16 @@ internal fun rememberReaderNextFloorPullController(
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
-                val (next, consumedY) = updateReaderNextFloorPullOnPostScroll(
+                val (next, consumed) = updateReaderNextFloorPullOnPostScroll(
                     state = pullState,
-                    availableDeltaY = available.y,
+                    availableDeltaY = readerNextFloorPullAxisDelta(available, horizontal, reverse),
                     isUserInput = source == NestedScrollSource.UserInput,
                     enabled = currentEnabled,
                     thresholdPx = thresholdPx,
                     maxPullPx = maxPullPx,
                 )
                 pullState = next
-                return if (consumedY != 0f) Offset(0f, consumedY) else Offset.Zero
+                return readerNextFloorPullAxisOffset(consumed, horizontal, reverse)
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
@@ -193,9 +217,10 @@ internal fun ReaderNextFloorFooter(
     onLoadNextFloor: (() -> Unit)?,
     modifier: Modifier = Modifier,
     labels: ReaderNextFooterLabels? = null,
+    arrowBaseRotation: Float = 0f,
 ) {
     val arrowRotation by animateFloatAsState(
-        targetValue = if (pullState.readyToTrigger) 180f else 0f,
+        targetValue = arrowBaseRotation + if (pullState.readyToTrigger) 180f else 0f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "nextFloorArrowRotation",
     )

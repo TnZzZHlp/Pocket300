@@ -21,7 +21,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -98,15 +101,36 @@ internal fun ImageReader(
     nextThreadTitle: String? = null,
     controlsBottomInset: Dp = 0.dp,
     spreads: Boolean = false,
+    horizontalWebtoon: Boolean = false,
 ) {
     if (images.isEmpty()) return
 
     val page = currentPage.coerceIn(images.indices)
     val retryState = remember(preferences.mode, images, threadId) { ImageCascadeRetryState() }
+    val webtoonReverse = preferences.webtoonLandscapeDirection == ImageReaderScrollDirection.RIGHT_TO_LEFT
     CompositionLocalProvider(LocalContentColor provides preferences.background.contentColor) {
         Box(modifier.fillMaxSize().background(preferences.background.color)) {
-            key(preferences.mode, spreads) {
-                if (preferences.mode == ImageReaderMode.WEBTOON) {
+            key(preferences.mode, spreads, horizontalWebtoon, webtoonReverse) {
+                if (preferences.mode == ImageReaderMode.WEBTOON && horizontalWebtoon) {
+                    HorizontalWebtoonImageReader(
+                        images = images,
+                        threadId = threadId,
+                        retryState = retryState,
+                        currentPage = page,
+                        pageRequest = pageRequest,
+                        tapNavigation = preferences.tapNavigation,
+                        reverse = webtoonReverse,
+                        onCurrentPageChange = onCurrentPageChange,
+                        onToggleControls = onToggleControls,
+                        onImageReadingComplete = onImageReadingComplete,
+                        hasNextFloor = hasNextFloor,
+                        nextFloorNumber = nextFloorNumber,
+                        switchingFloor = switchingFloor,
+                        floorNavigationReady = floorNavigationReady,
+                        onLoadNextFloor = onLoadNextFloor,
+                        nextFooterLabels = nextFooterLabels,
+                    )
+                } else if (preferences.mode == ImageReaderMode.WEBTOON) {
                     WebtoonImageReader(
                         images = images,
                         threadId = threadId,
@@ -481,6 +505,50 @@ private fun FitWidthReaderImage(
     }
 }
 
+/**
+ * Reports the page a continuous webtoon list is showing and scrolls to requested pages. Returns
+ * the visible page, or -1 before the first layout.
+ */
+@Composable
+private fun trackWebtoonVisiblePage(
+    list: LazyListState,
+    imageCount: Int,
+    currentPage: Int,
+    pageRequest: ImageReaderPageRequest?,
+    onCurrentPageChange: (Int) -> Unit,
+): Int {
+    val reportPage by rememberUpdatedState(onCurrentPageChange)
+    var selectedPage by remember { mutableIntStateOf(currentPage) }
+    var visiblePage by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(list, imageCount) {
+        snapshotFlow {
+            val scrolling = list.isScrollInProgress
+            val layout = list.layoutInfo
+            val page = when {
+                !scrolling && layout.visibleItemsInfo.any { it.index == selectedPage } -> selectedPage
+                !list.canScrollForward && list.canScrollBackward ->
+                    layout.visibleItemsInfo.lastOrNull { it.index in 0 until imageCount }?.index ?: -1
+                else -> mostVisibleItemIndex(layout, imageCount)
+            }
+            scrolling to page
+        }.collect { (scrolling, page) ->
+            if (scrolling) selectedPage = -1
+            if (page >= 0 && page != visiblePage) {
+                visiblePage = page
+                reportPage(page)
+            }
+        }
+    }
+    LaunchedEffect(pageRequest, imageCount) {
+        pageRequest?.let {
+            val page = it.page.coerceIn(0, imageCount - 1)
+            list.scrollToItem(page)
+            selectedPage = page
+        }
+    }
+    return visiblePage
+}
+
 @Composable
 private fun WebtoonImageReader(
     images: List<String>,
@@ -502,41 +570,12 @@ private fun WebtoonImageReader(
     val list = rememberLazyListState(initialFirstVisibleItemIndex = currentPage)
     val zoom = remember { ReaderZoom() }
     val scope = rememberCoroutineScope()
-    val reportPage by rememberUpdatedState(onCurrentPageChange)
     val currentLoadNextFloor by rememberUpdatedState(onLoadNextFloor)
     val pullController = rememberReaderNextFloorPullController(
         enabled = hasNextFloor && !switchingFloor && onLoadNextFloor != null,
         onLoadNextFloor = { currentLoadNextFloor?.invoke() },
     )
-    var selectedPage by remember { mutableIntStateOf(currentPage) }
-
-    var visiblePage by remember { mutableIntStateOf(-1) }
-    LaunchedEffect(list, images.size) {
-        snapshotFlow {
-            val scrolling = list.isScrollInProgress
-            val layout = list.layoutInfo
-            val page = when {
-                !scrolling && layout.visibleItemsInfo.any { it.index == selectedPage } -> selectedPage
-                !list.canScrollForward && list.canScrollBackward ->
-                    layout.visibleItemsInfo.lastOrNull { it.index in images.indices }?.index ?: -1
-                else -> mostVisibleItemIndex(layout, images.size)
-            }
-            scrolling to page
-        }.collect { (scrolling, page) ->
-            if (scrolling) selectedPage = -1
-            if (page >= 0 && page != visiblePage) {
-                visiblePage = page
-                reportPage(page)
-            }
-        }
-    }
-    LaunchedEffect(pageRequest, images.size) {
-        pageRequest?.let {
-            val page = it.page.coerceIn(images.indices)
-            list.scrollToItem(page)
-            selectedPage = page
-        }
-    }
+    val visiblePage = trackWebtoonVisiblePage(list, images.size, currentPage, pageRequest, onCurrentPageChange)
 
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val inset = centeredContentInset(maxWidth, ImageReaderMaxContentWidth)
@@ -594,6 +633,112 @@ private fun WebtoonImageReader(
     }
 }
 
+/**
+ * Webtoon in a wide landscape window: pages fitted to the height and laid side by side, scrolled
+ * freely along [reverse] reading order. Zooming magnifies the whole view and pauses scrolling.
+ */
+@Composable
+private fun HorizontalWebtoonImageReader(
+    images: List<String>,
+    threadId: Int,
+    retryState: ImageCascadeRetryState,
+    currentPage: Int,
+    pageRequest: ImageReaderPageRequest?,
+    tapNavigation: Boolean,
+    reverse: Boolean,
+    onCurrentPageChange: (Int) -> Unit,
+    onToggleControls: () -> Unit,
+    onImageReadingComplete: () -> Unit,
+    hasNextFloor: Boolean,
+    nextFloorNumber: Int?,
+    switchingFloor: Boolean,
+    floorNavigationReady: Boolean,
+    onLoadNextFloor: (() -> Unit)?,
+    nextFooterLabels: ReaderNextFooterLabels?,
+) {
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = currentPage)
+    val zoom = remember { ReaderZoom() }
+    val scope = rememberCoroutineScope()
+    val currentLoadNextFloor by rememberUpdatedState(onLoadNextFloor)
+    val pullController = rememberReaderNextFloorPullController(
+        enabled = hasNextFloor && !switchingFloor && onLoadNextFloor != null,
+        onLoadNextFloor = { currentLoadNextFloor?.invoke() },
+        horizontal = true,
+        reverse = reverse,
+    )
+    val visiblePage = trackWebtoonVisiblePage(list, images.size, currentPage, pageRequest, onCurrentPageChange)
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    val gestures = Modifier.readerZoomGestures(
+        zoom,
+        if (reverse) ImageReaderMode.RIGHT_TO_LEFT else ImageReaderMode.LEFT_TO_RIGHT,
+        tapNavigation,
+        onTapAction = { action ->
+            when (action) {
+                ImageReaderTapAction.PREVIOUS, ImageReaderTapAction.NEXT -> scope.launch {
+                    val direction = if (action == ImageReaderTapAction.NEXT) 1f else -1f
+                    list.animateScrollBy(list.layoutInfo.viewportSize.width * 0.8f * direction)
+                }
+                ImageReaderTapAction.TOGGLE_CONTROLS -> onToggleControls()
+                ImageReaderTapAction.NONE -> Unit
+            }
+        },
+    ) { centroid, scale, pan -> zoom.transformFitScreen(viewport, Size.Unspecified, centroid, scale, pan) }
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().onSizeChanged { viewport = it }.clipToBounds().then(gestures),
+        ) {
+            val pageHeight = maxHeight
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoom.scale
+                        scaleY = zoom.scale
+                        translationX = zoom.offset.x
+                        translationY = zoom.offset.y
+                    }
+                    .nestedScroll(pullController.nestedScrollConnection),
+                state = list,
+                reverseLayout = reverse,
+                userScrollEnabled = !zoom.isZoomed,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items(count = images.size, key = { imageReaderPageKey(it, images[it]) }) { page ->
+                    ReaderPageImage(
+                        imageUrl = images[page],
+                        threadId = threadId,
+                        page = page,
+                        retryState = retryState,
+                        contentDescription = stringResource(R.string.reader_image_description, page + 1, images.size),
+                        contentScale = ContentScale.FillHeight,
+                        modifier = Modifier.fillMaxHeight().widthIn(min = 96.dp),
+                        placeholderModifier = Modifier.fillMaxHeight().width(pageHeight * 0.7f),
+                        notifyWhenLoaded = page == visiblePage && imageReaderAtFinalPage(page, images.size),
+                        onLoaded = onImageReadingComplete,
+                    )
+                }
+                if (floorNavigationReady || switchingFloor) {
+                    item(key = "next_floor_footer") {
+                        Box(Modifier.fillMaxHeight().width(280.dp), contentAlignment = Alignment.Center) {
+                            ReaderNextFloorFooter(
+                                hasNextFloor = hasNextFloor,
+                                nextFloorNumber = nextFloorNumber,
+                                switchingFloor = switchingFloor,
+                                pullState = pullController.pullState,
+                                onLoadNextFloor = onLoadNextFloor,
+                                labels = nextFooterLabels,
+                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                                arrowBaseRotation = nextFloorFooterArrowRotation(horizontal = true, reverse = reverse),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ReaderPageImage(
     imageUrl: String,
@@ -606,6 +751,7 @@ private fun ReaderPageImage(
     alignment: Alignment = Alignment.Center,
     imageModifier: Modifier = Modifier,
     placeholderMinHeight: Dp = 0.dp,
+    placeholderModifier: Modifier? = null,
     notifyWhenLoaded: Boolean,
     onLoaded: () -> Unit,
     onImageSize: (Size) -> Unit = {},
@@ -623,6 +769,7 @@ private fun ReaderPageImage(
             modifier = modifier,
             imageModifier = imageModifier,
             placeholderMinHeight = placeholderMinHeight,
+            placeholderModifier = placeholderModifier,
             retryCount = retryState.retryCount(page),
             onLoadStart = { retryState.markLoading(page) },
             onLoadSuccess = { retryState.markLoaded(page) },
@@ -645,6 +792,7 @@ private fun ReaderImage(
     modifier: Modifier,
     imageModifier: Modifier,
     placeholderMinHeight: Dp,
+    placeholderModifier: Modifier?,
     retryCount: Int,
     onLoadStart: () -> Unit,
     onLoadSuccess: () -> Unit,
@@ -656,7 +804,7 @@ private fun ReaderImage(
 ) {
     val contentColor = LocalContentColor.current
     val request = rememberPostImageRequest(imageUrl, threadId, retryCount)
-    val placeholder = Modifier.fillMaxWidth().height(maxOf(160.dp, placeholderMinHeight))
+    val placeholder = placeholderModifier ?: Modifier.fillMaxWidth().height(maxOf(160.dp, placeholderMinHeight))
     key(retryCount) {
         SubcomposeAsyncImage(
             model = request,

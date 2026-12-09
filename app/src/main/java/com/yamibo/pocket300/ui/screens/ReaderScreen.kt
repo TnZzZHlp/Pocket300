@@ -102,6 +102,8 @@ import com.yamibo.pocket300.ui.postImageUrls
 import com.yamibo.pocket300.ui.reader.ImageReader
 import com.yamibo.pocket300.ui.reader.ImageReaderBottomBar
 import com.yamibo.pocket300.ui.reader.shouldUseImageSpreads
+import com.yamibo.pocket300.ui.reader.shouldUseHorizontalWebtoon
+import com.yamibo.pocket300.ui.reader.imageReaderNavigationMode
 import com.yamibo.pocket300.ui.centeredListInset
 import com.yamibo.pocket300.ui.reader.ImageReaderChrome
 import com.yamibo.pocket300.ui.reader.ImageReaderMode
@@ -571,6 +573,12 @@ internal fun ReaderScreen(
         width = windowSize.width,
         height = windowSize.height,
     )
+    val horizontalWebtoon = shouldUseHorizontalWebtoon(imagePreferences.mode, windowSize.width, windowSize.height)
+    val imageNavigationMode = imageReaderNavigationMode(
+        imagePreferences.mode,
+        horizontalWebtoon,
+        imagePreferences.webtoonLandscapeDirection,
+    )
     val imageIndex = if (readerImages.isEmpty()) 0 else {
         selectedImageIndex?.coerceIn(0, readerImages.lastIndex) ?: run {
             val clickedUrl = openingContent?.initialImageUrl.takeIf {
@@ -734,6 +742,7 @@ internal fun ReaderScreen(
                                     0.dp
                                 },
                                 spreads = imageSpreads,
+                                horizontalWebtoon = horizontalWebtoon,
                             )
                         } else {
                             ReaderTextContent(
@@ -1010,6 +1019,7 @@ internal fun ReaderScreen(
                                         updateImagePreferences(imagePreferences.copy(scaleType = scaleType))
                                     },
                                     spreads = imageSpreads,
+                                    navigationMode = imageNavigationMode,
                                 )
                             } else {
                                 ReaderTextProgressSlider(scrollState, Modifier.fillMaxWidth().padding(horizontal = 16.dp))
