@@ -170,6 +170,8 @@ import com.yamibo.pocket300.ui.ReaderFontWeight
 import com.yamibo.pocket300.ui.ReaderPreferences
 import com.yamibo.pocket300.ui.ReaderTone
 import com.yamibo.pocket300.ui.ScreenScaffold
+import com.yamibo.pocket300.ui.ThreadExternalLinkMenuButton
+import com.yamibo.pocket300.ui.threadWebUrl
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.components.AutoLoadNextPage
 import com.yamibo.pocket300.ui.components.ListFooter
@@ -759,6 +761,13 @@ internal fun ThreadScreen(
                     )
                 }
             }
+            ThreadExternalLinkMenuButton(
+                url = threadWebUrl(
+                    threadId = threadId,
+                    page = currentDisplayPage,
+                    webUrl = loadedThread?.webUrl,
+                ),
+            )
         },
         floatingActionButton = {
             loadedContent?.takeIf { authActionsEnabled }?.let {

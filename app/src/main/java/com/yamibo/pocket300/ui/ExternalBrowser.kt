@@ -1,0 +1,125 @@
+package com.yamibo.pocket300.ui
+
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
+import androidx.core.net.toUri
+import com.yamibo.pocket300.R
+import com.yamibo.pocket300.api.YAMIBO_ORIGIN
+import com.yamibo.pocket300.ui.icons.Link
+import com.yamibo.pocket300.ui.icons.OpenInNew
+import java.net.URI
+
+internal fun threadWebUrl(
+    threadId: Int,
+    page: Int = 1,
+    webUrl: String? = null,
+): String {
+    if (page > 1) return "$YAMIBO_ORIGIN/thread-$threadId-$page-1.html"
+    val candidate = webUrl?.trim().orEmpty()
+    if (isSafeExternalHttpUrl(candidate)) return candidate
+    return "$YAMIBO_ORIGIN/thread-$threadId-1-1.html"
+}
+
+internal fun userProfileWebUrl(uid: Int): String =
+    "$YAMIBO_ORIGIN/home.php?mod=space&uid=$uid"
+
+internal fun isSafeExternalHttpUrl(url: String): Boolean {
+    if (url.isBlank()) return false
+    val uri = runCatching { URI(url) }.getOrNull() ?: return false
+    val scheme = uri.scheme?.lowercase() ?: return false
+    return (scheme == "https" || scheme == "http") && !uri.host.isNullOrBlank()
+}
+
+internal fun openInExternalBrowser(context: Context, url: String): Boolean {
+    if (!isSafeExternalHttpUrl(url)) {
+        Toast.makeText(context, R.string.external_browser_unavailable, Toast.LENGTH_SHORT).show()
+        return false
+    }
+    return try {
+        val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, R.string.external_browser_unavailable, Toast.LENGTH_SHORT).show()
+        false
+    } catch (_: Exception) {
+        Toast.makeText(context, R.string.external_browser_unavailable, Toast.LENGTH_SHORT).show()
+        false
+    }
+}
+
+internal fun copyLinkToClipboard(context: Context, url: String, label: String = "URL") {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, url))
+    Toast.makeText(context, R.string.action_link_copied, Toast.LENGTH_SHORT).show()
+}
+
+@Composable
+internal fun ThreadExternalLinkMenuButton(
+    url: String,
+    modifier: Modifier = Modifier,
+    iconSize: Dp? = null,
+    enabled: Boolean = true,
+) {
+    val context = LocalContext.current
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(
+            onClick = { expanded = true },
+            enabled = enabled,
+            modifier = modifier,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = stringResource(R.string.action_more_options),
+                modifier = if (iconSize != null) Modifier.size(iconSize) else Modifier,
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.action_open_in_browser)) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
+                onClick = {
+                    expanded = false
+                    openInExternalBrowser(context, url)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.action_copy_link)) },
+                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+                onClick = {
+                    expanded = false
+                    copyLinkToClipboard(context, url)
+                },
+            )
+        }
+    }
+}

@@ -93,6 +93,8 @@ import com.yamibo.pocket300.ui.PostLinkTarget
 import com.yamibo.pocket300.ui.ReaderMode
 import com.yamibo.pocket300.ui.ReaderPreferences
 import com.yamibo.pocket300.ui.ReaderPreferencesStore
+import com.yamibo.pocket300.ui.ThreadExternalLinkMenuButton
+import com.yamibo.pocket300.ui.threadWebUrl
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.load
 import com.yamibo.pocket300.ui.normalizePostImageUrl
@@ -964,6 +966,13 @@ internal fun ReaderScreen(
                                 ) {
                                     Icon(Icons.Rounded.Settings, stringResource(R.string.reader_settings))
                                 }
+                                ThreadExternalLinkMenuButton(
+                                    url = threadWebUrl(
+                                        threadId = currentThreadId,
+                                        page = activePage,
+                                        webUrl = (state as? LoadState.Ready)?.value?.thread?.webUrl,
+                                    ),
+                                )
                             },
                             colors = TopAppBarDefaults.topAppBarColors(
                                 containerColor = MaterialTheme.colorScheme.background,

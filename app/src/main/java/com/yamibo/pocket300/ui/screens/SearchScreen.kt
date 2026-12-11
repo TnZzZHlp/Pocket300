@@ -67,6 +67,7 @@ import com.yamibo.pocket300.ui.ScrollableEmptyState
 import com.yamibo.pocket300.ui.components.AutoLoadNextPage
 import com.yamibo.pocket300.ui.components.ThreadCardContent
 import com.yamibo.pocket300.ui.components.ThreadCardSurface
+import com.yamibo.pocket300.ui.threadWebUrl
 import com.yamibo.pocket300.ui.components.ThreadListLoadingSkeleton
 import com.yamibo.pocket300.ui.viewmodels.SearchContent
 import com.yamibo.pocket300.ui.viewmodels.SearchQueryError
@@ -387,7 +388,11 @@ private fun SearchThreadCard(
     onClick: (YamiboSearchThread) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    ThreadCardSurface(onClick = { onClick(thread) }, modifier = modifier) {
+    ThreadCardSurface(
+        onClick = { onClick(thread) },
+        modifier = modifier,
+        browserUrl = threadWebUrl(thread.id),
+    ) {
         ThreadCardContent(
             threadId = thread.id,
             subject = thread.subject,
