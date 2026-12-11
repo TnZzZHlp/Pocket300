@@ -180,9 +180,11 @@ import com.yamibo.pocket300.ui.editor.VisualReplyEditor
 import com.yamibo.pocket300.ui.load
 import com.yamibo.pocket300.ui.plainText
 import com.yamibo.pocket300.ui.resolvePostLink
+import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.PocketSpacing
 import com.yamibo.pocket300.ui.theme.ThreadTypography
 import com.yamibo.pocket300.ui.theme.readerColorScheme
+import com.yamibo.pocket300.ui.theme.rememberReducedMotion
 import com.yamibo.pocket300.ui.theme.rememberThreadTypography
 import com.yamibo.pocket300.ui.viewmodels.PostRatingResult
 import com.yamibo.pocket300.ui.viewmodels.ThreadContent
@@ -990,13 +992,22 @@ internal fun ThreadScreen(
                 }
             }
             }
+            val reducedMotion = rememberReducedMotion()
             AnimatedVisibility(
                 visible = loadedContent != null && resumePromptActive,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 16.dp, end = 16.dp, bottom = navBarBottom + 16.dp),
-                enter = fadeIn() + slideInVertically { it / 2 },
-                exit = fadeOut() + slideOutVertically { it / 2 },
+                enter = if (reducedMotion) {
+                    fadeIn(PocketMotion.enterTween())
+                } else {
+                    fadeIn(PocketMotion.enterTween()) + slideInVertically(PocketMotion.offsetEnterTween()) { it / 2 }
+                },
+                exit = if (reducedMotion) {
+                    fadeOut(PocketMotion.exitTween())
+                } else {
+                    fadeOut(PocketMotion.exitTween()) + slideOutVertically(PocketMotion.offsetExitTween()) { it / 2 }
+                },
             ) {
                 Surface(
                     shape = CircleShape,

@@ -4,7 +4,6 @@ import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -83,7 +82,9 @@ import com.yamibo.pocket300.ui.screens.SearchScreen
 import com.yamibo.pocket300.ui.screens.SettingsScreen
 import com.yamibo.pocket300.ui.screens.ThreadScreen
 import com.yamibo.pocket300.ui.screens.clearForumSnapshots
+import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.PocketTheme
+import com.yamibo.pocket300.ui.theme.rememberReducedMotion
 
 internal val api = Pocket300Application.api
 
@@ -204,10 +205,10 @@ fun Pocket300App() {
             navController,
             startDestination = "home",
             modifier = Modifier.fillMaxSize(),
-            enterTransition = { fadeIn(tween(240)) },
-            exitTransition = { fadeOut(tween(180)) },
-            popEnterTransition = { fadeIn(tween(240)) },
-            popExitTransition = { fadeOut(tween(180)) },
+            enterTransition = { fadeIn(PocketMotion.enterTween(PocketMotion.DurationNavEnter)) },
+            exitTransition = { fadeOut(PocketMotion.exitTween(PocketMotion.DurationNavExit)) },
+            popEnterTransition = { fadeIn(PocketMotion.enterTween(PocketMotion.DurationNavEnter)) },
+            popExitTransition = { fadeOut(PocketMotion.exitTween(PocketMotion.DurationNavExit)) },
         ) {
             composable("home") {
                 ForumIndexScreen(
@@ -555,10 +556,19 @@ fun Pocket300App() {
             }
         }
         val update = appUpdate.availableUpdate
+        val reducedMotion = rememberReducedMotion()
         AnimatedVisibility(
             visible = update != null && !updateBannerDismissed && isTopLevel,
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
+            enter = if (reducedMotion) {
+                fadeIn(PocketMotion.enterTween())
+            } else {
+                slideInVertically(PocketMotion.offsetEnterTween()) { it } + fadeIn(PocketMotion.enterTween())
+            },
+            exit = if (reducedMotion) {
+                fadeOut(PocketMotion.exitTween())
+            } else {
+                slideOutVertically(PocketMotion.offsetExitTween()) { it } + fadeOut(PocketMotion.exitTween())
+            },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = bottomBarPadding + 12.dp, start = 16.dp, end = 16.dp),
@@ -573,8 +583,8 @@ fun Pocket300App() {
         }
         AnimatedVisibility(
             visible = isTopLevel,
-            enter = fadeIn(tween(240)),
-            exit = fadeOut(tween(180)),
+            enter = fadeIn(PocketMotion.enterTween(PocketMotion.DurationNavEnter)),
+            exit = fadeOut(PocketMotion.exitTween(PocketMotion.DurationNavExit)),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             Column(Modifier.onSizeChanged { bottomBarHeightPx = it.height }) {

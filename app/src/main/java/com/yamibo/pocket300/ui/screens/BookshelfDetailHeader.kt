@@ -4,10 +4,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import com.yamibo.pocket300.ui.icons.ExpandLess
 import com.yamibo.pocket300.ui.icons.ExpandMore
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
@@ -62,6 +59,7 @@ import com.yamibo.pocket300.data.CustomThreadList
 import com.yamibo.pocket300.ui.BookshelfCoverThumbnailWidth
 import com.yamibo.pocket300.ui.ContentFadeInDurationMillis
 import com.yamibo.pocket300.ui.rememberBookshelfCoverRequest
+import com.yamibo.pocket300.ui.theme.PocketMotion
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -219,10 +217,15 @@ internal fun BookshelfBangumiSummary(bangumi: BangumiSubjectBinding) {
     val toggleLabel = stringResource(
         if (expanded) R.string.bookshelf_collapse_summary else R.string.bookshelf_expand_summary,
     )
+    val chevronRotation = animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = PocketMotion.enterTween(),
+        label = "bookshelfSummaryChevron",
+    )
     Column(
         Modifier
             .fillMaxWidth()
-            .animateContentSize()
+            .animateContentSize(animationSpec = PocketMotion.sizeEnterTween())
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         if (hasSummary) {
@@ -245,9 +248,12 @@ internal fun BookshelfBangumiSummary(bangumi: BangumiSubjectBinding) {
                 )
                 if (canExpand) {
                     Icon(
-                        if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        Icons.Rounded.ExpandMore,
                         contentDescription = null,
-                        modifier = Modifier.align(Alignment.BottomEnd).size(20.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(20.dp)
+                            .graphicsLayer { rotationZ = chevronRotation.value },
                         tint = colors.onSurfaceVariant,
                     )
                 }
@@ -267,9 +273,9 @@ internal fun BookshelfBangumiSummary(bangumi: BangumiSubjectBinding) {
                     color = colors.onSurfaceVariant,
                 )
                 Icon(
-                    if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    Icons.Rounded.ExpandMore,
                     contentDescription = null,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = chevronRotation.value },
                     tint = colors.onSurfaceVariant,
                 )
             }
@@ -277,8 +283,8 @@ internal fun BookshelfBangumiSummary(bangumi: BangumiSubjectBinding) {
         if (hasTags) {
             AnimatedVisibility(
                 visible = expanded,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut(),
+                enter = fadeIn(PocketMotion.enterTween()),
+                exit = fadeOut(PocketMotion.exitTween()),
             ) {
                 FlowRow(
                     modifier = Modifier.padding(top = 8.dp),

@@ -49,6 +49,8 @@ import com.yamibo.pocket300.ui.components.LocalSearchField
 import com.yamibo.pocket300.ui.components.ThreadCardContent
 import com.yamibo.pocket300.ui.components.ThreadCardSurface
 import com.yamibo.pocket300.ui.components.parseLocalSearchTerms
+import com.yamibo.pocket300.ui.theme.PocketMotion
+import com.yamibo.pocket300.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -112,7 +114,12 @@ internal fun ReadingHistoryScreen(
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            AnimatedVisibility(searchActive) {
+            val reducedMotion = rememberReducedMotion()
+            AnimatedVisibility(
+                visible = searchActive,
+                enter = PocketMotion.searchBarEnter(reducedMotion),
+                exit = PocketMotion.searchBarExit(reducedMotion),
+            ) {
                 LocalSearchField(
                     query = searchQuery,
                     label = stringResource(R.string.history_search_label),

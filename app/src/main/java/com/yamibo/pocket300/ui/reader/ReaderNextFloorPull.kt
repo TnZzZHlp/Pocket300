@@ -1,9 +1,7 @@
 package com.yamibo.pocket300.ui.reader
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
+import com.yamibo.pocket300.ui.theme.PocketMotion
 
 private val NEXT_FLOOR_PULL_THRESHOLD = 64.dp
 private val NEXT_FLOOR_MAX_PULL = 112.dp
@@ -67,6 +66,31 @@ internal fun updateReaderNextFloorPullOnPreScroll(
     ) to consumed
 }
 
+internal fun accumulatePullWithRisingFriction(
+    currentPx: Float,
+    rawDeltaPx: Float,
+    thresholdPx: Float,
+    maxPullPx: Float,
+    baseResistance: Float = 0.5f,
+): Float {
+    if (rawDeltaPx <= 0f || maxPullPx <= 0f) return currentPx
+    val linearStep = rawDeltaPx * baseResistance
+    if (maxPullPx <= thresholdPx) {
+        return (currentPx + linearStep).coerceAtMost(maxPullPx)
+    }
+    val headroom = maxPullPx - thresholdPx
+    if (currentPx < thresholdPx) {
+        val toThreshold = thresholdPx - currentPx
+        if (linearStep <= toThreshold) return currentPx + linearStep
+        val overflow = linearStep - toThreshold
+        return thresholdPx + headroom * (1f - 1f / (1f + overflow / headroom))
+    }
+    val currentOvershoot = (currentPx - thresholdPx).coerceIn(0f, headroom - 0.001f)
+    val virtualOverflow = headroom * currentOvershoot / (headroom - currentOvershoot)
+    val nextOverflow = virtualOverflow + linearStep
+    return (thresholdPx + headroom * (1f - 1f / (1f + nextOverflow / headroom))).coerceAtMost(maxPullPx)
+}
+
 internal fun updateReaderNextFloorPullOnPostScroll(
     state: ReaderNextFloorPullState,
     availableDeltaY: Float,
@@ -79,8 +103,9 @@ internal fun updateReaderNextFloorPullOnPostScroll(
     if (!enabled || !isUserInput || availableDeltaY >= 0f) {
         return state to 0f
     }
-    val nextDistance = (state.pullDistancePx + (-availableDeltaY) * resistance)
-        .coerceAtMost(maxPullPx)
+    val nextDistance = accumulatePullWithRisingFriction(
+        state.pullDistancePx, -availableDeltaY, thresholdPx, maxPullPx, resistance,
+    )
     return ReaderNextFloorPullState(
         pullDistancePx = nextDistance,
         readyToTrigger = nextDistance >= thresholdPx,
@@ -196,7 +221,7 @@ internal fun ReaderNextFloorFooter(
 ) {
     val arrowRotation by animateFloatAsState(
         targetValue = if (pullState.readyToTrigger) 180f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = PocketMotion.floatPullSpring(),
         label = "nextFloorArrowRotation",
     )
     val contentColor by animateColorAsState(

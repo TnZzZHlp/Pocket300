@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -54,8 +53,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
@@ -65,11 +64,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.logging.AppLogger
+import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.PocketSpacing
 import kotlinx.coroutines.CancellationException
 
-internal const val ContentFadeInDurationMillis = 220
-internal const val ContentFadeOutDurationMillis = 180
+internal const val ContentFadeInDurationMillis = PocketMotion.DurationEnter
+internal const val ContentFadeOutDurationMillis = PocketMotion.DurationNavExit
 
 internal val LocalScreenRefreshing = compositionLocalOf { false }
 
@@ -140,9 +140,15 @@ internal fun ScreenScaffold(
         )
     }
     val currentTopBarDoubleClick by rememberUpdatedState(onTopBarDoubleClick)
-    val topBarTitleAlpha by animateFloatAsState(
+    val topBarTitleAlpha = animateFloatAsState(
         targetValue = if (transparentTopBar) 0f else 1f,
+        animationSpec = PocketMotion.enterTween(),
         label = "topBarTitleAlpha",
+    )
+    val topBarDividerAlpha = animateFloatAsState(
+        targetValue = if (showTopBarDividerOnOverlap && showTopBarDivider) 1f else 0f,
+        animationSpec = PocketMotion.enterTween(PocketMotion.DurationFast),
+        label = "topBarDividerAlpha",
     )
     Scaffold(
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -165,7 +171,7 @@ internal fun ScreenScaffold(
                     title = {
                         Text(
                             title,
-                            modifier = Modifier.alpha(topBarTitleAlpha),
+                            modifier = Modifier.graphicsLayer { alpha = topBarTitleAlpha.value },
                             style = MaterialTheme.typography.titleLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -193,8 +199,11 @@ internal fun ScreenScaffold(
                     ),
                     scrollBehavior = scrollBehavior,
                 )
-                if (showTopBarDividerOnOverlap && showTopBarDivider) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (showTopBarDividerOnOverlap) {
+                    HorizontalDivider(
+                        modifier = Modifier.graphicsLayer { alpha = topBarDividerAlpha.value },
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
                 }
             }
         },
@@ -277,7 +286,8 @@ internal fun <T> LoadContent(
         modifier = Modifier.fillMaxSize().padding(padding),
         transitionSpec = {
             if (fadeContentChange()) {
-                fadeIn(tween(ContentFadeInDurationMillis)) togetherWith fadeOut(tween(ContentFadeOutDurationMillis))
+                fadeIn(PocketMotion.enterTween(ContentFadeInDurationMillis)) togetherWith
+                    fadeOut(PocketMotion.exitTween(ContentFadeOutDurationMillis))
             } else {
                 EnterTransition.None togetherWith ExitTransition.None
             }

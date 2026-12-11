@@ -75,7 +75,9 @@ internal class PagedImageNextPull(
         val delta = direction.forwardDelta(available)
         if (!isUserInput || delta <= 0f) return state to Offset.Zero
 
-        val distance = (state.pullDistancePx + delta * PAGED_NEXT_PULL_RESISTANCE).coerceAtMost(maxPullPx)
+        val distance = accumulatePullWithRisingFriction(
+            state.pullDistancePx, delta, thresholdPx, maxPullPx, PAGED_NEXT_PULL_RESISTANCE,
+        )
         return PagedImageNextPullState(distance, canTrigger && distance >= thresholdPx) to direction.toOffset(delta)
     }
 

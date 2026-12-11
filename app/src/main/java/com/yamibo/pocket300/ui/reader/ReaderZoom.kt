@@ -1,7 +1,6 @@
 package com.yamibo.pocket300.ui.reader
 
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.TransformableState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -25,6 +24,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.IntSize
+import com.yamibo.pocket300.ui.theme.PocketMotion
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -126,7 +126,11 @@ internal fun Modifier.readerZoomGestures(
 
 private suspend fun TransformableState.animateDoubleTap(zoom: ReaderZoom, tap: Offset) = transform {
     val target = if (zoom.isZoomed) MIN_READER_ZOOM else DOUBLE_TAP_ZOOM
-    animate(initialValue = zoom.scale, targetValue = target, animationSpec = tween(240)) { value, _ ->
+    animate(
+        initialValue = zoom.scale,
+        targetValue = target,
+        animationSpec = PocketMotion.enterTween(PocketMotion.DurationEnter),
+    ) { value, _ ->
         transformByWithCentroid(centroid = tap, zoomChange = value / zoom.scale)
     }
 }

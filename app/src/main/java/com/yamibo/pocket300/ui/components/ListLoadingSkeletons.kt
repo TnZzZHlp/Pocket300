@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.ui.theme.PocketSpacing
+import com.yamibo.pocket300.ui.theme.rememberReducedMotion
 
 @Composable
 internal fun ForumIndexLoadingSkeleton() {
@@ -119,7 +120,7 @@ private fun ListLoadingCanvas(
 ) {
     val basePlaceholder = MaterialTheme.colorScheme.surfaceVariant
     val divider = MaterialTheme.colorScheme.outlineVariant
-    val pulseAlpha = if (animate) rememberSkeletonPulseAlpha() else null
+    val pulseAlpha = if (animate && !rememberReducedMotion()) rememberSkeletonPulseAlpha() else null
     Canvas(
         Modifier
             .fillMaxSize()
