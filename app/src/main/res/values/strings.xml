@@ -855,4 +855,10 @@
     <string name="forum_new_thread_type_optional">主题分类（可选）</string>
     <string name="forum_new_thread_submitted">新主题已发布</string>
     <string name="forum_new_thread_pending_moderation">新主题已提交，等待审核</string>
+    <string name="thread_action_edit">编辑</string>
+    <string name="thread_edit_post_action">编辑第 %1$d 楼</string>
+    <string name="thread_edit_original_post_action">编辑主楼</string>
+    <string name="thread_edit_title">编辑帖子</string>
+    <string name="thread_edit_loading">正在加载原帖内容…</string>
+    <string name="thread_edit_submitted">帖子已更新</string>
 </resources>

@@ -83,6 +83,8 @@ import com.yamibo.pocket300.api.YamiboForumThreadSort
 import com.yamibo.pocket300.api.YamiboForumThreadsPage
 import com.yamibo.pocket300.api.YamiboThread
 import com.yamibo.pocket300.api.YamiboThreadType
+import com.yamibo.pocket300.data.EditorDraftStore
+import com.yamibo.pocket300.data.PersistedNewThreadDraft
 import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.LoadState
@@ -228,13 +230,38 @@ internal fun ForumScreen(
     }
     val readyPage = (state as? LoadState.Ready)?.value?.page
     var newThreadVisible by rememberSaveable(forumId) { mutableStateOf(false) }
+    val draftStore = remember(context) { EditorDraftStore(context) }
+    var currentSessionUid by remember { mutableStateOf<Int?>(null) }
     var newThreadSubject by rememberSaveable(forumId) { mutableStateOf("") }
     var newThreadTypeId by rememberSaveable(forumId) { mutableStateOf<Int?>(null) }
     val newThreadDraft = rememberSaveable(forumId, saver = VisualReplyDraft.Saver) { VisualReplyDraft() }
+    var restoredDraftUid by rememberSaveable(forumId) { mutableIntStateOf(0) }
     var newThreadSubmitting by remember { mutableStateOf(false) }
     var permissionReload by remember { mutableIntStateOf(0) }
     var postPermissionState by remember(forumId, isAuthenticated) {
         mutableStateOf<LoadState<ForumPostPermission>>(LoadState.Loading)
+    }
+
+    LaunchedEffect(isAuthenticated) {
+        currentSessionUid = if (isAuthenticated) {
+            runCatching { api.auth.getCurrentSession()?.uid }.getOrNull()
+        } else {
+            null
+        }
+    }
+    LaunchedEffect(forumId, currentSessionUid) {
+        val uid = currentSessionUid ?: return@LaunchedEffect
+        if (restoredDraftUid != uid) {
+            restoredDraftUid = uid
+            if (newThreadSubject.isBlank() && newThreadDraft.text.isBlank() && newThreadDraft.previews.isEmpty()) {
+                draftStore.loadNewThreadDraft(uid, forumId)?.let { persisted ->
+                    newThreadSubject = persisted.subject
+                    newThreadTypeId = persisted.typeId
+                    newThreadDraft.text = persisted.text
+                    newThreadDraft.previews = persisted.previews
+                }
+            }
+        }
     }
 
     LaunchedEffect(newThreadVisible, forumId, isAuthenticated, permissionReload) {
@@ -567,7 +594,21 @@ internal fun ForumScreen(
                     }
                 }
             },
-            onDismiss = { newThreadVisible = false },
+            onDismiss = {
+                currentSessionUid?.let { uid ->
+                    draftStore.saveNewThreadDraft(
+                        uid = uid,
+                        forumId = forumId,
+                        draft = PersistedNewThreadDraft(
+                            subject = newThreadSubject,
+                            typeId = newThreadTypeId,
+                            text = newThreadDraft.text,
+                            previews = newThreadDraft.previews,
+                        ),
+                    )
+                }
+                newThreadVisible = false
+            },
             onSubmit = { text, attachmentIds ->
                 val subject = newThreadSubject.trim()
                 val message = text.trim()
@@ -590,6 +631,7 @@ internal fun ForumScreen(
                                 newThreadSubject = ""
                                 newThreadTypeId = null
                                 newThreadDraft.clear()
+                                currentSessionUid?.let { uid -> draftStore.clearNewThreadDraft(uid, forumId) }
                                 newThreadVisible = false
                                 forumSnapshots.remove(forumId)
                                 pageNumber = 1

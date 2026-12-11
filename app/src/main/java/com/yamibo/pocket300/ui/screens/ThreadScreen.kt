@@ -46,6 +46,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import com.yamibo.pocket300.data.EditorDraftStore
+import com.yamibo.pocket300.data.PersistedReplyDraft
+import com.yamibo.pocket300.ui.icons.EditNote
 import com.yamibo.pocket300.ui.icons.FormatQuote
 import com.yamibo.pocket300.ui.icons.Comment
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -140,6 +143,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.CommentOnPostInput
+import com.yamibo.pocket300.api.EditPostInput
+import com.yamibo.pocket300.api.EditablePostForm
 import com.yamibo.pocket300.api.GetThreadPostsInput
 import com.yamibo.pocket300.api.VoteInPollInput
 import com.yamibo.pocket300.api.POST_COMMENT_MAX_LENGTH
@@ -268,10 +273,45 @@ internal fun ThreadScreen(
     val replyDraft = rememberSaveable(threadId, saver = VisualReplyDraft.Saver) { VisualReplyDraft() }
     var replySubmitting by remember(threadId) { mutableStateOf(false) }
     var replyEditorVisible by rememberSaveable(threadId) { mutableStateOf(false) }
+    val draftStore = remember(context) { EditorDraftStore(context) }
+    var restoredDraftUid by rememberSaveable(threadId) { mutableIntStateOf(0) }
+    var currentSessionUid by remember { mutableStateOf<Int?>(null) }
+    var editPostForm by remember { mutableStateOf<EditablePostForm?>(null) }
+    var editPostLoading by remember { mutableStateOf(false) }
+    var editPostSubject by remember { mutableStateOf("") }
+    var editPostDraft by remember { mutableStateOf(VisualReplyDraft()) }
+    var editPostSubmitting by remember { mutableStateOf(false) }
+    val editSubmittedMessage = stringResource(R.string.thread_edit_submitted)
     var replyQuotePostId by rememberSaveable(threadId) { mutableIntStateOf(0) }
     var replyQuotePostNumber by rememberSaveable(threadId) { mutableIntStateOf(0) }
     var replyQuoteAuthorName by rememberSaveable(threadId) { mutableStateOf("") }
     var replyQuoteIsOriginalPost by rememberSaveable(threadId) { mutableStateOf(false) }
+
+    LaunchedEffect(isAuthenticated) {
+        currentSessionUid = if (isAuthenticated) {
+            runCatching { api.auth.getCurrentSession()?.uid }.getOrNull()
+        } else {
+            editPostForm = null
+            editPostLoading = false
+            null
+        }
+    }
+    LaunchedEffect(threadId, currentSessionUid) {
+        val uid = currentSessionUid ?: return@LaunchedEffect
+        if (restoredDraftUid != uid) {
+            restoredDraftUid = uid
+            if (replyDraft.text.isBlank() && replyDraft.previews.isEmpty()) {
+                draftStore.loadReplyDraft(uid, threadId)?.let { persisted ->
+                    replyDraft.text = persisted.text
+                    replyDraft.previews = persisted.previews
+                    replyQuotePostId = persisted.quotePostId
+                    replyQuotePostNumber = persisted.quotePostNumber
+                    replyQuoteAuthorName = persisted.quoteAuthorName
+                    replyQuoteIsOriginalPost = persisted.quoteIsOriginalPost
+                }
+            }
+        }
+    }
     var commentTargetPostId by rememberSaveable(threadId) { mutableIntStateOf(0) }
     var commentTargetPostNumber by rememberSaveable(threadId) { mutableIntStateOf(0) }
     var commentTargetAuthorName by rememberSaveable(threadId) { mutableStateOf("") }
@@ -1075,6 +1115,42 @@ internal fun ThreadScreen(
                         onAuthorClick = { author -> if ((author.id ?: 0) > 0) inspectedAuthor = author },
                         onRatings = { onRatings(post.threadId, post.id) },
                         networkActionsEnabled = authActionsEnabled,
+                        editEnabled = authActionsEnabled &&
+                            currentSessionUid != null &&
+                            post.author.id == currentSessionUid &&
+                            !page.thread.isClosed &&
+                            !editPostLoading &&
+                            !editPostSubmitting,
+                        onEdit = {
+                            markReadEngaged()
+                            if (editPostLoading) return@PostCard
+                            editPostLoading = true
+                            coroutineScope.launch {
+                                val loadedForm = load {
+                                    api.posts.getEditablePostForm(
+                                        forumId = page.thread.forumId,
+                                        threadId = threadId,
+                                        postId = post.id,
+                                        isOriginalPost = post.isOriginalPost,
+                                    )
+                                }
+                                editPostLoading = false
+                                when (loadedForm) {
+                                    is LoadState.Ready -> {
+                                        if (authActionsEnabled) {
+                                            replyEditorVisible = false
+                                            editPostForm = loadedForm.value
+                                            editPostSubject = loadedForm.value.subject
+                                            editPostDraft = VisualReplyDraft(initialText = loadedForm.value.message)
+                                        }
+                                    }
+                                    is LoadState.Failed -> {
+                                        Toast.makeText(context, loadedForm.message, Toast.LENGTH_LONG).show()
+                                    }
+                                    LoadState.Loading -> Unit
+                                }
+                            }
+                        },
                         replyEnabled = authActionsEnabled &&
                             !page.thread.isClosed &&
                             !replySubmitting,
@@ -1301,7 +1377,23 @@ internal fun ThreadScreen(
                 replyQuoteAuthorName = ""
                 replyQuoteIsOriginalPost = false
             },
-            onDismiss = { replyEditorVisible = false },
+            onDismiss = {
+                currentSessionUid?.let { uid ->
+                    draftStore.saveReplyDraft(
+                        uid = uid,
+                        threadId = threadId,
+                        draft = PersistedReplyDraft(
+                            text = replyDraft.text,
+                            previews = replyDraft.previews,
+                            quotePostId = replyQuotePostId,
+                            quotePostNumber = replyQuotePostNumber,
+                            quoteAuthorName = replyQuoteAuthorName,
+                            quoteIsOriginalPost = replyQuoteIsOriginalPost,
+                        ),
+                    )
+                }
+                replyEditorVisible = false
+            },
             onSubmit = { text, attachmentIds ->
                 val content = loadedContent
                 val message = text.trim()
@@ -1329,6 +1421,7 @@ internal fun ThreadScreen(
                         when (result) {
                             is LoadState.Ready -> {
                                 replyDraft.clear()
+                                currentSessionUid?.let { uid -> draftStore.clearReplyDraft(uid, threadId) }
                                 replyQuotePostId = 0
                                 replyQuotePostNumber = 0
                                 replyQuoteAuthorName = ""
@@ -1369,6 +1462,79 @@ internal fun ThreadScreen(
                             LoadState.Loading -> Unit
                         }
                         replySubmitting = false
+                    }
+                }
+            },
+        )
+    }
+    val editingForm = editPostForm
+    if (authActionsEnabled && editingForm != null) {
+        val editSubjectValid = !editingForm.isOriginalPost || editPostSubject.trim().isNotEmpty()
+        VisualReplyEditor(
+            posts = api.posts,
+            threadId = threadId,
+            forumId = editingForm.forumId,
+            subject = stringResource(R.string.thread_edit_title),
+            draft = editPostDraft,
+            submitting = editPostSubmitting,
+            threadClosed = false,
+            submitEnabledExtra = editSubjectValid,
+            headerContent = if (editingForm.isOriginalPost) {
+                {
+                    OutlinedTextField(
+                        value = editPostSubject,
+                        onValueChange = { if (it.length <= 80) editPostSubject = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        label = { Text(stringResource(R.string.forum_new_thread_subject_label)) },
+                        singleLine = true,
+                        enabled = !editPostSubmitting,
+                    )
+                }
+            } else {
+                null
+            },
+            onDismiss = { if (!editPostSubmitting) editPostForm = null },
+            onSubmit = { text, attachmentIds ->
+                val message = text.trim()
+                val subject = editPostSubject.trim()
+                if (!editPostSubmitting && editSubjectValid && message.isNotEmpty()) {
+                    editPostSubmitting = true
+                    coroutineScope.launch {
+                        val result = load {
+                            api.posts.editPost(
+                                EditPostInput(
+                                    forumId = editingForm.forumId,
+                                    threadId = threadId,
+                                    postId = editingForm.postId,
+                                    formHash = editingForm.formHash,
+                                    postTime = editingForm.postTime,
+                                    isOriginalPost = editingForm.isOriginalPost,
+                                    subject = subject,
+                                    message = message,
+                                    typeId = editingForm.typeId,
+                                    attachmentIds = attachmentIds,
+                                ),
+                            )
+                        }
+                        when (result) {
+                            is LoadState.Ready -> {
+                                editPostForm = null
+                                viewModel.invalidate()
+                                reload++
+                                Toast.makeText(
+                                    context,
+                                    editSubmittedMessage,
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                            is LoadState.Failed -> {
+                                Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                            }
+                            LoadState.Loading -> Unit
+                        }
+                        editPostSubmitting = false
                     }
                 }
             },
@@ -2560,6 +2726,8 @@ private fun PostCard(
     onAuthorClick: (YamiboPostAuthor) -> Unit,
     onRatings: () -> Unit,
     networkActionsEnabled: Boolean,
+    editEnabled: Boolean,
+    onEdit: () -> Unit,
     replyEnabled: Boolean,
     onQuoteReply: () -> Unit,
     commentEnabled: Boolean,
@@ -2842,11 +3010,31 @@ private fun PostCard(
                     } else {
                         stringResource(R.string.thread_reply_quote_post_action, post.number)
                     }
+                    val editDescription = if (post.isOriginalPost) {
+                        stringResource(R.string.thread_edit_original_post_action)
+                    } else {
+                        stringResource(R.string.thread_edit_post_action, post.number)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (editEnabled) {
+                            TextButton(
+                                onClick = onEdit,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.semantics { contentDescription = editDescription },
+                            ) {
+                                Icon(
+                                    Icons.Rounded.EditNote,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.thread_action_edit), style = typography.action)
+                            }
+                        }
                         TextButton(
                             onClick = onQuoteReply,
                             enabled = replyEnabled,
