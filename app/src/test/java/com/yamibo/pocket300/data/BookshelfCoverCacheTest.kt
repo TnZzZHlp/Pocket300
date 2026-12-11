@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.data
 
+import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -198,6 +199,53 @@ class BookshelfCoverCacheTest {
 
         assertEquals(listOf(COVER_URL, newUrl), downloadedUrls)
         assertTrue(cache.getCachedFile(newUrl)?.isFile == true)
+    }
+
+    @Test
+    fun clearAllRemovesCachedCoversAndOrphanTemps() = runBlocking {
+        val cache = BookshelfCoverCache(temporaryFolder.root, scope = this, downloadToFile = { _, destination ->
+            destination.writeBytes(JPEG_HEADER)
+        })
+        val coverA = requireNotNull(cache.ensureCached(COVER_URL)).file
+        val coverB = requireNotNull(cache.ensureCached("$COVER_URL/b")).file
+        val orphanTemp = File(temporaryFolder.root, "orphan.img.tmp.123").apply { writeText("tmp") }
+
+        val deleted = cache.clearAll()
+
+        assertEquals(3, deleted)
+        assertFalse(coverA.exists())
+        assertFalse(coverB.exists())
+        assertFalse(orphanTemp.exists())
+        assertNull(cache.getCachedFile(COVER_URL))
+    }
+
+    @Test
+    fun clearAllPreventsQueuedPrefetchFromRepopulatingClearedCache() = runBlocking {
+        withTimeout(5_000) {
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val startedUrls = mutableListOf<String>()
+            val cache = BookshelfCoverCache(temporaryFolder.root, scope = this, downloadToFile = { url, destination ->
+                synchronized(startedUrls) {
+                    startedUrls.add(url)
+                    if (startedUrls.size == 3) started.complete(Unit)
+                }
+                release.await()
+                destination.writeBytes(JPEG_HEADER)
+            })
+
+            val urls = (1..5).map { "$COVER_URL/$it" }
+            val prefetchJob = cache.prefetch(urls)
+            started.await()
+
+            cache.clearAll()
+            release.complete(Unit)
+            prefetchJob.join()
+
+            urls.forEach { url ->
+                assertNull(cache.getCachedFile(url))
+            }
+        }
     }
 
     private companion object {

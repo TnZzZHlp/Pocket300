@@ -80,4 +80,13 @@ internal fun evictBookshelfCoverMemory(context: Context, coverUrl: String) {
     memoryCache.keys.filter { it.key == key }.forEach { memoryCache.remove(it) }
 }
 
-internal fun bookshelfCoverKey(url: String): String = "bookshelf_cover:${url.trim()}"
+internal fun evictAllBookshelfCoverMemory(context: Context) {
+    val memoryCache = context.imageLoader.memoryCache ?: return
+    memoryCache.keys
+        .filter { it.key.startsWith(BOOKSHELF_COVER_KEY_PREFIX) }
+        .forEach { memoryCache.remove(it) }
+}
+
+private const val BOOKSHELF_COVER_KEY_PREFIX = "bookshelf_cover:"
+
+internal fun bookshelfCoverKey(url: String): String = "$BOOKSHELF_COVER_KEY_PREFIX${url.trim()}"

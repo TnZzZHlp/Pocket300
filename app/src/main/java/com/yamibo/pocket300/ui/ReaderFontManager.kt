@@ -46,14 +46,18 @@ internal fun fallbackFontFamilyFor(font: ReaderFont): FontFamily = when (font) {
     -> FontFamily.SansSerif
 }
 
-internal class ReaderFontManager private constructor(private val fontsDir: File) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+internal class ReaderFontManager internal constructor(
+    private val fontsDir: File,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val downloader: ((ReaderFont, File) -> Unit)? = null,
+) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
+    private val fileLock = Any()
     private val baseTypefaces = ConcurrentHashMap<ReaderFont, Typeface>()
     private val weightedFamilies = ConcurrentHashMap<Pair<ReaderFont, ReaderFontWeight>, FontFamily>()
     private val activeDownloads = ConcurrentHashMap<ReaderFont, Boolean>()
@@ -78,43 +82,99 @@ internal class ReaderFontManager private constructor(private val fontsDir: File)
         return file.isFile && file.length() >= MIN_VALID_FONT_BYTES
     }
 
+    fun fontFileSizeBytes(font: ReaderFont): Long {
+        if (!font.isDownloadable) return 0L
+        val file = fontFile(font) ?: return 0L
+        return if (file.isFile && file.length() >= MIN_VALID_FONT_BYTES) file.length() else 0L
+    }
+
+    fun isDownloading(font: ReaderFont): Boolean = activeDownloads.containsKey(font)
+
+    fun deleteFont(font: ReaderFont): Boolean = synchronized(fileLock) {
+        if (!font.isDownloadable || activeDownloads.containsKey(font)) return@synchronized false
+        val file = fontFile(font) ?: return@synchronized false
+        val tempFile = File(fontsDir, "${file.name}.tmp")
+        val deletedMain = file.exists() && file.delete()
+        if (tempFile.exists()) tempFile.delete()
+        baseTypefaces.remove(font)
+        weightedFamilies.keys.removeAll { it.first == font }
+        if (!isDownloaded(font)) {
+            _states.update { it + (font to ReaderFontDownloadState.NotDownloaded) }
+        }
+        deletedMain
+    }
+
+    fun clearDownloadedFonts(): Set<ReaderFont> = synchronized(fileLock) {
+        val deleted = mutableSetOf<ReaderFont>()
+        ReaderFont.entries.filter { it.isDownloadable }.forEach { font ->
+            if (deleteFont(font)) deleted.add(font)
+        }
+        val activeTempNames = activeDownloads.keys.mapNotNull { font ->
+            font.fileName?.let { "$it.tmp" }
+        }.toSet()
+        fontsDir.listFiles().orEmpty().forEach { file ->
+            if (file.isFile && file.name.endsWith(".tmp") && file.name !in activeTempNames) {
+                file.delete()
+            }
+        }
+        deleted
+    }
+
     fun resolveFontFamily(font: ReaderFont, weight: ReaderFontWeight): FontFamily {
         if (!font.isDownloadable) return fallbackFontFamilyFor(font)
-        if (!isDownloaded(font)) return fallbackFontFamilyFor(font)
-        return weightedFamilies.getOrPut(font to weight) {
-            val base = baseTypefaces.getOrPut(font) {
-                val file = fontFile(font) ?: return fallbackFontFamilyFor(font)
-                runCatching { Typeface.createFromFile(file) }.getOrElse { error ->
-                    AppLogger.warn(TAG, error) { "Failed to load cached font ${font.name}; deleting corrupt file" }
-                    file.delete()
-                    _states.update { it + (font to ReaderFontDownloadState.NotDownloaded) }
-                    return fallbackFontFamilyFor(font)
+        return synchronized(fileLock) {
+            if (!isDownloaded(font)) return@synchronized fallbackFontFamilyFor(font)
+            weightedFamilies.getOrPut(font to weight) {
+                val base = baseTypefaces.getOrPut(font) {
+                    val file = fontFile(font) ?: return@synchronized fallbackFontFamilyFor(font)
+                    runCatching { Typeface.createFromFile(file) }.getOrElse { error ->
+                        AppLogger.warn(TAG, error) { "Failed to load cached font ${font.name}; deleting corrupt file" }
+                        file.delete()
+                        _states.update { it + (font to ReaderFontDownloadState.NotDownloaded) }
+                        return@synchronized fallbackFontFamilyFor(font)
+                    }
                 }
+                val styled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    Typeface.create(base, weight.composeWeight.weight, false)
+                } else {
+                    val style = if (weight.composeWeight.weight >= 600) Typeface.BOLD else Typeface.NORMAL
+                    Typeface.create(base, style)
+                }
+                FontFamily(styled)
             }
-            val styled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                Typeface.create(base, weight.composeWeight.weight, false)
-            } else {
-                val style = if (weight.composeWeight.weight >= 600) Typeface.BOLD else Typeface.NORMAL
-                Typeface.create(base, style)
-            }
-            FontFamily(styled)
         }
     }
 
     fun ensureDownloaded(font: ReaderFont) {
         if (!font.isDownloadable) return
-        if (isDownloaded(font)) {
-            _states.update { it + (font to ReaderFontDownloadState.Downloaded) }
-            return
+        val shouldStart = synchronized(fileLock) {
+            if (isDownloaded(font)) {
+                _states.update { it + (font to ReaderFontDownloadState.Downloaded) }
+                return
+            }
+            if (activeDownloads.putIfAbsent(font, true) != null) return
+            _states.update { it + (font to ReaderFontDownloadState.Downloading(progress = null)) }
+            true
         }
-        if (activeDownloads.putIfAbsent(font, true) != null) return
-        _states.update { it + (font to ReaderFontDownloadState.Downloading(progress = null)) }
+        if (!shouldStart) return
         scope.launch {
             try {
-                downloadFont(font)
-                weightedFamilies.keys.removeAll { it.first == font }
-                baseTypefaces.remove(font)
-                _states.update { it + (font to ReaderFontDownloadState.Downloaded) }
+                val destination = fontFile(font) ?: error("Font ${font.name} has no file name")
+                if (downloader != null) {
+                    downloader.invoke(font, destination)
+                } else {
+                    downloadFont(font)
+                }
+                synchronized(fileLock) {
+                    weightedFamilies.keys.removeAll { it.first == font }
+                    baseTypefaces.remove(font)
+                    val nextState = if (isDownloaded(font)) {
+                        ReaderFontDownloadState.Downloaded
+                    } else {
+                        ReaderFontDownloadState.NotDownloaded
+                    }
+                    _states.update { it + (font to nextState) }
+                }
                 AppLogger.info(TAG) { "Downloaded reader font ${font.name}" }
             } catch (error: CancellationException) {
                 throw error
@@ -124,7 +184,9 @@ internal class ReaderFontManager private constructor(private val fontsDir: File)
                     it + (font to ReaderFontDownloadState.Failed(error.message ?: "字体下载失败"))
                 }
             } finally {
-                activeDownloads.remove(font)
+                synchronized(fileLock) {
+                    activeDownloads.remove(font)
+                }
             }
         }
     }
@@ -191,6 +253,7 @@ internal class ReaderFontManager private constructor(private val fontsDir: File)
     }
 
     companion object {
+        internal const val DIRECTORY_NAME = "reader_fonts"
         private const val TAG = "ReaderFontManager"
         private const val MIN_VALID_FONT_BYTES = 100L * 1024L
 
@@ -200,7 +263,7 @@ internal class ReaderFontManager private constructor(private val fontsDir: File)
         fun getInstance(context: Context): ReaderFontManager =
             instance ?: synchronized(this) {
                 instance ?: ReaderFontManager(
-                    File(context.applicationContext.filesDir, "reader_fonts"),
+                    File(context.applicationContext.filesDir, DIRECTORY_NAME),
                 ).also { instance = it }
             }
     }

@@ -4,6 +4,10 @@ import android.content.Context
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.edit
 import com.yamibo.pocket300.logging.AppLogger
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 internal enum class ReaderTone { SYSTEM, PAPER, MINT, NIGHT, OLED }
 internal enum class ReaderMode { TEXT, IMAGES }
@@ -99,18 +103,36 @@ internal class ReaderPreferencesStore(context: Context) {
     ).normalized()
 
     fun save(value: ReaderPreferences) {
-        preferences.edit {
-            putFloat("font_size_sp", value.fontSizeSp)
-            putFloat("line_height_multiplier", value.lineHeightMultiplier)
-            putString("tone", value.tone.name)
-            putString("font", value.font.name)
-            putString("font_weight", value.fontWeight.name)
-            putString("content_width", value.contentWidth.name)
-            putFloat("horizontal_padding_dp", value.horizontalPaddingDp)
-            putFloat("paragraph_spacing_dp", value.paragraphSpacingDp)
-            putBoolean("tap_navigation", value.tapNavigation)
-            putBoolean("keep_screen_on", value.keepScreenOn)
-            putBoolean("op_only_v2", value.opOnly)
+        synchronized(preferenceLock) {
+            preferences.edit {
+                putFloat("font_size_sp", value.fontSizeSp)
+                putFloat("line_height_multiplier", value.lineHeightMultiplier)
+                putString("tone", value.tone.name)
+                putString("font", value.font.name)
+                putString("font_weight", value.fontWeight.name)
+                putString("content_width", value.contentWidth.name)
+                putFloat("horizontal_padding_dp", value.horizontalPaddingDp)
+                putFloat("paragraph_spacing_dp", value.paragraphSpacingDp)
+                putBoolean("tap_navigation", value.tapNavigation)
+                putBoolean("keep_screen_on", value.keepScreenOn)
+                putBoolean("op_only_v2", value.opOnly)
+            }
+            _revision.update { it + 1L }
+        }
+    }
+
+    /**
+     * Atomically resets only the font field to [ReaderFont.SYSTEM_SANS] if the persisted font
+     * is in [deletedFonts], preserving all other concurrently modified reader settings.
+     */
+    fun resetFontIfIn(deletedFonts: Set<ReaderFont>): Boolean {
+        if (deletedFonts.isEmpty()) return false
+        return synchronized(preferenceLock) {
+            val currentFont = enumPreference("font", ReaderFont.SYSTEM_SANS)
+            if (currentFont !in deletedFonts) return@synchronized false
+            preferences.edit { putString("font", ReaderFont.SYSTEM_SANS.name) }
+            _revision.update { it + 1L }
+            true
         }
     }
 
@@ -127,7 +149,10 @@ internal class ReaderPreferencesStore(context: Context) {
         fallback
     }
 
-    private companion object {
-        const val TAG = "Preferences"
+    internal companion object {
+        private const val TAG = "Preferences"
+        private val preferenceLock = Any()
+        private val _revision = MutableStateFlow(0L)
+        val revision: StateFlow<Long> = _revision.asStateFlow()
     }
 }
