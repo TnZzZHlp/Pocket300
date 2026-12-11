@@ -831,4 +831,14 @@
     <string name="profile_my_replies">我的回复</string>
     <string name="profile_my_replies_description">查看自己参与回复过的帖子</string>
     <string name="my_replies_empty">你还没有发表过回复</string>
+    <string name="pm_title">站内短消息</string>
+    <string name="profile_pm_description">查看和发送站内私信</string>
+    <string name="pm_empty_title">暂无短消息</string>
+    <string name="pm_empty_message">收到或发送站内私信后会显示在这里</string>
+    <string name="pm_chat_empty">暂无消息记录，发送一条消息开始对话吧</string>
+    <string name="pm_chat_input_hint">输入私信内容…</string>
+    <string name="pm_chat_send">发送</string>
+    <string name="pm_chat_send_failed">发送失败：%1$s</string>
+    <string name="pm_chat_load_older">加载更早消息</string>
+    <string name="user_profile_send_pm">发私信</string>
 </resources>

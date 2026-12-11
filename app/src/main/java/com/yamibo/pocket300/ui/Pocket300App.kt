@@ -76,6 +76,8 @@ import com.yamibo.pocket300.ui.screens.ListScreen
 import com.yamibo.pocket300.ui.screens.LogScreen
 import com.yamibo.pocket300.ui.screens.MyRepliesScreen
 import com.yamibo.pocket300.ui.screens.NotificationsScreen
+import com.yamibo.pocket300.ui.screens.PrivateMessageChatScreen
+import com.yamibo.pocket300.ui.screens.PrivateMessagesScreen
 import com.yamibo.pocket300.ui.screens.ProfileScreen
 import com.yamibo.pocket300.ui.screens.ReaderContent
 import com.yamibo.pocket300.ui.screens.ReaderContentSource
@@ -406,6 +408,7 @@ fun Pocket300App() {
                 ProfileScreen(
                     scrollToTopTrigger = profileScrollToTop,
                     unreadNotificationsCount = noticeCounts.unreadNotifications,
+                    unreadPmCount = noticeCounts.newPm,
                     onAuthStateChanged = {
                         SharedUserProfileCache.clear()
                         SharedUserThreadsCache.clear()
@@ -415,6 +418,9 @@ fun Pocket300App() {
                     onHistory = { navController.navigate("history") },
                     onNotifications = {
                         navController.navigate("notifications") { launchSingleTop = true }
+                    },
+                    onPrivateMessages = {
+                        navController.navigate("pm") { launchSingleTop = true }
                     },
                     onMyThreads = { session ->
                         navController.navigate(
@@ -457,10 +463,38 @@ fun Pocket300App() {
                     onAuthor = { author ->
                         val uid = author.id ?: return@NotificationsScreen
                         navController.navigate(
-                            "user-profile/$uid?name=${Uri.encode(author.name)}" +
-                                "&avatar=${Uri.encode(author.avatarUrl.orEmpty())}",
+                            "user/$uid?name=${Uri.encode(author.name)}" +
+                                "&avatar=${Uri.encode(author.avatarUrl.orEmpty())}&offline=false",
                         )
                     },
+                    onBack = navController::navigateUp,
+                )
+            }
+            composable("pm") {
+                PrivateMessagesScreen(
+                    onConversation = { conversation ->
+                        navController.navigate(
+                            "pm/${conversation.peerUid}?name=${Uri.encode(conversation.peerName)}",
+                        ) { launchSingleTop = true }
+                    },
+                    onBack = navController::navigateUp,
+                )
+            }
+            composable(
+                route = "pm/{uid}?name={name}",
+                arguments = listOf(
+                    navArgument("uid") { type = NavType.IntType },
+                    navArgument("name") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                ),
+            ) { backStack ->
+                val peerUid = backStack.arguments?.getInt("uid") ?: return@composable
+                if (peerUid <= 0) return@composable
+                PrivateMessageChatScreen(
+                    peerUid = peerUid,
+                    peerName = backStack.arguments?.getString("name").orEmpty(),
                     onBack = navController::navigateUp,
                 )
             }
@@ -669,6 +703,12 @@ fun Pocket300App() {
                     offlineOnly = backStack.arguments?.getBoolean("offline") ?: false,
                     onBack = navController::navigateUp,
                     onThread = { thread -> openThread(thread.id, "thread/${thread.id}") },
+                    onSendMessage = { author ->
+                        val targetUid = author.id ?: return@UserProfileScreen
+                        navController.navigate(
+                            "pm/$targetUid?name=${Uri.encode(author.name)}",
+                        ) { launchSingleTop = true }
+                    },
                 )
             }
             composable(
@@ -769,7 +809,7 @@ fun Pocket300App() {
                                 }
                             },
                             icon = {
-                                val unreadBadge = noticeCounts.unreadNotifications
+                                val unreadBadge = noticeCounts.totalUnread
                                 if (tab.route == "profile" && isAuthenticated && unreadBadge > 0) {
                                     BadgedBox(
                                         badge = {
