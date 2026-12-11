@@ -82,6 +82,142 @@ class YamiboAuthApiTest {
     }
 
     @Test
+    fun parsesMobileProfileResponseWithCreditsAndGroup() {
+        val response = DiscuzResponse(
+            variables = JSONObject(
+                """
+                {
+                  "space": {
+                    "uid": "42",
+                    "username": "Alice",
+                    "credits": "1280",
+                    "threads": "12",
+                    "posts": "345",
+                    "friends": "8",
+                    "extcredits1": "50",
+                    "regdate": "2021-03-04",
+                    "oltime": "25",
+                    "sightml": "<b>Hello</b>",
+                    "group": { "grouptitle": "<font color=\"#f00\">正式会员</font>" }
+                  },
+                  "extcredits": {
+                    "1": { "title": "对象", "unit": "个" }
+                  }
+                }
+                """.trimIndent(),
+            ),
+            message = null,
+            error = null,
+            version = "4",
+            charset = "UTF-8",
+        )
+        val profile = requireNotNull(parseMobileProfileResponse(response, 42))
+        assertEquals(42, profile.uid)
+        assertEquals("Alice", profile.displayName)
+        assertEquals("$YAMIBO_ORIGIN/home.php?mod=space&uid=42", profile.profileUrl)
+        assertTrue(profile.fields.contains(YamiboProfileField("用户组", "正式会员")))
+        assertTrue(profile.fields.contains(YamiboProfileField("积分", "1280")))
+        assertTrue(profile.fields.contains(YamiboProfileField("主题", "12")))
+        assertTrue(profile.fields.contains(YamiboProfileField("回帖", "345")))
+        assertTrue(profile.fields.contains(YamiboProfileField("对象", "50 个")))
+        assertTrue(profile.fields.contains(YamiboProfileField("在线时间", "25 小时")))
+        assertTrue(profile.fields.contains(YamiboProfileField("个人签名", "Hello")))
+    }
+
+    @Test
+    fun formatsUnixTimestampsInMobileProfileFieldsAndRejectsMismatchedUid() {
+        val zone = java.time.ZoneId.of("Asia/Shanghai")
+        assertEquals("2019-05-24 09:39", formatProfileTimeValue("1558661954", zone))
+        assertEquals("2021-03-04", formatProfileTimeValue("2021-03-04", zone))
+        assertNull(formatProfileTimeValue("0", zone))
+
+        val mismatched = DiscuzResponse(
+            variables = JSONObject("""{"space":{"uid":999,"username":"Other"}}"""),
+            message = null,
+            error = null,
+            version = "4",
+            charset = "UTF-8",
+        )
+        assertNull(parseMobileProfileResponse(mismatched, 42))
+
+        val missingUid = DiscuzResponse(
+            variables = JSONObject("""{"space":{"username":"NoUid"}}"""),
+            message = null,
+            error = null,
+            version = "4",
+            charset = "UTF-8",
+        )
+        assertNull(parseMobileProfileResponse(missingUid, 42))
+    }
+
+    @Test(expected = YamiboApiException::class)
+    fun rejectsDiscuzErrorPageWhenParsingOtherUserProfile() {
+        val errorHtml = """<div id="messagetext" class="alert_error"><p>抱歉，您没有权限查看该用户资料</p></div>"""
+        parseUserProfilePage(errorHtml, "$YAMIBO_ORIGIN/home.php?mod=space&uid=42", 42, requireValidProfile = true)
+    }
+
+    @Test(expected = YamiboApiException::class)
+    fun rejectsEmptyHtmlWhenValidProfileIsRequired() {
+        parseUserProfilePage("<html><body></body></html>", "$YAMIBO_ORIGIN/home.php?mod=space&uid=42", 42, requireValidProfile = true)
+    }
+
+    @Test(expected = YamiboApiException::class)
+    fun rejectsRedirectedOtherUserProfilePageWhenValidProfileIsRequired() {
+        val otherHtml = """<title>Other 的个人资料 - 百合会</title><ul><li><em>用户组：</em>普通会员</li></ul>"""
+        parseUserProfilePage(otherHtml, "$YAMIBO_ORIGIN/home.php?mod=space&uid=999", 42, requireValidProfile = true)
+    }
+
+    @Test
+    fun detectsMobileProfileAuthAndNotFoundErrors() {
+        val loginError = parseMobileProfileError(
+            DiscuzResponse(null, DiscuzMessage(message = "请先登录", code = "to_login"), null, "4", "UTF-8"),
+        )
+        assertEquals("not_authenticated", loginError?.serverCode)
+
+        val missingError = parseMobileProfileError(
+            DiscuzResponse(null, DiscuzMessage(message = "用户不存在", code = "space_does_not_exist"), null, "4", "UTF-8"),
+        )
+        assertEquals("space_does_not_exist", missingError?.serverCode)
+    }
+
+    @Test
+    fun fetchesOtherUserProfileWithoutMycenterWhenFallingBackToHtml() = runBlocking {
+        val requestedUrls = mutableListOf<String>()
+        val client = YamiboClient(
+            cookieJar = CookieJar.NO_COOKIES,
+            callFactory = stubCallFactory { request ->
+                requestedUrls += request.url.toString()
+                if (request.url.encodedPath.contains("api/mobile")) {
+                    Response.Builder()
+                        .request(request)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("HTTP 200")
+                        .body("""{"Version":"4","Variables":{}}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(request)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("HTTP 200")
+                        .body(
+                            """<title>Bob 的个人资料 - 百合会</title><ul><li><em>用户组：</em>普通会员</li></ul>"""
+                                .toResponseBody("text/html".toMediaType()),
+                        )
+                        .build()
+                }
+            },
+        )
+        val profile = YamiboAuthApi(client).getUserProfile(99, isSelf = false)
+        assertEquals("Bob", profile.displayName)
+        assertEquals(2, requestedUrls.size)
+        assertTrue(requestedUrls[0].contains("module=profile"))
+        assertTrue(requestedUrls[1].contains("uid=99"))
+        assertFalse(requestedUrls[1].contains("mycenter=1"))
+    }
+
+    @Test
     fun detectsValidDiscuzAuthCookiesAndRejectsDeletedOrBlankValues() {
         val domain = "bbs.yamibo.com"
         assertTrue(

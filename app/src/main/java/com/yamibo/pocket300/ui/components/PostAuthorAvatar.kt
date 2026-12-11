@@ -1,6 +1,7 @@
 package com.yamibo.pocket300.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -18,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import coil.compose.AsyncImage
 import com.yamibo.pocket300.R
@@ -32,14 +34,26 @@ internal fun PostAuthorAvatar(
     modifier: Modifier = Modifier,
     allowRemoteImage: Boolean = true,
     useInitials: Boolean = true,
+    onClick: (() -> Unit)? = null,
 ) {
     val avatarUrl = author.avatarUrl?.takeIf { allowRemoteImage }
     val colors = MaterialTheme.colorScheme
+    val interactiveModifier = if (onClick != null && (author.id ?: 0) > 0) {
+        modifier
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+    } else {
+        modifier
+    }
     if (avatarUrl == null && !useInitials) {
         Icon(
             Icons.Rounded.Person,
-            contentDescription = null,
-            modifier = modifier
+            contentDescription = if (onClick != null && (author.id ?: 0) > 0) {
+                stringResource(R.string.post_author_avatar, author.name)
+            } else {
+                null
+            },
+            modifier = interactiveModifier
                 .size(size)
                 .background(colors.primaryContainer, CircleShape)
                 .padding(size * 0.175f),
@@ -48,7 +62,7 @@ internal fun PostAuthorAvatar(
         return
     }
     Surface(
-        modifier = modifier.size(size),
+        modifier = interactiveModifier.size(size),
         shape = CircleShape,
         color = colors.primaryContainer,
     ) {

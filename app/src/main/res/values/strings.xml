@@ -766,4 +766,13 @@
     <string name="action_link_copied">链接已复制</string>
     <string name="action_more_options">更多操作</string>
     <string name="external_browser_unavailable">未找到可用的浏览器</string>
+    <string name="user_profile_title">用户资料</string>
+    <string name="user_profile_uid">UID %1$d</string>
+    <string name="user_profile_open_full">查看完整主页</string>
+    <string name="user_profile_open_in_browser">在浏览器中打开主页</string>
+    <string name="user_profile_details_heading">资料详情</string>
+    <string name="user_profile_empty">暂无更多公开资料</string>
+    <string name="user_profile_offline_hint">当前为离线模式，仅展示本地已知信息</string>
+    <string name="user_profile_login_required">请先登录百合会后查看用户资料</string>
+    <string name="user_profile_unavailable">无法加载用户资料</string>
 </resources>

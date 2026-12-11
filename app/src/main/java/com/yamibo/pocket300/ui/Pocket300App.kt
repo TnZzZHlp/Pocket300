@@ -80,7 +80,9 @@ import com.yamibo.pocket300.ui.screens.RatingsScreen
 import com.yamibo.pocket300.ui.screens.ReadingHistoryScreen
 import com.yamibo.pocket300.ui.screens.SearchScreen
 import com.yamibo.pocket300.ui.screens.SettingsScreen
+import com.yamibo.pocket300.ui.screens.SharedUserProfileCache
 import com.yamibo.pocket300.ui.screens.ThreadScreen
+import com.yamibo.pocket300.ui.screens.UserProfileScreen
 import com.yamibo.pocket300.ui.screens.clearForumSnapshots
 import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.PocketTheme
@@ -152,6 +154,9 @@ fun Pocket300App() {
         LaunchedEffect(authStateVersion) {
             if (authStateVersion > 0) clearForumSnapshots()
             runCatching { api.auth.getCurrentSession() }
+        }
+        LaunchedEffect(isAuthenticated, authStateVersion) {
+            SharedUserProfileCache.setScope(authStateVersion * 2 + if (isAuthenticated) 1 else 0)
         }
 
         LaunchedEffect(route, isAuthenticated, hasLocalCustomLists) {
@@ -390,7 +395,10 @@ fun Pocket300App() {
             composable("profile") {
                 ProfileScreen(
                     scrollToTopTrigger = profileScrollToTop,
-                    onAuthStateChanged = { authStateVersion++ },
+                    onAuthStateChanged = {
+                        SharedUserProfileCache.clear()
+                        authStateVersion++
+                    },
                     onDownloads = { navController.navigate("downloads") },
                     onHistory = { navController.navigate("history") },
                     onSettings = { navController.navigate("settings") },
@@ -487,6 +495,16 @@ fun Pocket300App() {
                                 "&page=${it.page ?: 0}&offline=$offlineOnly",
                         )
                     },
+                    onUserProfile = { author ->
+                        val uid = author.id ?: return@ThreadScreen
+                        if (uid > 0) {
+                            navController.navigate(
+                                "user/$uid?name=${Uri.encode(author.name)}" +
+                                    "&avatar=${Uri.encode(author.avatarUrl.orEmpty())}" +
+                                    "&offline=$offlineOnly",
+                            )
+                        }
+                    },
                 )
             }
             composable(
@@ -539,6 +557,44 @@ fun Pocket300App() {
                                 "&page=${it.page ?: 0}&offline=$offlineOnly",
                         )
                     },
+                    onUserProfile = { author, profileOffline ->
+                        val uid = author.id ?: return@ReaderScreen
+                        if (uid > 0) {
+                            navController.navigate(
+                                "user/$uid?name=${Uri.encode(author.name)}" +
+                                    "&avatar=${Uri.encode(author.avatarUrl.orEmpty())}" +
+                                    "&offline=$profileOffline",
+                            )
+                        }
+                    },
+                )
+            }
+            composable(
+                route = "user/{uid}?name={name}&avatar={avatar}&offline={offline}",
+                arguments = listOf(
+                    navArgument("uid") { type = NavType.IntType },
+                    navArgument("name") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                    navArgument("avatar") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                    navArgument("offline") {
+                        type = NavType.BoolType
+                        defaultValue = false
+                    },
+                ),
+            ) { backStack ->
+                val uid = backStack.arguments?.getInt("uid") ?: return@composable
+                if (uid <= 0) return@composable
+                UserProfileScreen(
+                    uid = uid,
+                    initialName = backStack.arguments?.getString("name").orEmpty(),
+                    initialAvatarUrl = backStack.arguments?.getString("avatar").orEmpty(),
+                    offlineOnly = backStack.arguments?.getBoolean("offline") ?: false,
+                    onBack = navController::navigateUp,
                 )
             }
             composable(
