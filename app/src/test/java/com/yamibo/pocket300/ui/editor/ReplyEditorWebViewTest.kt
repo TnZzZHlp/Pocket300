@@ -56,4 +56,19 @@ class ReplyEditorWebViewTest {
         assertTrue(themed.contains("--surface: #faf8f3;"))
         assertFalse(themed.contains("--surface: #fff;"))
     }
+
+    @Test
+    fun editorAssetTemplateAutoLinkifiesPastedUrls() {
+        val assetFile = listOf(
+            File("src/main/assets/reply_editor.html"),
+            File("app/src/main/assets/reply_editor.html"),
+        ).first(File::exists)
+        val template = assetFile.readText(Charsets.UTF_8)
+
+        assertTrue(template.contains("function validPasteUrl("))
+        assertTrue(template.contains("function trimMatchedUrl("))
+        assertTrue(template.contains("function appendLinkifiedText("))
+        assertTrue(template.contains("document.execCommand('createLink', false, singleUrl)"))
+        assertTrue(template.contains("if (appendLinkifiedText(plain, container, true))"))
+    }
 }
