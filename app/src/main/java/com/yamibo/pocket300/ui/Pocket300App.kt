@@ -556,6 +556,7 @@ fun Pocket300App() {
                         null
                     },
                     onThread = { openThread(it.id, "thread/${it.id}") },
+                    onNewThreadCreated = { createdTid -> openThread(createdTid, "thread/$createdTid") },
                 )
             }
             composable(

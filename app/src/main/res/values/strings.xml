@@ -847,4 +847,12 @@
     <string name="thread_reply_quote_banner">引用第 %1$d 楼 · %2$s</string>
     <string name="thread_reply_quote_banner_original">引用主楼 · %1$s</string>
     <string name="thread_reply_quote_clear">取消引用</string>
+    <string name="forum_new_thread_action">发新帖</string>
+    <string name="forum_new_thread_title">发表新主题</string>
+    <string name="forum_new_thread_subject_label">标题</string>
+    <string name="forum_new_thread_subject_hint">请输入帖子标题…</string>
+    <string name="forum_new_thread_type_required">请选择主题分类（必选）</string>
+    <string name="forum_new_thread_type_optional">主题分类（可选）</string>
+    <string name="forum_new_thread_submitted">新主题已发布</string>
+    <string name="forum_new_thread_pending_moderation">新主题已提交，等待审核</string>
 </resources>

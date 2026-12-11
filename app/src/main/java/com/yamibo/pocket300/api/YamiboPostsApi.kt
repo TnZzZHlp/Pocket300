@@ -33,6 +33,25 @@ data class ReplyToThreadInput(
     val quotePostId: Int? = null,
 )
 
+data class CreateThreadInput(
+    val forumId: Int,
+    val subject: String,
+    val message: String,
+    val typeId: Int? = null,
+    val attachmentIds: List<Int> = emptyList(),
+)
+
+data class YamiboCreateThreadResult(
+    val threadId: Int?,
+    val pendingModeration: Boolean,
+)
+
+data class ForumPostPermission(
+    val canPost: Boolean,
+    val requireThreadType: Boolean,
+    val reason: String? = null,
+)
+
 internal data class DiscuzQuoteMetadata(
     val repPid: String,
     val repPost: String,
@@ -318,6 +337,43 @@ class YamiboPostsApi(private val client: YamiboClient) {
         return result
     }
 
+    suspend fun checkNewThreadPermission(forumId: Int): ForumPostPermission {
+        require(forumId > 0) { "forumId must be a positive integer" }
+        val response = client.requestMobileApi(
+            mapOf(
+                "module" to "checkpost",
+                "fid" to forumId.toString(),
+            ),
+        )
+        return parseForumPostPermission(response)
+    }
+
+    suspend fun createThread(input: CreateThreadInput): YamiboCreateThreadResult {
+        require(input.forumId > 0) { "forumId must be a positive integer" }
+        val subject = input.subject.trim()
+        val message = input.message.trim()
+        require(subject.isNotEmpty()) { "subject must not be blank" }
+        require(message.isNotEmpty()) { "message must not be blank" }
+        input.typeId?.let { require(it > 0) { "typeId must be a positive integer" } }
+
+        val session = YamiboAuthApi(client).requireSessionWithFormHash("百合会未返回发帖所需的校验值")
+        val response = client.requestMobileApi(
+            parameters = createThreadParameters(input),
+            form = createThreadForm(
+                formHash = session.formHash,
+                subject = subject,
+                message = message,
+                typeId = input.typeId,
+                attachmentIds = input.attachmentIds,
+            ),
+        )
+        val result = parseCreateThreadResult(response)
+        AppLogger.info(TAG) {
+            "New thread submitted in forum ${input.forumId}; threadId=${result.threadId}; pendingModeration=${result.pendingModeration}"
+        }
+        return result
+    }
+
     private suspend fun fetchQuoteMetadata(
         forumId: Int,
         threadId: Int,
@@ -545,6 +601,81 @@ internal fun replyToThreadParameters(input: ReplyToThreadInput): Map<String, Str
     put("tid", input.threadId.toString())
     input.quotePostId?.let { put("repquote", it.toString()) }
 }
+
+internal fun createThreadParameters(input: CreateThreadInput): Map<String, String> = mapOf(
+    "fid" to input.forumId.toString(),
+    "module" to "newthread",
+    "topicsubmit" to "yes",
+)
+
+internal fun createThreadForm(
+    formHash: String,
+    subject: String,
+    message: String,
+    typeId: Int? = null,
+    attachmentIds: List<Int> = emptyList(),
+): Map<String, String> = buildMap {
+    put("formhash", formHash)
+    put("subject", subject)
+    put("message", message)
+    if (typeId != null && typeId > 0) {
+        put("typeid", typeId.toString())
+    }
+    attachmentIds.filter { it > 0 }.distinct().forEach { aid -> put("attachnew[$aid][description]", "") }
+}
+
+internal fun parseForumPostPermission(response: DiscuzResponse): ForumPostPermission {
+    if (!response.error.isNullOrBlank()) {
+        return ForumPostPermission(canPost = false, requireThreadType = false, reason = response.error)
+    }
+    val serverMessage = response.message
+    if (serverMessage != null && serverMessage.code.isNotBlank() && serverMessage.code != "do_success") {
+        return ForumPostPermission(
+            canPost = false,
+            requireThreadType = false,
+            reason = serverMessage.message.ifBlank { "当前无法在此板块发帖" },
+        )
+    }
+    val variables = response.variables
+        ?: return ForumPostPermission(canPost = false, requireThreadType = false, reason = "无法确认发帖权限，请重试")
+    val allowPerm = variables.optJSONObject("allowperm")
+    val allowPostRaw = allowPerm?.opt("allowpost")?.toString()?.trim()?.lowercase()
+    val canPost = allowPostRaw in setOf("1", "true")
+    val threadTypesObj = variables.optJSONObject("threadtypes")
+    val requiredRaw = threadTypesObj?.opt("required")?.toString()?.trim()?.lowercase()
+    val requireThreadType = requiredRaw in setOf("1", "true")
+    return ForumPostPermission(
+        canPost = canPost,
+        requireThreadType = requireThreadType,
+        reason = if (canPost) null else "当前账号没有在此板块发帖的权限",
+    )
+}
+
+internal fun parseCreateThreadResult(response: DiscuzResponse): YamiboCreateThreadResult {
+    if (!response.error.isNullOrBlank()) {
+        throw YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, response.error)
+    }
+    val serverMessage = response.message
+    val code = serverMessage?.code.orEmpty().lowercase()
+    val threadId = response.variables?.opt("tid")?.toString()?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+    if (code in NEW_THREAD_MOD_CODES) {
+        return YamiboCreateThreadResult(threadId = threadId, pendingModeration = true)
+    }
+    if (code in NEW_THREAD_SUCCESS_CODES) {
+        return YamiboCreateThreadResult(threadId = threadId, pendingModeration = false)
+    }
+    if (serverMessage != null) {
+        throw YamiboApiException(
+            YamiboApiErrorCode.SERVER_ERROR,
+            serverMessage.message.ifBlank { "发表新主题失败" },
+            serverCode = serverMessage.code,
+        )
+    }
+    throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "未收到服务器发帖确认")
+}
+
+private val NEW_THREAD_SUCCESS_CODES = setOf("post_newthread_succeed", "do_success")
+private val NEW_THREAD_MOD_CODES = setOf("post_newthread_mod_succeed")
 
 internal fun replyToThreadForm(
     formHash: String,
