@@ -120,6 +120,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -157,8 +160,14 @@ import com.yamibo.pocket300.data.download.ThreadDownloadManager
 import com.yamibo.pocket300.data.download.ThreadDownloadRequest
 import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.LoadState
+import com.yamibo.pocket300.ui.ListScrollPosition
 import com.yamibo.pocket300.ui.LocalReadingHistory
+import com.yamibo.pocket300.ui.READING_HISTORY_RECORD_DEBOUNCE_MS
 import com.yamibo.pocket300.ui.RESUME_PROMPT_MIN_FLOOR
+import com.yamibo.pocket300.ui.ReadingEngagementState
+import com.yamibo.pocket300.ui.THREAD_READ_ENGAGEMENT_DWELL_MS
+import com.yamibo.pocket300.ui.THREAD_READ_ENGAGEMENT_SCROLL_DP
+import com.yamibo.pocket300.ui.hasThreadScrollEngagement
 import com.yamibo.pocket300.ui.resolveResumePromptFloor
 import com.yamibo.pocket300.ui.PostHtml
 import com.yamibo.pocket300.ui.PostLinkTarget
@@ -282,6 +291,19 @@ internal fun ThreadScreen(
         mutableStateOf(false)
     }
     val resumePromptActive = resumeCandidateFloor >= RESUME_PROMPT_MIN_FLOOR && !resumePromptDismissed
+    var engagementState by remember(threadId) {
+        mutableStateOf(ReadingEngagementState(trackingEnabled = trackReadingProgress))
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsState()
+    val isForeground = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    val density = LocalDensity.current
+    val readScrollThresholdPx = remember(density) {
+        with(density) { THREAD_READ_ENGAGEMENT_SCROLL_DP.dp.roundToPx() }
+    }
+    fun markReadEngaged() {
+        engagementState = engagementState.onExplicitInteraction()
+    }
     var jumpDialogVisible by rememberSaveable(threadId) { mutableStateOf(false) }
     var highlightedPostId by remember { mutableIntStateOf(0) }
     var highlightNextJump by rememberSaveable(threadId, initialFloor, initialPostId) {
@@ -550,19 +572,75 @@ internal fun ThreadScreen(
     LaunchedEffect(jumpDialogVisible) {
         if (jumpDialogVisible) resumePromptDismissed = true
     }
-    LaunchedEffect(loadedThread?.id, loadedThread?.subject, restoredFloor, resumePromptActive) {
-        if (trackReadingProgress && restoredFloor && !resumePromptActive) {
-            loadedThread?.let { thread ->
-                historyDatabase.record(
-                    thread,
-                    lastVisibleFloor,
-                )
+    LaunchedEffect(
+        lifecycleOwner,
+        loadedThread?.id,
+        engagementState.trackingEnabled,
+        engagementState.engaged,
+        restoredFloor,
+        resumePromptActive,
+    ) {
+        if (
+            loadedThread == null ||
+            !engagementState.trackingEnabled ||
+            engagementState.engaged ||
+            !restoredFloor ||
+            resumePromptActive
+        ) {
+            return@LaunchedEffect
+        }
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            delay(THREAD_READ_ENGAGEMENT_DWELL_MS)
+            engagementState = engagementState.onDwellElapsed()
+        }
+    }
+    LaunchedEffect(
+        listState,
+        loadedContent != null,
+        engagementState.trackingEnabled,
+        engagementState.engaged,
+        restoredFloor,
+        readScrollThresholdPx,
+    ) {
+        if (
+            loadedContent == null ||
+            !engagementState.trackingEnabled ||
+            engagementState.engaged ||
+            !restoredFloor
+        ) {
+            return@LaunchedEffect
+        }
+        var scrollBaseline: ListScrollPosition? = null
+        snapshotFlow {
+            Triple(
+                listState.isScrollInProgress,
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+            )
+        }.collect { (scrolling, index, offset) ->
+            if (!scrolling) return@collect
+            val current = ListScrollPosition(index, offset)
+            val baseline = scrollBaseline ?: current.also { scrollBaseline = it }
+            if (hasThreadScrollEngagement(baseline, current, readScrollThresholdPx)) {
+                resumePromptDismissed = true
+                engagementState = engagementState.onUserScrollEngaged()
             }
         }
     }
-    LaunchedEffect(listState, loadedContent, restoredFloor, trackReadingProgress) {
+    LaunchedEffect(
+        listState,
+        loadedContent,
+        restoredFloor,
+        resumePromptActive,
+        isForeground,
+        engagementState.trackingEnabled,
+        engagementState.engaged,
+        engagementState.allowProgressDowngrade,
+        engagementState.writeEpoch,
+    ) {
         val content = loadedContent ?: return@LaunchedEffect
         if (!restoredFloor) return@LaunchedEffect
+        val expectedEpoch = engagementState.writeEpoch
         snapshotFlow {
             val visiblePostIds = visibleThreadPostIds(listState)
             if (visiblePostIds.isEmpty()) return@snapshotFlow null
@@ -581,9 +659,36 @@ internal fun ThreadScreen(
                 val thread = loadedThread ?: return@collectLatest
                 floor ?: return@collectLatest
                 lastVisibleFloor = floor
-                if (trackReadingProgress) {
-                    delay(300.milliseconds)
+                val existingFloor = historyDatabase.entries.value[threadId]?.lastReadFloor
+                if (
+                    !engagementState.canCommitFloor(
+                        floor = floor,
+                        expectedEpoch = expectedEpoch,
+                        isForeground = isForeground,
+                        existingLastReadFloor = existingFloor,
+                        restoredFloor = restoredFloor,
+                        resumePromptActive = resumePromptActive,
+                    )
+                ) {
+                    return@collectLatest
+                }
+                if (engagementState.lastCommittedFloor != null) {
+                    delay(READING_HISTORY_RECORD_DEBOUNCE_MS)
+                }
+                val stillForeground = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                val latestExistingFloor = historyDatabase.entries.value[threadId]?.lastReadFloor
+                if (
+                    engagementState.canCommitFloor(
+                        floor = floor,
+                        expectedEpoch = expectedEpoch,
+                        isForeground = stillForeground,
+                        existingLastReadFloor = latestExistingFloor,
+                        restoredFloor = restoredFloor,
+                        resumePromptActive = resumePromptActive,
+                    )
+                ) {
                     historyDatabase.record(thread, floor)
+                    engagementState = engagementState.markCommitted(floor)
                 }
             }
     }
@@ -747,10 +852,12 @@ internal fun ThreadScreen(
                     onClick = {
                         if (isRead) {
                             trackReadingProgress = false
+                            engagementState = engagementState.onManualMarkUnread()
                             historyDatabase.remove(threadId)
                             Toast.makeText(context, markedUnreadMessage, Toast.LENGTH_SHORT).show()
                         } else {
                             trackReadingProgress = true
+                            engagementState = engagementState.onManualMarkRead(lastVisibleFloor)
                             historyDatabase.record(thread, lastVisibleFloor)
                             Toast.makeText(context, markedReadMessage, Toast.LENGTH_SHORT).show()
                         }
@@ -776,7 +883,10 @@ internal fun ThreadScreen(
             loadedContent?.takeIf { authActionsEnabled }?.let {
                 ThreadReplyButton(
                     expanded = fabExpanded,
-                    onClick = { replyEditorVisible = true },
+                    onClick = {
+                        markReadEngaged()
+                        replyEditorVisible = true
+                    },
                 )
             }
         },
@@ -822,6 +932,7 @@ internal fun ThreadScreen(
                         onAuthorClick = { author -> if ((author.id ?: 0) > 0) inspectedAuthor = author },
                         onFavorite = {
                             if (!favoriteBusy) {
+                                markReadEngaged()
                                 favoriteBusy = true
                                 coroutineScope.launch {
                                     val wasFavorited = isFavorited
@@ -882,6 +993,7 @@ internal fun ThreadScreen(
                             modifier = Modifier.padding(horizontal = PocketSpacing.screen, vertical = 6.dp),
                             onVote = { optionIds ->
                                 if (!pollSubmitting) {
+                                    markReadEngaged()
                                     pollSubmitting = true
                                     coroutineScope.launch {
                                         when (
@@ -957,12 +1069,16 @@ internal fun ThreadScreen(
                             !page.thread.isClosed &&
                             !commentSubmitting,
                         onComment = {
+                            markReadEngaged()
                             commentTargetPostId = post.id
                             commentTargetPostNumber = post.number
                             commentTargetAuthorName = post.author.name
                             commentTargetIsOriginalPost = post.isOriginalPost
                         },
-                        onRate = { viewModel.openPostRating(post) },
+                        onRate = {
+                            markReadEngaged()
+                            viewModel.openPostRating(post)
+                        },
                         onReader = { openPostReader() },
                         onImageClick = { clickedUrl ->
                             openPostReader(mode = ReaderMode.IMAGES, initialImageUrl = clickedUrl)
@@ -1044,6 +1160,7 @@ internal fun ThreadScreen(
                                 val pagination = content.page.pagination
                                 val totalPages = pagination.totalPages.coerceAtLeast(1)
                                 resumePromptDismissed = true
+                                markReadEngaged()
                                 targetPostId = 0
                                 targetFloor = resumeCandidateFloor
                                 highlightNextJump = true
@@ -1087,6 +1204,7 @@ internal fun ThreadScreen(
             onDismiss = { jumpDialogVisible = false },
             onJumpToPage = { targetPage ->
                 jumpDialogVisible = false
+                markReadEngaged()
                 val headerCount = 1 + if (loadedContent.page.poll == null) 0 else 1
                 val pageSize = pagination.pageSize.coerceAtLeast(1)
                 val loadedPostIndex = loadedContent.posts.indexOfFirst {
@@ -1107,6 +1225,7 @@ internal fun ThreadScreen(
             },
             onJumpToFloor = { chosenFloor ->
                 jumpDialogVisible = false
+                markReadEngaged()
                 targetPostId = 0
                 targetFloor = chosenFloor
                 highlightNextJump = true

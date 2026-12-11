@@ -78,7 +78,11 @@ internal fun ReaderFloorBar(
 }
 
 @Composable
-internal fun ReaderTextProgressSlider(scroll: ScrollState, modifier: Modifier = Modifier) {
+internal fun ReaderTextProgressSlider(
+    scroll: ScrollState,
+    modifier: Modifier = Modifier,
+    onScrub: () -> Unit = {},
+) {
     val scope = rememberCoroutineScope()
     var scrubbing by remember(scroll) { mutableStateOf<Float?>(null) }
     val progress = scrubbing ?: scroll.readerFraction
@@ -88,6 +92,7 @@ internal fun ReaderTextProgressSlider(scroll: ScrollState, modifier: Modifier = 
             value = progress,
             onValueChange = { value ->
                 scrubbing = value
+                onScrub()
                 scope.launch { scroll.scrollTo((value * scroll.maxValue).roundToInt()) }
             },
             onValueChangeFinished = { scrubbing = null },
