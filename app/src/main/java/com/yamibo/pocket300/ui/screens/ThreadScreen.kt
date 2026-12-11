@@ -46,6 +46,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import com.yamibo.pocket300.ui.icons.FormatQuote
 import com.yamibo.pocket300.ui.icons.Comment
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import com.yamibo.pocket300.ui.icons.MenuBook
@@ -267,6 +268,10 @@ internal fun ThreadScreen(
     val replyDraft = rememberSaveable(threadId, saver = VisualReplyDraft.Saver) { VisualReplyDraft() }
     var replySubmitting by remember(threadId) { mutableStateOf(false) }
     var replyEditorVisible by rememberSaveable(threadId) { mutableStateOf(false) }
+    var replyQuotePostId by rememberSaveable(threadId) { mutableIntStateOf(0) }
+    var replyQuotePostNumber by rememberSaveable(threadId) { mutableIntStateOf(0) }
+    var replyQuoteAuthorName by rememberSaveable(threadId) { mutableStateOf("") }
+    var replyQuoteIsOriginalPost by rememberSaveable(threadId) { mutableStateOf(false) }
     var commentTargetPostId by rememberSaveable(threadId) { mutableIntStateOf(0) }
     var commentTargetPostNumber by rememberSaveable(threadId) { mutableIntStateOf(0) }
     var commentTargetAuthorName by rememberSaveable(threadId) { mutableStateOf("") }
@@ -885,6 +890,12 @@ internal fun ThreadScreen(
                     expanded = fabExpanded,
                     onClick = {
                         markReadEngaged()
+                        if (replyDraft.text.isBlank() && replyDraft.previews.isEmpty()) {
+                            replyQuotePostId = 0
+                            replyQuotePostNumber = 0
+                            replyQuoteAuthorName = ""
+                            replyQuoteIsOriginalPost = false
+                        }
                         replyEditorVisible = true
                     },
                 )
@@ -1064,6 +1075,17 @@ internal fun ThreadScreen(
                         onAuthorClick = { author -> if ((author.id ?: 0) > 0) inspectedAuthor = author },
                         onRatings = { onRatings(post.threadId, post.id) },
                         networkActionsEnabled = authActionsEnabled,
+                        replyEnabled = authActionsEnabled &&
+                            !page.thread.isClosed &&
+                            !replySubmitting,
+                        onQuoteReply = {
+                            markReadEngaged()
+                            replyQuotePostId = post.id
+                            replyQuotePostNumber = post.number
+                            replyQuoteAuthorName = post.author.name
+                            replyQuoteIsOriginalPost = post.isOriginalPost
+                            replyEditorVisible = true
+                        },
                         commentEnabled = authActionsEnabled &&
                             page.canComment &&
                             !page.thread.isClosed &&
@@ -1255,6 +1277,15 @@ internal fun ThreadScreen(
         )
     }
     if (showVisualReplyEditor) {
+        val quoteBannerText = if (replyQuotePostId > 0) {
+            if (replyQuoteIsOriginalPost) {
+                stringResource(R.string.thread_reply_quote_banner_original, replyQuoteAuthorName)
+            } else {
+                stringResource(R.string.thread_reply_quote_banner, replyQuotePostNumber, replyQuoteAuthorName)
+            }
+        } else {
+            null
+        }
         VisualReplyEditor(
             posts = api.posts,
             threadId = threadId,
@@ -1263,6 +1294,13 @@ internal fun ThreadScreen(
             draft = replyDraft,
             submitting = replySubmitting,
             threadClosed = loadedThread?.isClosed == true,
+            quoteBanner = quoteBannerText,
+            onClearQuote = {
+                replyQuotePostId = 0
+                replyQuotePostNumber = 0
+                replyQuoteAuthorName = ""
+                replyQuoteIsOriginalPost = false
+            },
             onDismiss = { replyEditorVisible = false },
             onSubmit = { text, attachmentIds ->
                 val content = loadedContent
@@ -1275,6 +1313,7 @@ internal fun ThreadScreen(
                     )
                 ) {
                     replySubmitting = true
+                    val submittedQuotePostId = replyQuotePostId.takeIf { it > 0 }
                     coroutineScope.launch {
                         val result = load {
                             api.posts.replyToThread(
@@ -1283,12 +1322,17 @@ internal fun ThreadScreen(
                                     threadId = threadId,
                                     message = message,
                                     attachmentIds = attachmentIds,
+                                    quotePostId = submittedQuotePostId,
                                 ),
                             )
                         }
                         when (result) {
                             is LoadState.Ready -> {
                                 replyDraft.clear()
+                                replyQuotePostId = 0
+                                replyQuotePostNumber = 0
+                                replyQuoteAuthorName = ""
+                                replyQuoteIsOriginalPost = false
                                 replyEditorVisible = false
                                 originalPosterOnly = false
                                 targetFloor = 0
@@ -2516,6 +2560,8 @@ private fun PostCard(
     onAuthorClick: (YamiboPostAuthor) -> Unit,
     onRatings: () -> Unit,
     networkActionsEnabled: Boolean,
+    replyEnabled: Boolean,
+    onQuoteReply: () -> Unit,
     commentEnabled: Boolean,
     onComment: () -> Unit,
     onRate: () -> Unit,
@@ -2791,11 +2837,30 @@ private fun PostCard(
                     } else {
                         stringResource(R.string.thread_rating_post_action, post.number)
                     }
+                    val replyDescription = if (post.isOriginalPost) {
+                        stringResource(R.string.thread_reply_quote_original_post_action)
+                    } else {
+                        stringResource(R.string.thread_reply_quote_post_action, post.number)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        TextButton(
+                            onClick = onQuoteReply,
+                            enabled = replyEnabled,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.semantics { contentDescription = replyDescription },
+                        ) {
+                            Icon(
+                                Icons.Rounded.FormatQuote,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(R.string.thread_action_reply), style = typography.action)
+                        }
                         TextButton(
                             onClick = onComment,
                             enabled = commentEnabled,

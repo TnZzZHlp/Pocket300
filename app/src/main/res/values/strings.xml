@@ -841,4 +841,10 @@
     <string name="pm_chat_send_failed">发送失败：%1$s</string>
     <string name="pm_chat_load_older">加载更早消息</string>
     <string name="user_profile_send_pm">发私信</string>
+    <string name="thread_action_reply">回复</string>
+    <string name="thread_reply_quote_post_action">引用回复第 %1$d 楼</string>
+    <string name="thread_reply_quote_original_post_action">引用回复主楼</string>
+    <string name="thread_reply_quote_banner">引用第 %1$d 楼 · %2$s</string>
+    <string name="thread_reply_quote_banner_original">引用主楼 · %1$s</string>
+    <string name="thread_reply_quote_clear">取消引用</string>
 </resources>
