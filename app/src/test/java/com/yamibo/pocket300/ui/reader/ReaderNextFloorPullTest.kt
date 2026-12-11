@@ -36,7 +36,7 @@ class ReaderNextFloorPullTest {
     }
 
     @Test
-    fun requiresPullDistancePastThresholdBeforeTriggeringOnRelease() {
+    fun requiresReachingThresholdBeforeTriggeringOnRelease() {
         var state = ReaderNextFloorPullState()
 
         val (partial, consumed1) = updateReaderNextFloorPullOnPostScroll(
@@ -56,7 +56,7 @@ class ReaderNextFloorPullTest {
 
         val (ready, _) = updateReaderNextFloorPullOnPostScroll(
             state = state,
-            availableDeltaY = -60f,
+            availableDeltaY = -48f,
             isUserInput = true,
             enabled = true,
             thresholdPx = 64f,
@@ -64,28 +64,38 @@ class ReaderNextFloorPullTest {
             resistance = 0.5f,
         )
         state = ready
-        assertEquals(70f, state.pullDistancePx, 0.01f)
+        assertEquals(64f, state.pullDistancePx, 0f)
         assertTrue(state.readyToTrigger)
         assertTrue(shouldTriggerReaderNextFloorOnRelease(state, enabled = true))
         assertFalse(shouldTriggerReaderNextFloorOnRelease(state, enabled = false))
     }
 
     @Test
-    fun clampsPullDistanceAndCancelsWhenUserDragsBackDown() {
-        val (clamped, _) = updateReaderNextFloorPullOnPostScroll(
-            state = ReaderNextFloorPullState(),
-            availableDeltaY = -500f,
+    fun increasesResistanceOnSuccessiveDragsPastThreshold() {
+        fun drag(state: ReaderNextFloorPullState, deltaY: Float) = updateReaderNextFloorPullOnPostScroll(
+            state = state,
+            availableDeltaY = deltaY,
             isUserInput = true,
             enabled = true,
             thresholdPx = 64f,
             maxPullPx = 112f,
-            resistance = 0.5f,
-        )
-        assertEquals(112f, clamped.pullDistancePx, 0.01f)
-        assertTrue(clamped.readyToTrigger)
+        ).first
 
+        val first = drag(ReaderNextFloorPullState(), -176f)
+        val second = drag(first, -48f)
+        val extreme = drag(second, -Float.MAX_VALUE)
+
+        assertTrue(first.pullDistancePx > 64f)
+        assertTrue(second.pullDistancePx > first.pullDistancePx)
+        assertTrue(second.pullDistancePx - first.pullDistancePx < first.pullDistancePx - 64f)
+        assertTrue(second.pullDistancePx < 112f)
+        assertTrue(extreme.pullDistancePx <= 112f)
+    }
+
+    @Test
+    fun cancelsWhenUserDragsBackDown() {
         val (pulledBack, consumedBack) = updateReaderNextFloorPullOnPreScroll(
-            state = clamped,
+            state = ReaderNextFloorPullState(pullDistancePx = 112f, readyToTrigger = true),
             availableDeltaY = 60f,
             thresholdPx = 64f,
         )

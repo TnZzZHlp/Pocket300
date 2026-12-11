@@ -1,8 +1,6 @@
 package com.yamibo.pocket300.ui.screens
 
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -58,6 +56,7 @@ import com.yamibo.pocket300.ui.reader.ReaderNextFooterLabels
 import com.yamibo.pocket300.ui.reader.TextReaderTapAction
 import com.yamibo.pocket300.ui.reader.rememberReaderNextFloorPullController
 import com.yamibo.pocket300.ui.reader.textReaderTapAction
+import com.yamibo.pocket300.ui.theme.PocketMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -92,9 +91,9 @@ internal fun ReaderTextContent(
         enabled = hasNextFloor && !switchingFloor && onLoadNextFloor != null,
         onLoadNextFloor = { currentLoadNextFloor?.invoke() },
     )
-    val animatedPullDistance by animateFloatAsState(
+    val animatedPullDistance = animateFloatAsState(
         targetValue = pullController.pullState.pullDistancePx,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = PocketMotion.floatPullSpring(),
         label = "readerNextFloorPullOffset",
     )
     val bars = WindowInsets.systemBarsIgnoringVisibility.asPaddingValues()
@@ -130,7 +129,7 @@ internal fun ReaderTextContent(
             modifier = Modifier
                 .widthIn(max = preferences.contentWidth.maxWidthDp.dp)
                 .fillMaxWidth()
-                .graphicsLayer { translationY = -(animatedPullDistance * 0.35f) }
+                .graphicsLayer { translationY = -(animatedPullDistance.value * 0.35f) }
                 .padding(horizontal = preferences.contentWidth.horizontalPaddingDp.dp, vertical = 28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {

@@ -1,9 +1,7 @@
 package com.yamibo.pocket300.ui.screens
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,7 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -49,14 +47,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.YamiboPollOption
 import com.yamibo.pocket300.api.YamiboThreadPoll
 import com.yamibo.pocket300.ui.plainText
+import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.PocketSpacing
 import com.yamibo.pocket300.ui.theme.ThreadTypography
 import com.yamibo.pocket300.ui.theme.pocketCardBorder
@@ -67,7 +70,7 @@ import java.time.format.DateTimeFormatter
 
 private val pollSameYearDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 private val pollFullDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-private val pollOptionProgressAnimation = tween<Float>(durationMillis = 360, easing = FastOutSlowInEasing)
+private val pollOptionProgressAnimation = PocketMotion.enterTween<Float>(PocketMotion.DurationDataReveal)
 
 @Composable
 internal fun PollCard(
@@ -345,7 +348,7 @@ private fun PollOptionRow(
     } else {
         0f
     }
-    val animatedFraction by animateFloatAsState(
+    val animatedFractionState = animateFloatAsState(
         targetValue = targetFraction,
         animationSpec = pollOptionProgressAnimation,
         label = "pollOptionProgress",
@@ -410,18 +413,25 @@ private fun PollOptionRow(
                 .defaultMinSize(minHeight = 48.dp)
                 .height(IntrinsicSize.Min),
         ) {
-            if (showResults && animatedFraction > 0f) {
+            if (showResults) {
+                val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                val barOrigin = TransformOrigin(if (isRtl) 1f else 0f, 0.5f)
+                val barScaleModifier = Modifier.graphicsLayer {
+                    scaleX = animatedFractionState.value
+                    transformOrigin = barOrigin
+                }
                 Box(
                     modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(animatedFraction)
+                        .fillMaxSize()
+                        .then(barScaleModifier)
                         .background(progressFillColor),
                 )
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .fillMaxWidth(animatedFraction)
+                        .fillMaxWidth()
                         .height(3.dp)
+                        .then(barScaleModifier)
                         .background(progressAccentColor),
                 )
             }
@@ -489,11 +499,18 @@ private fun PollSelectionIndicator(
             enabled -> colorScheme.outline
             else -> colorScheme.outlineVariant
         },
+        animationSpec = PocketMotion.enterTween(PocketMotion.DurationFast),
         label = "pollIndicatorStroke",
     )
     val fillColor by animateColorAsState(
         targetValue = if (selected && multiple) colorScheme.primary else Color.Transparent,
+        animationSpec = PocketMotion.enterTween(PocketMotion.DurationFast),
         label = "pollIndicatorFill",
+    )
+    val markProgress = animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = PocketMotion.enterTween(PocketMotion.DurationFast),
+        label = "pollIndicatorMark",
     )
 
     Box(
@@ -504,22 +521,28 @@ private fun PollSelectionIndicator(
             .border(1.5.dp, strokeColor, indicatorShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (selected) {
-            if (multiple) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = colorScheme.onPrimary,
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(colorScheme.primary),
-                )
-            }
+        val markModifier = Modifier.graphicsLayer {
+            val p = markProgress.value
+            alpha = p
+            val scale = 0.9f + 0.1f * p
+            scaleX = scale
+            scaleY = scale
+        }
+        if (multiple) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp).then(markModifier),
+                tint = colorScheme.onPrimary,
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .then(markModifier)
+                    .clip(CircleShape)
+                    .background(colorScheme.primary),
+            )
         }
     }
 }

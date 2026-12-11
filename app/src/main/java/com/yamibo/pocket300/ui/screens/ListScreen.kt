@@ -1,6 +1,7 @@
 package com.yamibo.pocket300.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
@@ -82,6 +83,8 @@ import com.yamibo.pocket300.ui.components.matchesLocalSearchTerms
 import com.yamibo.pocket300.ui.components.parseLocalSearchTerms
 import com.yamibo.pocket300.ui.load
 import com.yamibo.pocket300.ui.tabContentPadding
+import com.yamibo.pocket300.ui.theme.PocketMotion
+import com.yamibo.pocket300.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
@@ -274,7 +277,12 @@ internal fun ListScreen(
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(tabContentPadding(padding))) {
-            if (searchActive) {
+            val reducedMotion = rememberReducedMotion()
+            AnimatedVisibility(
+                visible = searchActive,
+                enter = PocketMotion.searchBarEnter(reducedMotion),
+                exit = PocketMotion.searchBarExit(reducedMotion),
+            ) {
                 LocalSearchField(
                     query = searchQuery,
                     label = stringResource(R.string.bookshelf_search),

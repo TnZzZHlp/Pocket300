@@ -3,6 +3,7 @@ package com.yamibo.pocket300.ui.screens
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
@@ -108,6 +109,8 @@ import com.yamibo.pocket300.ui.components.ThreadCardContent
 import com.yamibo.pocket300.ui.components.ThreadListLoadingSkeleton
 import com.yamibo.pocket300.ui.components.threadCardBorder
 import com.yamibo.pocket300.ui.components.threadCardColors
+import com.yamibo.pocket300.ui.theme.PocketMotion
+import com.yamibo.pocket300.ui.theme.rememberReducedMotion
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -912,7 +915,12 @@ internal fun CustomListDetailScreen(
                         }
                     }
                 }
-                if (entranceFinished && searchActive) {
+                val reducedMotion = rememberReducedMotion()
+                AnimatedVisibility(
+                    visible = entranceFinished && searchActive,
+                    enter = PocketMotion.searchBarEnter(reducedMotion),
+                    exit = PocketMotion.searchBarExit(reducedMotion),
+                ) {
                     LocalSearchField(
                         query = searchQuery,
                         label = stringResource(R.string.custom_list_search_threads_hint),

@@ -3,6 +3,7 @@ package com.yamibo.pocket300.ui.screens
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +25,6 @@ import com.yamibo.pocket300.ui.icons.AdminPanelSettings
 import com.yamibo.pocket300.ui.icons.AutoStories
 import com.yamibo.pocket300.ui.icons.Celebration
 import com.yamibo.pocket300.ui.icons.EditNote
-import com.yamibo.pocket300.ui.icons.ExpandLess
 import com.yamibo.pocket300.ui.icons.ExpandMore
 import com.yamibo.pocket300.ui.icons.Forum
 import com.yamibo.pocket300.ui.icons.Headphones
@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -66,9 +67,11 @@ import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.tabContentPadding
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.components.ForumIndexLoadingSkeleton
+import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.PocketSpacing
 import com.yamibo.pocket300.ui.theme.pocketCardBorder
 import com.yamibo.pocket300.ui.theme.pocketCardColors
+import com.yamibo.pocket300.ui.theme.rememberReducedMotion
 import com.yamibo.pocket300.ui.viewmodels.ForumIndexViewModel
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
@@ -157,6 +160,8 @@ private fun ForumIndexContent(
 ) {
     var collapsedCategoryIds by rememberSaveable { mutableStateOf(emptyList<Int>()) }
     val collapsedSet = remember(collapsedCategoryIds) { collapsedCategoryIds.toSet() }
+    val reducedMotion = rememberReducedMotion()
+    val placementSpec = if (reducedMotion) null else PocketMotion.offsetEnterTween()
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(horizontal = PocketSpacing.screen, vertical = 12.dp),
@@ -172,7 +177,9 @@ private fun ForumIndexContent(
                     onToggle = {
                         collapsedCategoryIds = toggleCollapsedCategory(collapsedSet, category.id).toList()
                     },
-                    modifier = Modifier.padding(top = if (categoryIndex == 0) 0.dp else 14.dp),
+                    modifier = Modifier
+                        .animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = placementSpec)
+                        .padding(top = if (categoryIndex == 0) 0.dp else 14.dp),
                 )
             }
             if (!collapsed) {
@@ -180,12 +187,18 @@ private fun ForumIndexContent(
                     ForumCard(
                         forum = forum,
                         onClick = onForum,
-                        modifier = with(sharedTransitionScope) {
-                            Modifier.sharedBounds(
-                                rememberSharedContentState("forum-${forum.id}"),
-                                animatedVisibilityScope,
+                        modifier = Modifier
+                            .animateItem(
+                                fadeInSpec = PocketMotion.enterTween(),
+                                fadeOutSpec = PocketMotion.exitTween(),
+                                placementSpec = placementSpec,
                             )
-                        },
+                            .then(with(sharedTransitionScope) {
+                                Modifier.sharedBounds(
+                                    rememberSharedContentState("forum-${forum.id}"),
+                                    animatedVisibilityScope,
+                                )
+                            }),
                     )
                 }
             }
@@ -225,13 +238,18 @@ private fun CategoryHeader(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            val chevronRotation = animateFloatAsState(
+                targetValue = if (collapsed) 0f else 180f,
+                animationSpec = PocketMotion.enterTween(),
+                label = "categoryChevronRotation",
+            )
             Icon(
-                imageVector = if (collapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+                imageVector = Icons.Rounded.ExpandMore,
                 contentDescription = stringResource(
                     if (collapsed) R.string.home_expand_category else R.string.home_collapse_category,
                     name,
                 ),
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = chevronRotation.value },
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

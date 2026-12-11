@@ -3,6 +3,8 @@ package com.yamibo.pocket300.ui.screens
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +42,8 @@ import com.yamibo.pocket300.data.BangumiSession
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.components.matchesLocalSearch
 import com.yamibo.pocket300.ui.load
+import com.yamibo.pocket300.ui.theme.PocketMotion
+import com.yamibo.pocket300.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.launch
 
 @Composable
@@ -168,10 +172,21 @@ internal fun BangumiImportScreen(
             )
         },
         bottomBar = {
+            val reducedMotion = rememberReducedMotion()
             AnimatedVisibility(
                 visible = selected.isNotEmpty() || importing,
-                enter = slideInVertically(initialOffsetY = { it }),
-                exit = slideOutVertically(targetOffsetY = { it }),
+                enter = if (reducedMotion) {
+                    fadeIn(PocketMotion.enterTween())
+                } else {
+                    slideInVertically(PocketMotion.offsetEnterTween(), initialOffsetY = { it }) +
+                        fadeIn(PocketMotion.enterTween())
+                },
+                exit = if (reducedMotion) {
+                    fadeOut(PocketMotion.exitTween())
+                } else {
+                    slideOutVertically(PocketMotion.offsetExitTween(), targetOffsetY = { it }) +
+                        fadeOut(PocketMotion.exitTween())
+                },
             ) {
                 BangumiImportActions(
                     includeAliases = includeAliases,

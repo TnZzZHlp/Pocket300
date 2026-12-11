@@ -32,7 +32,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import com.yamibo.pocket300.ui.icons.ExpandLess
 import com.yamibo.pocket300.ui.icons.ExpandMore
 import com.yamibo.pocket300.ui.icons.Forum
 import com.yamibo.pocket300.ui.icons.PushPin
@@ -60,9 +59,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
@@ -84,6 +83,7 @@ import com.yamibo.pocket300.ui.components.ListFooter
 import com.yamibo.pocket300.ui.components.ThreadCard
 import com.yamibo.pocket300.ui.components.ThreadListLoadingSkeleton
 import com.yamibo.pocket300.ui.load
+import com.yamibo.pocket300.ui.theme.PocketMotion
 import kotlinx.coroutines.launch
 
 private data class ForumContent(
@@ -243,8 +243,9 @@ internal fun ForumScreen(
             val (stickyThreads, regularThreads) = remember(content.threads) {
                 content.threads.partition { isStickyThread(it.stickyLevel) }
             }
-            val contentAlpha by animateFloatAsState(
+            val contentAlpha = animateFloatAsState(
                 targetValue = if (refreshingThreads) 0.6f else 1f,
+                animationSpec = PocketMotion.enterTween(),
                 label = "forum-refresh-alpha",
             )
             AutoLoadNextPage(
@@ -325,12 +326,14 @@ internal fun ForumScreen(
                                             style = MaterialTheme.typography.labelLarge,
                                         )
                                     }
+                                    val stickyChevronRotation = animateFloatAsState(
+                                        targetValue = if (stickyThreadsExpanded) 180f else 0f,
+                                        animationSpec = PocketMotion.enterTween(),
+                                        label = "stickyChevronRotation",
+                                    )
                                     Icon(
-                                        imageVector = if (stickyThreadsExpanded) {
-                                            Icons.Rounded.ExpandLess
-                                        } else {
-                                            Icons.Rounded.ExpandMore
-                                        },
+                                        imageVector = Icons.Rounded.ExpandMore,
+                                        modifier = Modifier.graphicsLayer { rotationZ = stickyChevronRotation.value },
                                         contentDescription = stringResource(
                                             if (stickyThreadsExpanded) {
                                                 R.string.forum_collapse_sticky_threads
@@ -344,10 +347,12 @@ internal fun ForumScreen(
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             AnimatedVisibility(
                                 visible = stickyThreadsExpanded,
-                                enter = expandVertically(expandFrom = Alignment.Top),
-                                exit = shrinkVertically(shrinkTowards = Alignment.Top),
+                                enter = expandVertically(PocketMotion.sizeEnterTween(), expandFrom = Alignment.Top) +
+                                    fadeIn(PocketMotion.enterTween()),
+                                exit = shrinkVertically(PocketMotion.sizeExitTween(), shrinkTowards = Alignment.Top) +
+                                    fadeOut(PocketMotion.exitTween()),
                             ) {
-                                Column(Modifier.alpha(contentAlpha)) {
+                                Column(Modifier.graphicsLayer { alpha = contentAlpha.value }) {
                                     stickyThreads.forEach { thread ->
                                         ForumThreadCard(
                                             thread = thread,
@@ -386,7 +391,7 @@ internal fun ForumScreen(
                     ForumThreadCard(
                         thread = thread,
                         isSticky = false,
-                        modifier = Modifier.alpha(contentAlpha),
+                        modifier = Modifier.graphicsLayer { alpha = contentAlpha.value },
                         onThread = onThread,
                         sharedTransitionScope = sharedTransitionScope,
                         animatedVisibilityScope = animatedVisibilityScope,
@@ -431,8 +436,8 @@ private fun ForumThreadList(
         AnimatedVisibility(
             visible = isRefreshing,
             modifier = Modifier.align(Alignment.TopCenter),
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(PocketMotion.enterTween(PocketMotion.DurationFast)),
+            exit = fadeOut(PocketMotion.exitTween(PocketMotion.DurationFast)),
         ) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }

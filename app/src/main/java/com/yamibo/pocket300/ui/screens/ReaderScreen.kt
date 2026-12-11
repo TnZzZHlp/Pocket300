@@ -4,11 +4,10 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -109,6 +108,8 @@ import com.yamibo.pocket300.ui.reader.ImageReaderSettingsSheet
 import com.yamibo.pocket300.ui.reader.ReaderNextFooterLabels
 import com.yamibo.pocket300.ui.resolvePostImageSource
 import com.yamibo.pocket300.ui.resolvePostLink
+import com.yamibo.pocket300.ui.theme.PocketMotion
+import com.yamibo.pocket300.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
@@ -768,8 +769,8 @@ internal fun ReaderScreen(
                 AnimatedVisibility(
                     visible = !controlsVisible,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
-                    enter = fadeIn(),
-                    exit = fadeOut(),
+                    enter = fadeIn(PocketMotion.enterTween(PocketMotion.DurationFast)),
+                    exit = fadeOut(PocketMotion.exitTween(PocketMotion.DurationFast)),
                 ) {
                     ReaderCompactStatus(readyContent.post.number, scrollState)
                 }
@@ -781,17 +782,22 @@ internal fun ReaderScreen(
                     lightStatusBar = colors.background.luminance() > 0.5f,
                     lightNavigationBar = colors.surface.luminance() > 0.5f,
                 )
+                val reducedMotion = rememberReducedMotion()
                 AnimatedVisibility(
                     visible = controlsVisible,
                     modifier = Modifier.align(Alignment.TopCenter),
-                    enter = fadeIn(tween(220)) + expandVertically(
-                        animationSpec = tween(260),
-                        expandFrom = Alignment.Top,
-                    ),
-                    exit = fadeOut(tween(180)) + shrinkVertically(
-                        animationSpec = tween(260),
-                        shrinkTowards = Alignment.Top,
-                    ),
+                    enter = if (reducedMotion) {
+                        fadeIn(PocketMotion.enterTween())
+                    } else {
+                        fadeIn(PocketMotion.enterTween()) +
+                            slideInVertically(PocketMotion.offsetEnterTween()) { -it }
+                    },
+                    exit = if (reducedMotion) {
+                        fadeOut(PocketMotion.exitTween())
+                    } else {
+                        fadeOut(PocketMotion.exitTween()) +
+                            slideOutVertically(PocketMotion.offsetExitTween()) { -it }
+                    },
                 ) {
                     Column(Modifier.fillMaxWidth()) {
                         TopAppBar(
@@ -971,8 +977,18 @@ internal fun ReaderScreen(
                 AnimatedVisibility(
                     visible = controlsVisible,
                     modifier = Modifier.align(Alignment.BottomCenter),
-                    enter = fadeIn(tween(220)) + expandVertically(tween(260), expandFrom = Alignment.Bottom),
-                    exit = fadeOut(tween(180)) + shrinkVertically(tween(260), shrinkTowards = Alignment.Bottom),
+                    enter = if (reducedMotion) {
+                        fadeIn(PocketMotion.enterTween())
+                    } else {
+                        fadeIn(PocketMotion.enterTween()) +
+                            slideInVertically(PocketMotion.offsetEnterTween()) { it }
+                    },
+                    exit = if (reducedMotion) {
+                        fadeOut(PocketMotion.exitTween())
+                    } else {
+                        fadeOut(PocketMotion.exitTween()) +
+                            slideOutVertically(PocketMotion.offsetExitTween()) { it }
+                    },
                 ) {
                     Surface(
                         color = colors.surface,

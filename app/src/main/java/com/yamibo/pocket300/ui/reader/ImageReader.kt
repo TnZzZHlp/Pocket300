@@ -70,6 +70,7 @@ import coil.compose.SubcomposeAsyncImageContent
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.ui.ImageCascadeRetryState
 import com.yamibo.pocket300.ui.rememberPostImageRequest
+import com.yamibo.pocket300.ui.theme.PocketMotion
 import kotlinx.coroutines.launch
 
 @Composable
@@ -138,8 +139,8 @@ internal fun ImageReader(
             AnimatedVisibility(
                 visible = !controlsVisible && preferences.showPageNumber,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = fadeIn(PocketMotion.enterTween(PocketMotion.DurationFast)),
+                exit = fadeOut(PocketMotion.exitTween(PocketMotion.DurationFast)),
             ) {
                 Surface(
                     color = Color.Black.copy(alpha = 0.68f),
@@ -291,20 +292,24 @@ private fun PagedImageReader(
                 ) { Page(it) }
             }
 
-            if (atUnzoomedFinalPage() && (switchingFloor || pullController.state.pullDistancePx > 0f)) {
-                val position = when (direction) {
-                    PagedImageNextPullDirection.LEFT -> Modifier.align(Alignment.CenterEnd).navigationBarsPadding()
-                    PagedImageNextPullDirection.RIGHT -> Modifier.align(Alignment.CenterStart).navigationBarsPadding()
-                    PagedImageNextPullDirection.UP -> {
-                        val systemInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                        val progressInset = if (showCompactProgress) 56.dp else 0.dp
-                        Modifier.align(Alignment.BottomCenter)
-                            .padding(bottom = maxOf(controlsBottomInset, systemInset, progressInset))
-                    }
+            val position = when (direction) {
+                PagedImageNextPullDirection.LEFT -> Modifier.align(Alignment.CenterEnd).navigationBarsPadding()
+                PagedImageNextPullDirection.RIGHT -> Modifier.align(Alignment.CenterStart).navigationBarsPadding()
+                PagedImageNextPullDirection.UP -> {
+                    val systemInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    val progressInset = if (showCompactProgress) 56.dp else 0.dp
+                    Modifier.align(Alignment.BottomCenter)
+                        .padding(bottom = maxOf(controlsBottomInset, systemInset, progressInset))
                 }
+            }
+            AnimatedVisibility(
+                visible = atUnzoomedFinalPage() && (switchingFloor || pullController.state.pullDistancePx > 0f),
+                enter = fadeIn(PocketMotion.enterTween(PocketMotion.DurationFast)),
+                exit = fadeOut(PocketMotion.exitTween(PocketMotion.DurationExit)),
+                modifier = position.padding(12.dp),
+            ) {
                 PagedImageNextEdgeIndicator(
                     direction, pullController.state, hasNextFloor, switchingFloor, labels,
-                    modifier = position.padding(12.dp),
                 )
             }
         }
