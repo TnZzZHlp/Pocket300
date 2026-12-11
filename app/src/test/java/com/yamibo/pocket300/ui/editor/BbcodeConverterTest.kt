@@ -107,5 +107,20 @@ class BbcodeConverterTest {
         assertEquals("[size=5]关键词[/size]", BbcodeConverter.htmlToBbcode("<span style=\"font-size: x-large\">关键词</span>"))
     }
 
+    @Test
+    fun convertsPastedAutoLinkedHtmlIntoBbcodeUrls() {
+        val singleUrlHtml = """<a href="https://bbs.yamibo.com/thread-123-1-1.html">https://bbs.yamibo.com/thread-123-1-1.html</a>"""
+        assertEquals(
+            "[url=https://bbs.yamibo.com/thread-123-1-1.html]https://bbs.yamibo.com/thread-123-1-1.html[/url]",
+            BbcodeConverter.htmlToBbcode(singleUrlHtml),
+        )
+
+        val mixedHtml = """推荐看 <a href="https://bbs.yamibo.com/thread-123-1-1.html">https://bbs.yamibo.com/thread-123-1-1.html</a>。<br>以及<a href="https://example.com/?a=1&amp;b=2">点击这里</a>"""
+        assertEquals(
+            "推荐看 [url=https://bbs.yamibo.com/thread-123-1-1.html]https://bbs.yamibo.com/thread-123-1-1.html[/url]。\n以及[url=https://example.com/?a=1&b=2]点击这里[/url]",
+            BbcodeConverter.htmlToBbcode(mixedHtml),
+        )
+    }
+
     private fun roundTrip(code: String): String = BbcodeConverter.htmlToBbcode(BbcodeConverter.bbcodeToHtml(code))
 }

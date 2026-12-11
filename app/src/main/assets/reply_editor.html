@@ -187,12 +187,115 @@ const stylePatterns = {
     fontSize: /^\d{1,2}px$/i, textAlign: /^(?:left|center|right)$/i
 };
 
-function copyPasteNode(source, target, depth = 0) {
+const urlPattern = /https?:\/\/[^\s<>"'\u3000-\u303F\uFF00-\uFFEF\u4E00-\u9FFF]+/gi;
+const trailingPunctuation = /[.,;:!?。，；：！？、”’》」】）]+$/;
+
+function validPasteUrl(raw) {
+    if (!raw || /[\[\]\s]/.test(raw) || !/^https?:\/\//i.test(raw)) return null;
+    const rawHost = raw.replace(/^https?:\/\//i, '').split(/[/?#]/, 1)[0];
+    if (!rawHost || /[^\x20-\x7e]/.test(rawHost)) return null;
+    try {
+        const parsed = new URL(raw);
+        if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+            !parsed.hostname ||
+            parsed.username ||
+            parsed.password) {
+            return null;
+        }
+        return raw;
+    } catch (_) {
+        return null;
+    }
+}
+
+function trimMatchedUrl(raw) {
+    let url = raw.replace(trailingPunctuation, '');
+    let openCount = 0;
+    let closeCount = 0;
+    for (let i = 0; i < url.length; i++) {
+        if (url[i] === '(') openCount++;
+        else if (url[i] === ')') closeCount++;
+    }
+    while (closeCount > openCount && url.endsWith(')')) {
+        url = url.slice(0, -1);
+        closeCount--;
+        const trimmed = url.replace(trailingPunctuation, '');
+        if (trimmed.length !== url.length) {
+            url = trimmed;
+            openCount = 0;
+            closeCount = 0;
+            for (let i = 0; i < url.length; i++) {
+                if (url[i] === '(') openCount++;
+                else if (url[i] === ')') closeCount++;
+            }
+        }
+    }
+    return url;
+}
+
+function appendTextWithBreaks(text, target, preserveBreaks) {
+    if (!preserveBreaks) {
+        if (text) target.append(document.createTextNode(text));
+        return;
+    }
+    const parts = text.replace(/\r\n?/g, '\n').split('\n');
+    parts.forEach((part, index) => {
+        if (part) target.append(document.createTextNode(part));
+        if (index < parts.length - 1) target.append(document.createElement('br'));
+    });
+}
+
+function appendLinkifiedText(text, target, preserveBreaks = false) {
+    urlPattern.lastIndex = 0;
+    let lastIndex = 0;
+    let linked = false;
+    let match;
+    while ((match = urlPattern.exec(text)) !== null) {
+        const rawMatch = match[0];
+        if (/[\[\]]/.test(rawMatch)) continue;
+        const candidate = trimMatchedUrl(rawMatch);
+        const validUrl = validPasteUrl(candidate);
+        if (!validUrl) continue;
+        if (match.index > lastIndex) {
+            appendTextWithBreaks(text.slice(lastIndex, match.index), target, preserveBreaks);
+        }
+        const link = document.createElement('a');
+        link.href = validUrl;
+        link.textContent = validUrl;
+        target.append(link);
+        linked = true;
+        lastIndex = match.index + candidate.length;
+    }
+    if (lastIndex < text.length) {
+        appendTextWithBreaks(text.slice(lastIndex), target, preserveBreaks);
+    }
+    return linked;
+}
+
+function isSelectionInCode() {
+    const active = selection.focusNode;
+    const element = active?.nodeType === Node.ELEMENT_NODE ? active : active?.parentElement;
+    return !!(element && editor.contains(element) && element.closest('pre, code'));
+}
+
+function insertHtmlWithFallback(html, plainFallback) {
+    if (!document.execCommand('insertHTML', false, html) && plainFallback) {
+        document.execCommand('insertText', false, plainFallback);
+    }
+}
+
+function copyPasteNode(source, target, depth = 0, inLink = false, inCode = false) {
     if (depth >= 64) return;
-    if (source.nodeType === Node.TEXT_NODE) { target.append(document.createTextNode(source.data)); return; }
+    if (source.nodeType === Node.TEXT_NODE) {
+        if (!inLink && !inCode) appendLinkifiedText(source.data, target, false);
+        else target.append(document.createTextNode(source.data));
+        return;
+    }
     if (source.nodeType !== Node.ELEMENT_NODE || discardTags.has(source.tagName)) return;
     const tag = source.localName;
     let dest = target;
+    let nextInLink = inLink;
+    let nextInCode = inCode || tag === 'pre' || tag === 'code';
     if (pasteTags.has(tag)) {
         dest = document.createElement(tag);
         target.append(dest);
@@ -205,14 +308,43 @@ function copyPasteNode(source, target, depth = 0) {
             if (value && pattern.test(value)) dest.setAttribute(attr, value);
         }
         const href = source.getAttribute('href');
-        if (tag === 'a' && href && /^https?:\/\//i.test(href)) dest.setAttribute('href', href);
+        if (tag === 'a' && href && validPasteUrl(href)) {
+            dest.setAttribute('href', href);
+            nextInLink = true;
+        }
     }
-    for (const child of source.childNodes) copyPasteNode(child, dest, depth + 1);
+    for (const child of source.childNodes) copyPasteNode(child, dest, depth + 1, nextInLink, nextInCode);
 }
 
 editor.addEventListener('paste', event => {
     event.preventDefault();
     if (!editor.isContentEditable || !event.clipboardData) return;
+    const plain = event.clipboardData.getData('text/plain');
+    const inCode = isSelectionInCode();
+    if (inCode) {
+        if (plain) document.execCommand('insertText', false, plain);
+        update();
+        return;
+    }
+    const range = currentRange();
+    const trimmedPlain = plain ? plain.trim() : '';
+    const singleUrl = validPasteUrl(trimmedPlain);
+    if (singleUrl && range && !range.collapsed && !/[\r\n]/.test(plain)) {
+        if (document.execCommand('createLink', false, singleUrl)) {
+            const updatedRange = currentRange();
+            if (updatedRange) updatedRange.collapse(false);
+            update();
+            return;
+        }
+    }
+    if (singleUrl && plain === trimmedPlain) {
+        const link = document.createElement('a');
+        link.href = singleUrl;
+        link.textContent = singleUrl;
+        insertHtmlWithFallback(link.outerHTML, plain);
+        update();
+        return;
+    }
     const html = event.clipboardData.getData('text/html');
     if (html) {
         const template = document.createElement('template');
@@ -220,11 +352,21 @@ editor.addEventListener('paste', event => {
         const safe = document.createElement('div');
         for (const child of template.content.childNodes) copyPasteNode(child, safe);
         if (safe.innerHTML) {
-            document.execCommand('insertHTML', false, safe.innerHTML);
+            insertHtmlWithFallback(safe.innerHTML, plain);
+            update();
             return;
         }
     }
-    document.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
+    if (plain) {
+        const container = document.createElement('div');
+        if (appendLinkifiedText(plain, container, true)) {
+            insertHtmlWithFallback(container.innerHTML, plain);
+            update();
+            return;
+        }
+        document.execCommand('insertText', false, plain);
+        update();
+    }
 });
 editor.addEventListener('drop', event => event.preventDefault());
 editor.addEventListener('click', event => { if (event.target.closest('a')) event.preventDefault(); });

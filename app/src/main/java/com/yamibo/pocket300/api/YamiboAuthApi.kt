@@ -5,6 +5,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.net.URI
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 data class SecurityQuestionOption(val id: Int, val label: String)
 
@@ -100,19 +103,22 @@ class YamiboAuthApi(private val client: YamiboClient) {
         }
     }
 
-    suspend fun getUserProfile(uid: Int): YamiboUserProfile {
+    suspend fun getUserProfile(uid: Int, isSelf: Boolean = true): YamiboUserProfile {
         require(uid > 0) { "uid must be a positive integer" }
-        val response = client.requestPage(
-            "/home.php",
-            mapOf(
-                "do" to "profile",
-                "mobile" to "2",
-                "mod" to "space",
-                "mycenter" to "1",
-                "uid" to uid.toString(),
-            ),
-        )
-        return parseUserProfilePage(response.html, response.url, uid)
+        if (!isSelf) {
+            val mobileResult = request(mapOf("module" to "profile", "uid" to uid.toString()))
+            parseMobileProfileError(mobileResult)?.let { throw it }
+            parseMobileProfileResponse(mobileResult, uid)?.let { return it }
+        }
+        val params = buildMap {
+            put("do", "profile")
+            put("mobile", "2")
+            put("mod", "space")
+            if (isSelf) put("mycenter", "1")
+            put("uid", uid.toString())
+        }
+        val response = client.requestPage("/home.php", params)
+        return parseUserProfilePage(response.html, response.url, uid, requireValidProfile = !isSelf)
     }
 
     suspend fun getCurrentSession(forceRefresh: Boolean = false): YamiboSession? {
@@ -218,18 +224,168 @@ fun parseSecurityQuestionsFromLoginPage(html: String): List<SecurityQuestionOpti
     }.toList()
 }
 
-fun parseUserProfilePage(html: String, responseUrl: String, uid: Int): YamiboUserProfile {
+fun parseUserProfilePage(
+    html: String,
+    responseUrl: String,
+    uid: Int,
+    requireValidProfile: Boolean = false,
+): YamiboUserProfile {
     if (isLoginPage(html, responseUrl)) {
         throw YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "请先登录百合会", "not_authenticated")
     }
+    parseProfilePageError(html)?.let { throw it }
+    if (requireValidProfile && !matchesRequestedProfileUid(html, responseUrl, uid)) {
+        throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "无法解析该用户资料")
+    }
+    val displayName = parseProfileDisplayName(html)
+    val fields = parseProfileFields(html)
+    if (requireValidProfile && displayName == null && fields.isEmpty()) {
+        throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "无法解析该用户资料")
+    }
     return YamiboUserProfile(
         avatarUrl = parseProfileAvatarUrl(html, uid),
-        displayName = parseProfileDisplayName(html),
-        fields = parseProfileFields(html),
+        displayName = displayName,
+        fields = fields,
         profileUrl = responseUrl,
         uid = uid,
     )
 }
+
+private fun matchesRequestedProfileUid(html: String, responseUrl: String, uid: Int): Boolean {
+    val expected = uid.toString()
+    val urlUid = extractProfileUidFromUrl(responseUrl)
+    if (urlUid != null && urlUid != uid) return false
+    val hasExplicitOtherAvatar = Regex(
+        """avatar\.php\?[^"']*?\buid=(\d+)""",
+        RegexOption.IGNORE_CASE,
+    ).findAll(html).mapNotNull { it.groupValues[1].toIntOrNull() }.toSet().let { uids ->
+        uids.isNotEmpty() && uid !in uids
+    }
+    if (hasExplicitOtherAvatar) return false
+    if (urlUid == uid) return true
+    val staticPath = Regex.escape(URI(yamiboAvatarUrl(uid)).path)
+    return Regex("""$staticPath|\bspace-uid-$expected\.html|avatar\.php\?[^"']*?\buid=$expected(?:\D|$)""", RegexOption.IGNORE_CASE)
+        .containsMatchIn(html)
+}
+
+private fun extractProfileUidFromUrl(responseUrl: String): Int? {
+    val uri = runCatching { URI(responseUrl) }.getOrNull() ?: return null
+    val queryUid = uri.rawQuery.orEmpty()
+        .split('&')
+        .firstNotNullOfOrNull { pair ->
+            val parts = pair.split('=', limit = 2)
+            if (parts.size == 2 && parts[0].equals("uid", ignoreCase = true)) parts[1].toIntOrNull() else null
+        }
+    if (queryUid != null) return queryUid
+    return Regex("""(?:^|/)space-uid-(\d+)\.html""", RegexOption.IGNORE_CASE)
+        .find(uri.path.orEmpty())
+        ?.groupValues
+        ?.get(1)
+        ?.toIntOrNull()
+}
+
+private fun parseProfilePageError(html: String): YamiboApiException? {
+    val messageBlock = Regex(
+        """<div\b[^>]*id=["']messagetext["'][^>]*>([\s\S]*?)</div>|<div\b[^>]*class=["'][^"']*\balert_error\b[^"']*["'][^>]*>([\s\S]*?)</div>""",
+        RegexOption.IGNORE_CASE,
+    ).find(html)?.let { match ->
+        htmlText(match.groupValues[1].ifEmpty { match.groupValues[2] })
+    }?.takeIf(String::isNotEmpty) ?: return null
+    return when {
+        "登录" in messageBlock ->
+            YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "请先登录百合会", "not_authenticated")
+        "不存在" in messageBlock ->
+            YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "该用户不存在", "space_does_not_exist")
+        "权限" in messageBlock || "隐私" in messageBlock ->
+            YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "暂无权限查看该用户资料", "nopermission")
+        else ->
+            YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, messageBlock)
+    }
+}
+
+internal fun parseMobileProfileError(response: DiscuzResponse): YamiboApiException? {
+    val code = response.message?.code?.lowercase().orEmpty()
+    return when {
+        code == "to_login" || code == "login_before_enter_home" ->
+            YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "请先登录百合会", "not_authenticated")
+        code == "space_does_not_exist" ->
+            YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "该用户不存在", code)
+        code == "no_privilege_viewspace" || code == "nopermission" ->
+            YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "暂无权限查看该用户资料", code)
+        else -> null
+    }
+}
+
+internal fun parseMobileProfileResponse(response: DiscuzResponse, uid: Int): YamiboUserProfile? {
+    val variables = response.variables ?: return null
+    val space = variables.optJSONObject("space") ?: return null
+    val spaceUid = space.opt("uid")?.toString()?.trim()?.toIntOrNull()
+    if (spaceUid == null || spaceUid != uid) return null
+    val username = space.stringOrNull("username")?.trim()?.takeIf(String::isNotEmpty)
+    val fields = mutableListOf<YamiboProfileField>()
+    val seen = mutableSetOf<Pair<String, String>>()
+    fun addField(label: String, rawValue: String?) {
+        val cleanedLabel = label.trim()
+        val cleanedValue = rawValue?.let(::htmlText)?.trim().orEmpty()
+        if (cleanedLabel.isEmpty() || cleanedValue.isEmpty() || cleanedValue == "0" && cleanedLabel == "在线时间") return
+        if (seen.add(cleanedLabel to cleanedValue)) {
+            fields += YamiboProfileField(cleanedLabel, cleanedValue)
+        }
+    }
+
+    val groupTitle = space.optJSONObject("group")?.stringOrNull("grouptitle")
+        ?: space.optJSONObject("admingroup")?.stringOrNull("grouptitle")
+    addField("用户组", groupTitle)
+    addField("自定义头衔", space.stringOrNull("customstatus"))
+    addField("积分", space.stringOrNull("credits"))
+    addField("主题", space.stringOrNull("threads"))
+    addField("回帖", space.stringOrNull("posts"))
+    addField("好友", space.stringOrNull("friends"))
+
+    val extCredits = variables.optJSONObject("extcredits")
+    if (extCredits != null) {
+        for (index in 1..8) {
+            val meta = extCredits.optJSONObject(index.toString()) ?: continue
+            val title = meta.stringOrNull("title")?.let(::htmlText)?.takeIf(String::isNotEmpty) ?: continue
+            val amount = space.stringOrNull("extcredits$index")?.trim()?.takeIf(String::isNotEmpty) ?: continue
+            val unit = meta.stringOrNull("unit")?.let(::htmlText).orEmpty()
+            addField(title, if (unit.isNotEmpty()) "$amount $unit" else amount)
+        }
+    }
+
+    addField("注册时间", formatProfileTimeValue(space.stringOrNull("regdate")))
+    addField("最后访问", formatProfileTimeValue(space.stringOrNull("lastvisit")))
+    addField("最后活动", formatProfileTimeValue(space.stringOrNull("lastactivity")))
+    addField("最后发表", formatProfileTimeValue(space.stringOrNull("lastpost")))
+    space.stringOrNull("oltime")?.trim()?.toIntOrNull()?.takeIf { it > 0 }?.let { hours ->
+        addField("在线时间", "$hours 小时")
+    }
+    addField("个人签名", space.stringOrNull("sightml"))
+
+    if (username == null && fields.isEmpty()) return null
+    return YamiboUserProfile(
+        avatarUrl = yamiboAvatarUrl(uid),
+        displayName = username,
+        fields = fields,
+        profileUrl = "$YAMIBO_ORIGIN/home.php?mod=space&uid=$uid",
+        uid = uid,
+    )
+}
+
+internal fun formatProfileTimeValue(
+    raw: String?,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): String? {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty() || trimmed == "0") return null
+    val epochSeconds = trimmed.toLongOrNull()
+    if (epochSeconds != null && epochSeconds >= 946_684_800L && epochSeconds <= 4_102_444_800L) {
+        return Instant.ofEpochSecond(epochSeconds).atZone(zoneId).format(PROFILE_TIME_FORMATTER)
+    }
+    return trimmed
+}
+
+private val PROFILE_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
 private fun throwResponseError(response: DiscuzResponse): Nothing {
     val serverCode = response.message?.code?.takeIf(String::isNotEmpty)

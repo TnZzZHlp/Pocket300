@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.yamibo.pocket300.api.YamiboPostAuthor
 import com.yamibo.pocket300.api.YamiboThread
+import com.yamibo.pocket300.ui.threadWebUrl
 
 @Composable
 internal fun ThreadCard(
@@ -16,6 +17,7 @@ internal fun ThreadCard(
         onClick = { onClick(thread) },
         modifier = modifier,
         colors = threadCardColors(sticky = isSticky),
+        browserUrl = threadWebUrl(thread.id),
     ) {
         ThreadCardContent(
             threadId = thread.id,

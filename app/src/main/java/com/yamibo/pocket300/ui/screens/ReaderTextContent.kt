@@ -74,6 +74,7 @@ internal fun ReaderTextContent(
     onLink: (String) -> Unit,
     onImageClick: ((String) -> Unit)?,
     onToggleControls: () -> Unit,
+    onAuthorClick: (() -> Unit)? = null,
     hasNextFloor: Boolean = false,
     nextFloorNumber: Int? = null,
     switchingFloor: Boolean = false,
@@ -148,6 +149,7 @@ internal fun ReaderTextContent(
                     author = content.post.author,
                     size = 36.dp,
                     allowRemoteImage = content.source != ReaderContentSource.DOWNLOAD,
+                    onClick = onAuthorClick,
                 )
                 Column(
                     modifier = Modifier.weight(1f),

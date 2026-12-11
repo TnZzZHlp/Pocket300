@@ -66,6 +66,8 @@ import com.yamibo.pocket300.data.download.ThreadDownloadStatus
 import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.Loading
 import com.yamibo.pocket300.ui.ScreenScaffold
+import com.yamibo.pocket300.ui.ThreadExternalLinkMenuButton
+import com.yamibo.pocket300.ui.threadWebUrl
 import com.yamibo.pocket300.ui.components.LocalSearchField
 import com.yamibo.pocket300.ui.components.parseLocalSearchTerms
 import com.yamibo.pocket300.ui.theme.PocketMotion
@@ -517,6 +519,7 @@ private fun DownloadCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                ThreadExternalLinkMenuButton(url = threadWebUrl(item.key.threadId))
                 if (item.phase == ThreadDownloadPhase.FAILED) {
                     IconButton(onClick = onRetry) {
                         Icon(

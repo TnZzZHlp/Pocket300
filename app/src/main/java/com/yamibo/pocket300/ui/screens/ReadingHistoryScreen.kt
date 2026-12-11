@@ -48,6 +48,7 @@ import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.components.LocalSearchField
 import com.yamibo.pocket300.ui.components.ThreadCardContent
 import com.yamibo.pocket300.ui.components.ThreadCardSurface
+import com.yamibo.pocket300.ui.threadWebUrl
 import com.yamibo.pocket300.ui.components.parseLocalSearchTerms
 import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.rememberReducedMotion
@@ -231,7 +232,11 @@ private fun ReadingHistoryCard(
     val readAtText = remember(entry.readAt) {
         Instant.ofEpochMilli(entry.readAt).atZone(ZoneId.systemDefault()).format(historyTimeFormatter)
     }
-    ThreadCardSurface(onClick = { onClick(entry) }, modifier = modifier) {
+    ThreadCardSurface(
+        onClick = { onClick(entry) },
+        modifier = modifier,
+        browserUrl = threadWebUrl(entry.threadId),
+    ) {
         ThreadCardContent(
             subject = entry.subject,
             threadId = entry.threadId,

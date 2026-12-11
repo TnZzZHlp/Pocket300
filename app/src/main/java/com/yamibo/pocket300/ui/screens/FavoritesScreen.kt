@@ -54,6 +54,7 @@ import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.components.LocalSearchField
 import com.yamibo.pocket300.ui.components.ThreadCardContent
 import com.yamibo.pocket300.ui.components.ThreadCardSurface
+import com.yamibo.pocket300.ui.threadWebUrl
 import com.yamibo.pocket300.ui.components.ThreadListLoadingSkeleton
 import com.yamibo.pocket300.ui.components.parseLocalSearchTerms
 import com.yamibo.pocket300.ui.load
@@ -180,6 +181,7 @@ internal fun FavoritesScreen(
                                 items(filteredFavorites, key = { it.favoriteId }) { favorite ->
                                     ThreadCardSurface(
                                         onClick = { onThread(favorite) },
+                                        browserUrl = threadWebUrl(favorite.threadId),
                                         modifier = with(sharedTransitionScope) {
                                             Modifier.sharedBounds(
                                                 rememberSharedContentState("thread-${favorite.threadId}"),

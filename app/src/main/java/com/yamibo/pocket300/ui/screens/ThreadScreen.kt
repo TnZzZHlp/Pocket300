@@ -143,6 +143,7 @@ import com.yamibo.pocket300.api.POST_RATING_REASON_MAX_LENGTH
 import com.yamibo.pocket300.api.ReplyToThreadInput
 import com.yamibo.pocket300.api.YamiboPost
 import com.yamibo.pocket300.api.YamiboPostAttachment
+import com.yamibo.pocket300.api.YamiboPostAuthor
 import com.yamibo.pocket300.api.YamiboPostRatingForm
 import com.yamibo.pocket300.api.YamiboPostRatingOption
 import com.yamibo.pocket300.api.postRatingReasonLength
@@ -170,6 +171,8 @@ import com.yamibo.pocket300.ui.ReaderFontWeight
 import com.yamibo.pocket300.ui.ReaderPreferences
 import com.yamibo.pocket300.ui.ReaderTone
 import com.yamibo.pocket300.ui.ScreenScaffold
+import com.yamibo.pocket300.ui.ThreadExternalLinkMenuButton
+import com.yamibo.pocket300.ui.threadWebUrl
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.components.AutoLoadNextPage
 import com.yamibo.pocket300.ui.components.ListFooter
@@ -217,8 +220,10 @@ internal fun ThreadScreen(
     onRatings: (Int, Int) -> Unit,
     onReader: (ReaderContent, Int) -> Unit,
     onThread: (PostLinkTarget.Thread) -> Unit,
+    onUserProfile: (YamiboPostAuthor) -> Unit = {},
 ) {
     val authActionsEnabled = shouldShowAuthenticatedThreadActions(offlineOnly, isAuthenticated)
+    var inspectedAuthor by remember { mutableStateOf<YamiboPostAuthor?>(null) }
     val viewModel: ThreadViewModel = viewModel()
     val context = LocalContext.current
     val downloadRepository = remember(context) { ThreadDownloadManager.getInstance(context) }
@@ -759,6 +764,13 @@ internal fun ThreadScreen(
                     )
                 }
             }
+            ThreadExternalLinkMenuButton(
+                url = threadWebUrl(
+                    threadId = threadId,
+                    page = currentDisplayPage,
+                    webUrl = loadedThread?.webUrl,
+                ),
+            )
         },
         floatingActionButton = {
             loadedContent?.takeIf { authActionsEnabled }?.let {
@@ -807,6 +819,7 @@ internal fun ThreadScreen(
                         typography = threadTypography,
                         onForum = { onForum(page.thread.forumId) },
                         onJump = { jumpDialogVisible = true },
+                        onAuthorClick = { author -> if ((author.id ?: 0) > 0) inspectedAuthor = author },
                         onFavorite = {
                             if (!favoriteBusy) {
                                 favoriteBusy = true
@@ -936,6 +949,7 @@ internal fun ThreadScreen(
                         typography = threadTypography,
                         highlighted = post.id == highlightedPostId,
                         onForum = onForum,
+                        onAuthorClick = { author -> if ((author.id ?: 0) > 0) inspectedAuthor = author },
                         onRatings = { onRatings(post.threadId, post.id) },
                         networkActionsEnabled = authActionsEnabled,
                         commentEnabled = authActionsEnabled &&
@@ -1111,6 +1125,14 @@ internal fun ThreadScreen(
                     reload++
                 }
             },
+        )
+    }
+    inspectedAuthor?.let { author ->
+        UserProfileBottomSheet(
+            author = author,
+            offlineOnly = offlineOnly,
+            onDismiss = { inspectedAuthor = null },
+            onOpenFullProfile = onUserProfile,
         )
     }
     if (showVisualReplyEditor) {
@@ -2372,6 +2394,7 @@ private fun PostCard(
     typography: ThreadTypography,
     highlighted: Boolean,
     onForum: (Int) -> Unit,
+    onAuthorClick: (YamiboPostAuthor) -> Unit,
     onRatings: () -> Unit,
     networkActionsEnabled: Boolean,
     commentEnabled: Boolean,
@@ -2423,6 +2446,7 @@ private fun PostCard(
                         author = post.author,
                         size = 36.dp,
                         allowRemoteImage = allowRemoteImages,
+                        onClick = { onAuthorClick(post.author) },
                     )
                     Column(
                         modifier = Modifier.weight(1f),
@@ -2614,6 +2638,7 @@ private fun PostCard(
                                         author = comment.author,
                                         size = 20.dp,
                                         allowRemoteImage = allowRemoteImages,
+                                        onClick = { onAuthorClick(comment.author) },
                                     )
                                     val commentText = remember(comment.author.name, comment.message, authorColor) {
                                         buildAnnotatedString {
@@ -2836,6 +2861,7 @@ private fun ThreadHero(
     showFavoriteAction: Boolean = !offlineOnly,
     onForum: () -> Unit,
     onJump: () -> Unit,
+    onAuthorClick: (YamiboPostAuthor) -> Unit,
     onFavorite: () -> Unit,
     onOriginalPosterOnlyChange: (Boolean) -> Unit,
 ) {
@@ -2900,6 +2926,7 @@ private fun ThreadHero(
                     author = thread.author,
                     size = 34.dp,
                     allowRemoteImage = !offlineOnly,
+                    onClick = { onAuthorClick(thread.author) },
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     SelectionContainer {

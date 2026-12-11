@@ -103,7 +103,9 @@ import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LocalReadingHistory
 import com.yamibo.pocket300.ui.ReaderMode
 import com.yamibo.pocket300.ui.ScreenScaffold
+import com.yamibo.pocket300.ui.ThreadExternalLinkMenuButton
 import com.yamibo.pocket300.ui.api
+import com.yamibo.pocket300.ui.threadWebUrl
 import com.yamibo.pocket300.ui.components.LocalSearchField
 import com.yamibo.pocket300.ui.components.ThreadCardContent
 import com.yamibo.pocket300.ui.components.ThreadListLoadingSkeleton
@@ -1191,6 +1193,14 @@ private fun CustomListThreadCard(
                 replyCount = thread.replyCount,
                 viewCount = thread.viewCount,
                 resolveMissingAuthor = true,
+                headerTrailing = if (selectionMode) null else ({
+                    ThreadExternalLinkMenuButton(
+                        url = threadWebUrl(thread.threadId),
+                        modifier = Modifier.size(28.dp),
+                        iconSize = 18.dp,
+                        enabled = interactionEnabled,
+                    )
+                }),
                 footerTrailing = if (selectionMode) null else ({
                     val imageMode = quickReaderMode == CustomListQuickReaderMode.IMAGES
                     FilledTonalButton(
