@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Notifications
 import com.yamibo.pocket300.ui.icons.Logout
 import com.yamibo.pocket300.ui.icons.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -264,9 +265,11 @@ private val ProfileScreenCache = ProfileCacheStore()
 @Composable
 internal fun ProfileScreen(
     scrollToTopTrigger: Int = 0,
+    unreadNotificationsCount: Int = 0,
     onAuthStateChanged: () -> Unit,
     onDownloads: () -> Unit,
     onHistory: () -> Unit,
+    onNotifications: () -> Unit = {},
     onMyThreads: (YamiboSession) -> Unit = {},
     onSettings: () -> Unit,
 ) {
@@ -358,10 +361,12 @@ internal fun ProfileScreen(
                     modifier = Modifier.padding(padding),
                     downloadCount = downloadCount,
                     historyCount = historyCount,
+                    unreadNotificationsCount = unreadNotificationsCount,
                     refreshToken = summaryRefreshToken,
                     onRefreshFinished = { isRefreshing = false },
                     onDownloads = onDownloads,
                     onHistory = onHistory,
+                    onNotifications = onNotifications,
                     onMyThreads = { onMyThreads(current.value) },
                     onLoggedOut = {
                         isRefreshing = false
@@ -650,10 +655,12 @@ private fun ProfileSummary(
     modifier: Modifier,
     downloadCount: Int,
     historyCount: Int,
+    unreadNotificationsCount: Int,
     refreshToken: Int,
     onRefreshFinished: () -> Unit,
     onDownloads: () -> Unit,
     onHistory: () -> Unit,
+    onNotifications: () -> Unit,
     onMyThreads: () -> Unit,
     onLoggedOut: () -> Unit,
     listState: LazyListState,
@@ -879,13 +886,26 @@ private fun ProfileSummary(
                 colors = pocketCardColors(),
                 border = pocketCardBorder(),
             ) {
-                ProfileLocalLibraryRow(
-                    icon = Icons.Rounded.EditNote,
-                    title = R.string.profile_my_threads,
-                    description = R.string.profile_my_threads_description,
-                    count = 0,
-                    onClick = onMyThreads,
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    ProfileLocalLibraryRow(
+                        icon = Icons.Rounded.Notifications,
+                        title = R.string.notifications_title,
+                        description = R.string.profile_notifications_description,
+                        count = unreadNotificationsCount,
+                        onClick = onNotifications,
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+                    ProfileLocalLibraryRow(
+                        icon = Icons.Rounded.EditNote,
+                        title = R.string.profile_my_threads,
+                        description = R.string.profile_my_threads_description,
+                        count = 0,
+                        onClick = onMyThreads,
+                    )
+                }
             }
         }
         item {

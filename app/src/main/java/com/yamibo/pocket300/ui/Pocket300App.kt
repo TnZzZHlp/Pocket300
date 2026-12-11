@@ -17,6 +17,8 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import com.yamibo.pocket300.ui.icons.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Favorite
 import com.yamibo.pocket300.ui.icons.Forum
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +74,7 @@ import com.yamibo.pocket300.ui.screens.ForumIndexScreen
 import com.yamibo.pocket300.ui.screens.ForumScreen
 import com.yamibo.pocket300.ui.screens.ListScreen
 import com.yamibo.pocket300.ui.screens.LogScreen
+import com.yamibo.pocket300.ui.screens.NotificationsScreen
 import com.yamibo.pocket300.ui.screens.ProfileScreen
 import com.yamibo.pocket300.ui.screens.ReaderContent
 import com.yamibo.pocket300.ui.screens.ReaderContentSource
@@ -138,6 +141,7 @@ fun Pocket300App() {
 
     PocketTheme(colorTheme = colorTheme) {
         val navController = rememberNavController()
+        val noticeCounts by api.noticeCounts.collectAsState()
         var authStateVersion by rememberSaveable { mutableIntStateOf(0) }
         var homeScrollToTop by rememberSaveable { mutableIntStateOf(0) }
         var listScrollToTop by rememberSaveable { mutableIntStateOf(0) }
@@ -400,6 +404,7 @@ fun Pocket300App() {
             composable("profile") {
                 ProfileScreen(
                     scrollToTopTrigger = profileScrollToTop,
+                    unreadNotificationsCount = noticeCounts.unreadNotifications,
                     onAuthStateChanged = {
                         SharedUserProfileCache.clear()
                         SharedUserThreadsCache.clear()
@@ -407,6 +412,9 @@ fun Pocket300App() {
                     },
                     onDownloads = { navController.navigate("downloads") },
                     onHistory = { navController.navigate("history") },
+                    onNotifications = {
+                        navController.navigate("notifications") { launchSingleTop = true }
+                    },
                     onMyThreads = { session ->
                         navController.navigate(
                             "user-threads/${session.uid}?name=${Uri.encode(session.username)}" +
@@ -414,6 +422,24 @@ fun Pocket300App() {
                         )
                     },
                     onSettings = { navController.navigate("settings") },
+                )
+            }
+            composable("notifications") {
+                NotificationsScreen(
+                    onOpenTarget = { target ->
+                        openThread(
+                            threadId = target.threadId,
+                            route = "thread/${target.threadId}?postId=${target.postId ?: 0}",
+                        )
+                    },
+                    onAuthor = { author ->
+                        val uid = author.id ?: return@NotificationsScreen
+                        navController.navigate(
+                            "user-profile/$uid?name=${Uri.encode(author.name)}" +
+                                "&avatar=${Uri.encode(author.avatarUrl.orEmpty())}",
+                        )
+                    },
+                    onBack = navController::navigateUp,
                 )
             }
             composable("settings") {
@@ -720,7 +746,25 @@ fun Pocket300App() {
                                     }
                                 }
                             },
-                            icon = { Icon(tab.icon, contentDescription = null) },
+                            icon = {
+                                val unreadBadge = noticeCounts.unreadNotifications
+                                if (tab.route == "profile" && isAuthenticated && unreadBadge > 0) {
+                                    BadgedBox(
+                                        badge = {
+                                            Badge {
+                                                Text(
+                                                    if (unreadBadge > 99) "99+"
+                                                    else unreadBadge.toString(),
+                                                )
+                                            }
+                                        },
+                                    ) {
+                                        Icon(tab.icon, contentDescription = null)
+                                    }
+                                } else {
+                                    Icon(tab.icon, contentDescription = null)
+                                }
+                            },
                             label = { Text(stringResource(tab.label)) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.primary,
