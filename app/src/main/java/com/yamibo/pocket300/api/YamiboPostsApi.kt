@@ -52,6 +52,31 @@ data class ForumPostPermission(
     val reason: String? = null,
 )
 
+data class EditablePostForm(
+    val forumId: Int,
+    val threadId: Int,
+    val postId: Int,
+    val formHash: String,
+    val postTime: String,
+    val isOriginalPost: Boolean,
+    val subject: String,
+    val message: String,
+    val typeId: Int? = null,
+)
+
+data class EditPostInput(
+    val forumId: Int,
+    val threadId: Int,
+    val postId: Int,
+    val formHash: String,
+    val postTime: String,
+    val isOriginalPost: Boolean,
+    val subject: String,
+    val message: String,
+    val typeId: Int? = null,
+    val attachmentIds: List<Int> = emptyList(),
+)
+
 internal data class DiscuzQuoteMetadata(
     val repPid: String,
     val repPost: String,
@@ -374,6 +399,66 @@ class YamiboPostsApi(private val client: YamiboClient) {
         return result
     }
 
+    suspend fun getEditablePostForm(
+        forumId: Int,
+        threadId: Int,
+        postId: Int,
+        isOriginalPost: Boolean,
+    ): EditablePostForm {
+        require(forumId > 0) { "forumId must be a positive integer" }
+        require(threadId > 0) { "threadId must be a positive integer" }
+        require(postId > 0) { "postId must be a positive integer" }
+        val response = client.requestPage(
+            "/forum.php",
+            mapOf(
+                "mod" to "post",
+                "action" to "edit",
+                "fid" to forumId.toString(),
+                "tid" to threadId.toString(),
+                "pid" to postId.toString(),
+                "mobile" to "2",
+            ),
+        )
+        return parseEditablePostForm(
+            html = response.html,
+            responseUrl = response.url,
+            forumId = forumId,
+            threadId = threadId,
+            postId = postId,
+            isOriginalPost = isOriginalPost,
+        )
+    }
+
+    suspend fun editPost(input: EditPostInput) {
+        require(input.forumId > 0) { "forumId must be a positive integer" }
+        require(input.threadId > 0) { "threadId must be a positive integer" }
+        require(input.postId > 0) { "postId must be a positive integer" }
+        require(input.formHash.isNotBlank()) { "formHash must not be blank" }
+        val message = input.message.trim()
+        require(message.isNotEmpty()) { "message must not be blank" }
+        val subject = input.subject.trim()
+        if (input.isOriginalPost) {
+            require(subject.isNotEmpty()) { "subject must not be blank for original post" }
+        }
+
+        val response = client.requestPage(
+            path = "/forum.php",
+            parameters = mapOf(
+                "mod" to "post",
+                "action" to "edit",
+                "editsubmit" to "yes",
+                "fid" to input.forumId.toString(),
+                "tid" to input.threadId.toString(),
+                "pid" to input.postId.toString(),
+                "mobile" to "2",
+            ),
+            form = buildEditPostForm(input.copy(subject = subject, message = message)),
+        )
+        validateEditPostResponse(response.html, response.url, input.threadId)
+        invalidateThreadCache(input.threadId)
+        AppLogger.info(TAG) { "Edited post ${input.postId} in thread ${input.threadId}" }
+    }
+
     private suspend fun fetchQuoteMetadata(
         forumId: Int,
         threadId: Int,
@@ -676,6 +761,141 @@ internal fun parseCreateThreadResult(response: DiscuzResponse): YamiboCreateThre
 
 private val NEW_THREAD_SUCCESS_CODES = setOf("post_newthread_succeed", "do_success")
 private val NEW_THREAD_MOD_CODES = setOf("post_newthread_mod_succeed")
+
+internal fun parseEditablePostForm(
+    html: String,
+    responseUrl: String,
+    forumId: Int,
+    threadId: Int,
+    postId: Int,
+    isOriginalPost: Boolean,
+): EditablePostForm {
+    if (responseUrl.contains("mod=logging", ignoreCase = true) ||
+        html.contains("id=\"loginform\"", ignoreCase = true)
+    ) {
+        throw YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "请先登录百合会后再编辑帖子", "to_login")
+    }
+    val formBlock = discuzEditFormPattern.find(html)?.value ?: run {
+        val errorMessage = extractEditPageError(html) ?: "无法加载编辑表单，可能没有编辑权限"
+        throw YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, errorMessage)
+    }
+    var formHash = ""
+    var postTime = ""
+    var subject = ""
+    var inputTypeId: Int? = null
+    discuzInputTagPattern.findAll(formBlock).forEach { tagMatch ->
+        val attrs = parseHtmlAttributes(tagMatch.value)
+        when (attrs["name"]?.lowercase()) {
+            "formhash" -> if (formHash.isEmpty()) formHash = decodeSinglePassHtmlEntities(attrs["value"].orEmpty())
+            "posttime" -> if (postTime.isEmpty()) postTime = decodeSinglePassHtmlEntities(attrs["value"].orEmpty())
+            "subject" -> if (subject.isEmpty()) subject = decodeSinglePassHtmlEntities(attrs["value"].orEmpty())
+            "typeid" -> if (inputTypeId == null) inputTypeId = attrs["value"]?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+        }
+    }
+    val selectedTypeId = inputTypeId ?: extractSelectedTypeId(formBlock)
+    val messageRaw = discuzMessageTextareaPattern.find(formBlock)?.groupValues?.get(1)
+        ?: throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "编辑表单缺少正文内容")
+    if (formHash.isBlank()) {
+        throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "编辑表单缺少校验值")
+    }
+    return EditablePostForm(
+        forumId = forumId,
+        threadId = threadId,
+        postId = postId,
+        formHash = formHash,
+        postTime = postTime,
+        isOriginalPost = isOriginalPost,
+        subject = subject,
+        message = decodeSinglePassHtmlEntities(messageRaw),
+        typeId = selectedTypeId,
+    )
+}
+
+internal fun buildEditPostForm(input: EditPostInput): Map<String, String> = buildMap {
+    put("formhash", input.formHash)
+    if (input.postTime.isNotBlank()) put("posttime", input.postTime)
+    put("editsubmit", "true")
+    put("fid", input.forumId.toString())
+    put("tid", input.threadId.toString())
+    put("pid", input.postId.toString())
+    if (input.isOriginalPost) {
+        put("subject", input.subject)
+        input.typeId?.takeIf { it > 0 }?.let { put("typeid", it.toString()) }
+    }
+    put("message", input.message)
+    input.attachmentIds.filter { it > 0 }.distinct().forEach { aid -> put("attachnew[$aid][description]", "") }
+}
+
+internal fun validateEditPostResponse(html: String, responseUrl: String, threadId: Int) {
+    if (responseUrl.contains("mod=logging", ignoreCase = true) ||
+        html.contains("id=\"loginform\"", ignoreCase = true)
+    ) {
+        throw YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "登录状态已失效，请重新登录", "to_login")
+    }
+    val hasSuccessHint = html.contains("编辑成功") || html.contains("post_edit_succeed", ignoreCase = true)
+    if (hasSuccessHint) return
+
+    val errorText = extractEditPageError(html)
+    if (errorText != null) {
+        throw YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, errorText)
+    }
+    val isStillEditUrl = responseUrl.contains("mod=post", ignoreCase = true) &&
+        responseUrl.contains("action=edit", ignoreCase = true)
+    val redirectedToThread = !isStillEditUrl && (
+        Regex("""(?:[?&]tid=$threadId(?:\D|$)|[?&]ptid=$threadId(?:\D|$)|thread-$threadId-)""", RegexOption.IGNORE_CASE)
+            .containsMatchIn(responseUrl) &&
+            (responseUrl.contains("viewthread", ignoreCase = true) ||
+                responseUrl.contains("findpost", ignoreCase = true) ||
+                responseUrl.contains("thread-$threadId-", ignoreCase = true))
+        )
+    if (!redirectedToThread) {
+        throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "未收到编辑成功确认，请刷新检查")
+    }
+}
+
+private fun extractSelectedTypeId(formBlock: String): Int? {
+    val selectHtml = discuzTypeIdSelectPattern.find(formBlock)?.groupValues?.get(1) ?: return null
+    val selectedOption = discuzSelectedOptionPattern.find(selectHtml) ?: return null
+    return selectedOption.groupValues[1].ifEmpty { selectedOption.groupValues[2] }
+        .trim()
+        .toIntOrNull()
+        ?.takeIf { it > 0 }
+}
+
+private val discuzTypeIdSelectPattern = Regex(
+    """<select\b[^>]*\bname=["']typeid["'][^>]*>([\s\S]*?)</select>""",
+    RegexOption.IGNORE_CASE,
+)
+private val discuzSelectedOptionPattern = Regex(
+    """<option\b[^>]*\bselected\b[^>]*\bvalue=["'](\d+)["']|<option\b[^>]*\bvalue=["'](\d+)["'][^>]*\bselected\b""",
+    RegexOption.IGNORE_CASE,
+)
+
+private fun extractEditPageError(html: String): String? {
+    val raw = discuzEditErrorPattern.find(html)?.let { match ->
+        match.groupValues[1].ifEmpty { match.groupValues[2] }
+    } ?: return null
+    val cleaned = raw
+        .replace(Regex("<[^>]+>"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .let(::decodeSinglePassHtmlEntities)
+    if (cleaned.isBlank() || cleaned.contains("编辑成功")) return null
+    return cleaned
+}
+
+private val discuzEditFormPattern = Regex(
+    """<form\b[^>]*(?:id=["']postform["']|action=["'][^"']*action=edit[^"']*["'])[^>]*>[\s\S]*?</form>""",
+    RegexOption.IGNORE_CASE,
+)
+private val discuzMessageTextareaPattern = Regex(
+    """<textarea\b[^>]*\bname=["']message["'][^>]*>([\s\S]*?)</textarea>""",
+    RegexOption.IGNORE_CASE,
+)
+private val discuzEditErrorPattern = Regex(
+    """<div\b[^>]*class=["'][^"']*\balert_error\b[^"']*["'][^>]*>([\s\S]*?)</div>|<div\b[^>]*id=["']messagetext["'][^>]*>([\s\S]*?)</div>""",
+    RegexOption.IGNORE_CASE,
+)
 
 internal fun replyToThreadForm(
     formHash: String,
