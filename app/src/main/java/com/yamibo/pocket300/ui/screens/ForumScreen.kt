@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.ui.screens
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -32,6 +33,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import com.yamibo.pocket300.ui.icons.EditNote
 import com.yamibo.pocket300.ui.icons.ExpandMore
 import com.yamibo.pocket300.ui.icons.Forum
 import com.yamibo.pocket300.ui.icons.PushPin
@@ -39,17 +41,21 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,11 +68,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
+import com.yamibo.pocket300.api.CreateThreadInput
+import com.yamibo.pocket300.api.ForumPostPermission
 import com.yamibo.pocket300.api.GetForumThreadsInput
 import com.yamibo.pocket300.api.YamiboForumChild
 import com.yamibo.pocket300.api.YamiboForumThreadSort
@@ -82,6 +92,8 @@ import com.yamibo.pocket300.ui.components.AutoLoadNextPage
 import com.yamibo.pocket300.ui.components.ListFooter
 import com.yamibo.pocket300.ui.components.ThreadCard
 import com.yamibo.pocket300.ui.components.ThreadListLoadingSkeleton
+import com.yamibo.pocket300.ui.editor.VisualReplyDraft
+import com.yamibo.pocket300.ui.editor.VisualReplyEditor
 import com.yamibo.pocket300.ui.load
 import com.yamibo.pocket300.ui.theme.PocketMotion
 import kotlinx.coroutines.launch
@@ -129,7 +141,11 @@ internal fun ForumScreen(
     onForum: (Int) -> Unit,
     onSearch: (() -> Unit)?,
     onThread: (YamiboThread) -> Unit,
+    onNewThreadCreated: (Int) -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val isAuthenticated by api.auth.isAuthenticated.collectAsState()
     val cachedSnapshot = remember(forumId) { forumSnapshots[forumId] }
     var reload by remember { mutableStateOf(0) }
     var lastHandledAuthVersion by rememberSaveable(forumId) { mutableIntStateOf(authStateVersion) }
@@ -211,6 +227,23 @@ internal fun ForumScreen(
         refreshingThreads = false
     }
     val readyPage = (state as? LoadState.Ready)?.value?.page
+    var newThreadVisible by rememberSaveable(forumId) { mutableStateOf(false) }
+    var newThreadSubject by rememberSaveable(forumId) { mutableStateOf("") }
+    var newThreadTypeId by rememberSaveable(forumId) { mutableStateOf<Int?>(null) }
+    val newThreadDraft = rememberSaveable(forumId, saver = VisualReplyDraft.Saver) { VisualReplyDraft() }
+    var newThreadSubmitting by remember { mutableStateOf(false) }
+    var permissionReload by remember { mutableIntStateOf(0) }
+    var postPermissionState by remember(forumId, isAuthenticated) {
+        mutableStateOf<LoadState<ForumPostPermission>>(LoadState.Loading)
+    }
+
+    LaunchedEffect(newThreadVisible, forumId, isAuthenticated, permissionReload) {
+        if (newThreadVisible && isAuthenticated) {
+            postPermissionState = LoadState.Loading
+            postPermissionState = load { api.posts.checkNewThreadPermission(forumId) }
+        }
+    }
+
     ScreenScaffold(
         modifier = with(sharedTransitionScope) {
             Modifier.sharedBounds(
@@ -231,6 +264,15 @@ internal fun ForumScreen(
                 sort = it
                 pageNumber = 1
             })
+        },
+        floatingActionButton = {
+            if (isAuthenticated && readyPage != null && !newThreadVisible) {
+                ExtendedFloatingActionButton(
+                    onClick = { newThreadVisible = true },
+                    icon = { Icon(Icons.Rounded.EditNote, contentDescription = null) },
+                    text = { Text(stringResource(R.string.forum_new_thread_action)) },
+                )
+            }
         },
     ) { padding ->
         LoadContent(
@@ -417,6 +459,167 @@ internal fun ForumScreen(
                 }
             }
         }
+    }
+    if (isAuthenticated && newThreadVisible && readyPage != null) {
+        val threadTypes = readyPage.threadTypes
+        val perm = (postPermissionState as? LoadState.Ready)?.value
+        val canPost = perm?.canPost == true
+        val typeRequired = perm?.requireThreadType == true
+        val effectiveTypeId = newThreadTypeId?.takeIf { id -> threadTypes.any { it.id == id } }
+        val hasValidType = !typeRequired || effectiveTypeId != null
+        val canSubmitNewThread = canPost && newThreadSubject.trim().isNotEmpty() && hasValidType
+        VisualReplyEditor(
+            posts = api.posts,
+            threadId = 0,
+            forumId = forumId,
+            subject = readyPage.forum.name.ifBlank { stringResource(R.string.forum_new_thread_title) },
+            draft = newThreadDraft,
+            submitting = newThreadSubmitting,
+            threadClosed = !canPost,
+            submitEnabledExtra = canSubmitNewThread,
+            headerContent = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    when (val permState = postPermissionState) {
+                        LoadState.Loading -> {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        is LoadState.Failed -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = permState.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = { permissionReload++ }) {
+                                        Text(stringResource(R.string.action_retry))
+                                    }
+                                }
+                            }
+                        }
+                        is LoadState.Ready -> {
+                            if (!permState.value.canPost && !permState.value.reason.isNullOrBlank()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = permState.value.reason,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = newThreadSubject,
+                        onValueChange = { if (it.length <= 80) newThreadSubject = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(stringResource(R.string.forum_new_thread_subject_label)) },
+                        placeholder = { Text(stringResource(R.string.forum_new_thread_subject_hint)) },
+                        singleLine = true,
+                        enabled = !newThreadSubmitting && canPost,
+                    )
+                    if (threadTypes.isNotEmpty()) {
+                        Text(
+                            text = stringResource(
+                                if (typeRequired) R.string.forum_new_thread_type_required
+                                else R.string.forum_new_thread_type_optional,
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (typeRequired && !hasValidType) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(threadTypes, key = { it.id }) { type ->
+                                FilterChip(
+                                    selected = newThreadTypeId == type.id,
+                                    onClick = {
+                                        newThreadTypeId = if (newThreadTypeId == type.id && !typeRequired) null else type.id
+                                    },
+                                    enabled = !newThreadSubmitting && canPost,
+                                    label = { Text(type.name) },
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            onDismiss = { newThreadVisible = false },
+            onSubmit = { text, attachmentIds ->
+                val subject = newThreadSubject.trim()
+                val message = text.trim()
+                if (!newThreadSubmitting && canSubmitNewThread && subject.isNotEmpty() && message.isNotEmpty()) {
+                    newThreadSubmitting = true
+                    coroutineScope.launch {
+                        val result = load {
+                            api.posts.createThread(
+                                CreateThreadInput(
+                                    forumId = forumId,
+                                    subject = subject,
+                                    message = message,
+                                    typeId = effectiveTypeId,
+                                    attachmentIds = attachmentIds,
+                                ),
+                            )
+                        }
+                        when (result) {
+                            is LoadState.Ready -> {
+                                newThreadSubject = ""
+                                newThreadTypeId = null
+                                newThreadDraft.clear()
+                                newThreadVisible = false
+                                forumSnapshots.remove(forumId)
+                                pageNumber = 1
+                                reload++
+                                Toast.makeText(
+                                    context,
+                                    resources.getString(
+                                        if (result.value.pendingModeration) {
+                                            R.string.forum_new_thread_pending_moderation
+                                        } else {
+                                            R.string.forum_new_thread_submitted
+                                        },
+                                    ),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                val createdTid = result.value.threadId
+                                if (createdTid != null && !result.value.pendingModeration) {
+                                    onNewThreadCreated(createdTid)
+                                }
+                            }
+                            is LoadState.Failed -> {
+                                Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                            }
+                            LoadState.Loading -> Unit
+                        }
+                        newThreadSubmitting = false
+                    }
+                }
+            },
+        )
     }
 }
 

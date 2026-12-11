@@ -98,6 +98,8 @@ internal fun VisualReplyEditor(
     threadClosed: Boolean,
     quoteBanner: String? = null,
     onClearQuote: (() -> Unit)? = null,
+    submitEnabledExtra: Boolean = true,
+    headerContent: (@Composable () -> Unit)? = null,
     onDismiss: () -> Unit,
     onSubmit: (String, List<Int>) -> Unit,
 ) {
@@ -218,7 +220,7 @@ internal fun VisualReplyEditor(
                 sourceMode = sourceMode,
                 canClose = !busy,
                 canToggle = !busy && editable,
-                canSubmit = !busy && editable && hasDraftContent && (sourceMode || page.ready),
+                canSubmit = !busy && editable && hasDraftContent && submitEnabledExtra && (sourceMode || page.ready),
                 submitting = submitting,
                 onClose = ::dismiss,
                 onToggle = {
@@ -238,6 +240,9 @@ internal fun VisualReplyEditor(
                     }
                 },
             )
+            if (headerContent != null) {
+                headerContent()
+            }
             if (!quoteBanner.isNullOrBlank()) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
