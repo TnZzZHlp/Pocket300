@@ -869,4 +869,12 @@
     <string name="reader_save_image_success">图片已保存到相册</string>
     <string name="reader_save_image_failed">保存图片失败：%1$s</string>
     <string name="reader_save_image_permission_denied">未授予存储权限，无法保存图片</string>
+    <string name="thread_attachment_downloading">正在下载 %1$s…</string>
+    <string name="thread_attachment_downloaded">已保存到下载目录：%1$s</string>
+    <string name="thread_attachment_download_failed">下载附件失败：%1$s</string>
+    <string name="thread_attachment_downloads_count">%1$d 次下载</string>
+    <string name="post_spoiler_default_title">折叠内容（点击展开）</string>
+    <string name="post_spoiler_expand">展开折叠内容</string>
+    <string name="post_spoiler_collapse">收起折叠内容</string>
+    <string name="post_locked_reply_action">去回复</string>
 </resources>

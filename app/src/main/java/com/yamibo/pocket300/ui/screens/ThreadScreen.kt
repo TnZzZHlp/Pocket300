@@ -1,6 +1,14 @@
 package com.yamibo.pocket300.ui.screens
 
+import androidx.compose.foundation.clickable
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.fadeIn
@@ -46,6 +54,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import com.yamibo.pocket300.data.AttachmentDownloader
 import com.yamibo.pocket300.data.EditorDraftStore
 import com.yamibo.pocket300.data.PersistedReplyDraft
 import com.yamibo.pocket300.ui.icons.EditNote
@@ -123,6 +132,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -176,6 +186,7 @@ import com.yamibo.pocket300.ui.THREAD_READ_ENGAGEMENT_SCROLL_DP
 import com.yamibo.pocket300.ui.hasThreadScrollEngagement
 import com.yamibo.pocket300.ui.resolveResumePromptFloor
 import com.yamibo.pocket300.ui.PostHtml
+import com.yamibo.pocket300.ui.PostRichContent
 import com.yamibo.pocket300.ui.PostLinkTarget
 import com.yamibo.pocket300.ui.ReaderMode
 import com.yamibo.pocket300.ui.ReaderContentWidth
@@ -2851,7 +2862,7 @@ private fun PostCard(
                         )
                     }
                 }
-                PostHtml(
+                PostRichContent(
                     html = post.html,
                     threadId = post.threadId,
                     attachmentUrls = imageAttachmentUrls,
@@ -2860,29 +2871,149 @@ private fun PostCard(
                     localImageUrls = localImageUrls,
                     allowRemoteImages = allowRemoteImages,
                     onImageClick = onImageClick,
+                    onUnlockReply = if (replyEnabled) onQuoteReply else null,
                 )
                 if (otherAttachments.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    val context = LocalContext.current
+                    val resources = LocalResources.current
+                    val attachScope = rememberCoroutineScope()
+                    var downloadingUrl by remember { mutableStateOf<String?>(null) }
+                    var pendingAttachmentAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+                    val storagePermissionLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.RequestPermission(),
+                    ) { granted ->
+                        val action = pendingAttachmentAction
+                        pendingAttachmentAction = null
+                        if (granted) {
+                            action?.invoke()
+                        } else {
+                            Toast.makeText(
+                                context,
+                                resources.getString(R.string.reader_save_image_permission_denied),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         otherAttachments.forEachIndexed { index, attachment ->
-                            AssistChip(
-                                onClick = { openLink(attachment.url) },
-                                leadingIcon = {
+                            val displayName = attachment.filename.ifBlank {
+                                stringResource(R.string.thread_attachment_item, index + 1)
+                            }
+                            val metaParts = buildList {
+                                if (attachment.sizeText.isNotBlank()) add(attachment.sizeText)
+                                if (attachment.downloads > 0) {
+                                    add(stringResource(R.string.thread_attachment_downloads_count, attachment.downloads))
+                                }
+                            }
+                            val isThisDownloading = downloadingUrl == attachment.url
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = allowRemoteImages && downloadingUrl == null) {
+                                            val performDownload: () -> Unit = {
+                                                if (downloadingUrl == null) {
+                                                    downloadingUrl = attachment.url
+                                                    Toast.makeText(
+                                                        context,
+                                                        resources.getString(
+                                                            R.string.thread_attachment_downloading,
+                                                            displayName,
+                                                        ),
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                    attachScope.launch {
+                                                        try {
+                                                            val saved = AttachmentDownloader.downloadToDownloads(
+                                                                context = context,
+                                                                url = attachment.url,
+                                                                filename = displayName,
+                                                                threadId = post.threadId,
+                                                            )
+                                                            Toast.makeText(
+                                                                context,
+                                                                resources.getString(
+                                                                    R.string.thread_attachment_downloaded,
+                                                                    saved.displayName,
+                                                                ),
+                                                                Toast.LENGTH_SHORT,
+                                                            ).show()
+                                                        } catch (error: CancellationException) {
+                                                            throw error
+                                                        } catch (error: Exception) {
+                                                            Toast.makeText(
+                                                                context,
+                                                                resources.getString(
+                                                                    R.string.thread_attachment_download_failed,
+                                                                    error.message ?: error::class.java.simpleName,
+                                                                ),
+                                                                Toast.LENGTH_LONG,
+                                                            ).show()
+                                                        } finally {
+                                                            downloadingUrl = null
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                                                ContextCompat.checkSelfPermission(
+                                                    context,
+                                                    Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                                                ) != PackageManager.PERMISSION_GRANTED
+                                            ) {
+                                                pendingAttachmentAction = performDownload
+                                                storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                                            } else {
+                                                performDownload()
+                                            }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    if (isThisDownloading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Rounded.AttachFile,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = displayName,
+                                            style = typography.action,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (metaParts.isNotEmpty()) {
+                                            Text(
+                                                text = metaParts.joinToString(" · "),
+                                                style = typography.supporting,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
                                     Icon(
-                                        Icons.Rounded.AttachFile,
+                                        Icons.Rounded.Download,
                                         contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
                                     )
-                                },
-                                label = {
-                                    Text(
-                                        stringResource(R.string.thread_attachment_item, index + 1),
-                                        style = typography.action,
-                                    )
-                                },
-                            )
+                                }
+                            }
                         }
                     }
                 }

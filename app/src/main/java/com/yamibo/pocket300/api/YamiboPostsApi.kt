@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.api
 
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 
 import com.yamibo.pocket300.logging.AppLogger
@@ -112,6 +113,9 @@ data class YamiboPostComment(
 data class YamiboPostAttachment(
     val isImage: Boolean,
     val url: String,
+    val filename: String = "",
+    val sizeText: String = "",
+    val downloads: Int = 0,
 )
 
 data class YamiboPostRating(
@@ -1758,15 +1762,31 @@ private fun parsePostAttachments(raw: Any?): List<YamiboPostAttachment> {
             attachment.isNotEmpty() -> "/data/attachment/forum/${attachment.trimStart('/')}"
             else -> "$YAMIBO_ORIGIN/forum.php?mod=attachment&aid=$id"
         }
-        value.postString("filename", attachment.substringAfterLast('/'))
+        val filename = value.postString("filename", attachment.substringAfterLast('/')).trim()
+        val sizeText = value.postString("attachsize", "").trim().ifEmpty {
+            val rawBytes = value.opt("filesize")?.toString()?.trim()?.toLongOrNull()
+            if (rawBytes != null && rawBytes > 0L) formatAttachmentSizeBytes(rawBytes) else ""
+        }
+        val downloads = value.opt("downloads")?.toString()?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: 0
         YamiboPostAttachment(
             isImage = attachmentIsImage(value.opt("isimage"), attachment, baseUrl),
             url = normalizePostUrl(directUrl) ?: invalidResponse("百合会返回了无效的附件地址"),
+            filename = filename,
+            sizeText = sizeText,
+            downloads = downloads,
         )
     }
 }
 
 private val postImageExtensions = setOf("avif", "bmp", "gif", "jpeg", "jpg", "png", "webp")
+
+private fun formatAttachmentSizeBytes(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+    val mb = kb / 1024.0
+    return String.format(Locale.US, "%.1f MB", mb)
+}
 
 private fun attachmentIsImage(raw: Any?, vararg paths: String): Boolean {
     val declared = when (raw) {
