@@ -14,6 +14,7 @@ class YamiboApi(client: YamiboClient = YamiboClient()) {
     val forums = YamiboForumsApi(client)
     val notifications = YamiboNotificationsApi(client)
     val posts = YamiboPostsApi(client)
+    val privateMessages = YamiboPrivateMessagesApi(client, auth)
     val search = YamiboSearchApi(client)
     val threads = YamiboThreadsApi(client)
 }

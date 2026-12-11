@@ -25,12 +25,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -414,9 +416,18 @@ internal fun UserProfileScreen(
     offlineOnly: Boolean = false,
     onBack: () -> Unit,
     onThread: (YamiboUserThread) -> Unit,
+    onSendMessage: ((YamiboPostAuthor) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val isAuthenticated by api.auth.isAuthenticated.collectAsState()
+    var currentSessionUid by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(isAuthenticated) {
+        currentSessionUid = if (isAuthenticated) {
+            runCatching { api.auth.getCurrentSession()?.uid }.getOrNull()
+        } else {
+            null
+        }
+    }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     var reload by remember(uid, isAuthenticated) { mutableIntStateOf(0) }
@@ -558,6 +569,14 @@ internal fun UserProfileScreen(
         isRefreshing = !offlineOnly && isRefreshing,
         onTopBarDoubleClick = { coroutineScope.launch { listState.animateScrollToItem(0) } },
         actions = {
+            if (isAuthenticated && !offlineOnly && onSendMessage != null && currentSessionUid != uid) {
+                IconButton(onClick = { onSendMessage(displayAuthor) }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Email,
+                        contentDescription = stringResource(R.string.user_profile_send_pm),
+                    )
+                }
+            }
             ThreadExternalLinkMenuButton(url = profileWebUrl)
         },
     ) { padding ->

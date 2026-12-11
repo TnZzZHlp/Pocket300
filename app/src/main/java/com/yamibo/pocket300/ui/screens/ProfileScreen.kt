@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Notifications
 import com.yamibo.pocket300.ui.icons.Logout
 import com.yamibo.pocket300.ui.icons.CalendarMonth
@@ -267,10 +268,12 @@ private val ProfileScreenCache = ProfileCacheStore()
 internal fun ProfileScreen(
     scrollToTopTrigger: Int = 0,
     unreadNotificationsCount: Int = 0,
+    unreadPmCount: Int = 0,
     onAuthStateChanged: () -> Unit,
     onDownloads: () -> Unit,
     onHistory: () -> Unit,
     onNotifications: () -> Unit = {},
+    onPrivateMessages: () -> Unit = {},
     onMyThreads: (YamiboSession) -> Unit = {},
     onMyReplies: (YamiboSession) -> Unit = {},
     onSettings: () -> Unit,
@@ -364,11 +367,13 @@ internal fun ProfileScreen(
                     downloadCount = downloadCount,
                     historyCount = historyCount,
                     unreadNotificationsCount = unreadNotificationsCount,
+                    unreadPmCount = unreadPmCount,
                     refreshToken = summaryRefreshToken,
                     onRefreshFinished = { isRefreshing = false },
                     onDownloads = onDownloads,
                     onHistory = onHistory,
                     onNotifications = onNotifications,
+                    onPrivateMessages = onPrivateMessages,
                     onMyThreads = { onMyThreads(current.value) },
                     onMyReplies = { onMyReplies(current.value) },
                     onLoggedOut = {
@@ -659,11 +664,13 @@ private fun ProfileSummary(
     downloadCount: Int,
     historyCount: Int,
     unreadNotificationsCount: Int,
+    unreadPmCount: Int,
     refreshToken: Int,
     onRefreshFinished: () -> Unit,
     onDownloads: () -> Unit,
     onHistory: () -> Unit,
     onNotifications: () -> Unit,
+    onPrivateMessages: () -> Unit,
     onMyThreads: () -> Unit,
     onMyReplies: () -> Unit,
     onLoggedOut: () -> Unit,
@@ -897,6 +904,17 @@ private fun ProfileSummary(
                         description = R.string.profile_notifications_description,
                         count = unreadNotificationsCount,
                         onClick = onNotifications,
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+                    ProfileLocalLibraryRow(
+                        icon = Icons.Rounded.Email,
+                        title = R.string.pm_title,
+                        description = R.string.profile_pm_description,
+                        count = unreadPmCount,
+                        onClick = onPrivateMessages,
                     )
                     HorizontalDivider(
                         modifier = Modifier.padding(horizontal = 16.dp),
