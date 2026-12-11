@@ -43,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -72,6 +73,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.GetThreadPostsInput
 import com.yamibo.pocket300.api.YamiboPost
@@ -91,10 +95,15 @@ import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.PostLinkTarget
+import com.yamibo.pocket300.ui.READER_READ_ENGAGEMENT_DWELL_MS
+import com.yamibo.pocket300.ui.READER_READ_ENGAGEMENT_SCROLL_DP
 import com.yamibo.pocket300.ui.ReaderMode
 import com.yamibo.pocket300.ui.ReaderPreferences
 import com.yamibo.pocket300.ui.ReaderPreferencesStore
+import com.yamibo.pocket300.ui.ReadingEngagementState
 import com.yamibo.pocket300.ui.ThreadExternalLinkMenuButton
+import com.yamibo.pocket300.ui.hasReaderImagePageEngagement
+import com.yamibo.pocket300.ui.hasReaderScrollEngagement
 import com.yamibo.pocket300.ui.threadWebUrl
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.load
@@ -115,6 +124,7 @@ import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -229,6 +239,14 @@ internal fun ReaderScreen(
     var deleteDownloadVisible by remember(currentThreadId) { mutableStateOf(false) }
     var autoDeleteAttempted by remember(currentThreadId) { mutableStateOf(false) }
     var imageReadingCompleted by remember(currentThreadId, resolvedPostId) { mutableStateOf(false) }
+    var engagementState by remember(currentThreadId) { mutableStateOf(ReadingEngagementState()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsState()
+    val isForeground = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    val density = LocalDensity.current
+    val readerScrollThresholdPx = remember(density) {
+        with(density) { READER_READ_ENGAGEMENT_SCROLL_DP.dp.roundToPx() }
+    }
     var readerMode by rememberSaveable(threadId, postId, bookshelfListId, initialMode) {
         mutableStateOf(openingContent?.initialMode ?: initialMode ?: preferencesStore.loadMode())
     }
@@ -386,11 +404,38 @@ internal fun ReaderScreen(
         )
         if (reconciled != state) state = reconciled
     }
-    LaunchedEffect(currentThreadId, readyContent?.post?.id) {
+    LaunchedEffect(lifecycleOwner, currentThreadId, readyContent != null, engagementState.engaged) {
+        if (readyContent == null || engagementState.engaged) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            delay(READER_READ_ENGAGEMENT_DWELL_MS)
+            engagementState = engagementState.onDwellElapsed()
+        }
+    }
+    LaunchedEffect(
+        currentThreadId,
+        readyContent?.post?.id,
+        isForeground,
+        engagementState.engaged,
+        engagementState.allowProgressDowngrade,
+        engagementState.writeEpoch,
+    ) {
         val current = readyContent ?: return@LaunchedEffect
+        val expectedEpoch = engagementState.writeEpoch
+        val existingFloor = historyDatabase.entries.value[currentThreadId]?.lastReadFloor
+        if (
+            !engagementState.canCommitFloor(
+                floor = current.post.number,
+                expectedEpoch = expectedEpoch,
+                isForeground = isForeground,
+                existingLastReadFloor = existingFloor,
+            )
+        ) {
+            return@LaunchedEffect
+        }
         withContext(Dispatchers.IO) {
             historyDatabase.record(current.thread, current.post.number)
         }
+        engagementState = engagementState.markCommitted(current.post.number)
     }
     val attachments = readyContent?.post?.attachments
     val readerAttachmentUrls = remember(attachments) {
@@ -472,6 +517,7 @@ internal fun ReaderScreen(
     fun openFloor(post: YamiboPost, page: YamiboThreadPostsPage?) {
         val current = readyContent ?: return
         if (post.id == resolvedPostId) return
+        engagementState = engagementState.onExplicitInteraction()
         if (page != null) {
             cachedPage = page
             lastHandledReload = reload
@@ -566,16 +612,36 @@ internal fun ReaderScreen(
         )
     } else null
     val effectiveImageMode = readerMode == ReaderMode.IMAGES && readerImages.isNotEmpty()
-    var controlsBottomHeightPx by remember { mutableIntStateOf(0) }
-    val imageIndex = if (readerImages.isEmpty()) 0 else {
-        selectedImageIndex?.coerceIn(0, readerImages.lastIndex) ?: run {
-            val clickedUrl = openingContent?.initialImageUrl.takeIf {
-                currentThreadId == threadId && requestedPostId == postId
-            }
-            remember(readerImages, clickedUrl, localImageUrls, allowRemoteImages, savedImageIndex) {
-                resolveInitialReaderImageIndex(readerImages, clickedUrl, localImageUrls, allowRemoteImages, savedImageIndex)
+    LaunchedEffect(
+        scrollState,
+        currentThreadId,
+        resolvedPostId,
+        effectiveImageMode,
+        readyContent != null,
+        engagementState.engaged,
+        readerScrollThresholdPx,
+    ) {
+        if (effectiveImageMode || readyContent == null || engagementState.engaged) return@LaunchedEffect
+        var scrollBaseline: Int? = null
+        snapshotFlow { scrollState.isScrollInProgress to scrollState.value }.collect { (scrolling, offset) ->
+            if (!scrolling) return@collect
+            val baseline = scrollBaseline ?: offset.also { scrollBaseline = it }
+            if (hasReaderScrollEngagement(baseline, offset, readerScrollThresholdPx)) {
+                engagementState = engagementState.onUserScrollEngaged()
             }
         }
+    }
+    var controlsBottomHeightPx by remember { mutableIntStateOf(0) }
+    val initialImageIndex = if (readerImages.isEmpty()) 0 else {
+        val clickedUrl = openingContent?.initialImageUrl.takeIf {
+            currentThreadId == threadId && requestedPostId == postId
+        }
+        remember(readerImages, clickedUrl, localImageUrls, allowRemoteImages, savedImageIndex) {
+            resolveInitialReaderImageIndex(readerImages, clickedUrl, localImageUrls, allowRemoteImages, savedImageIndex)
+        }
+    }
+    val imageIndex = if (readerImages.isEmpty()) 0 else {
+        selectedImageIndex?.coerceIn(0, readerImages.lastIndex) ?: initialImageIndex
     }
     val updatePreferences: (ReaderPreferences) -> Unit = {
         preferences = it
@@ -721,6 +787,9 @@ internal fun ReaderScreen(
                                 controlsVisible = controlsVisible,
                                 onCurrentPageChange = {
                                     selectedImageIndex = it
+                                    if (hasReaderImagePageEngagement(initialImageIndex, it)) {
+                                        engagementState = engagementState.onExplicitInteraction()
+                                    }
                                     progressStore.saveImage(currentThreadId, content.post.id, it)
                                 },
                                 onToggleControls = { controlsVisible = !controlsVisible },
@@ -754,6 +823,7 @@ internal fun ReaderScreen(
                                 },
                                 onImageClick = if (readerImages.isNotEmpty()) {
                                     { clickedUrl ->
+                                        engagementState = engagementState.onExplicitInteraction()
                                         selectedImageIndex = resolveInitialReaderImageIndex(
                                             readerImages = readerImages,
                                             clickedUrl = clickedUrl,
@@ -1033,6 +1103,9 @@ internal fun ReaderScreen(
                                     preferences = imagePreferences,
                                     onCurrentPageChange = { page ->
                                         selectedImageIndex = page
+                                        if (hasReaderImagePageEngagement(initialImageIndex, page)) {
+                                            engagementState = engagementState.onExplicitInteraction()
+                                        }
                                         imagePageRequest = ImageReaderPageRequest(page)
                                     },
                                     onOpenSettings = { imageSettingsVisible = true },
@@ -1041,7 +1114,13 @@ internal fun ReaderScreen(
                                     },
                                 )
                             } else {
-                                ReaderTextProgressSlider(scrollState, Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                                ReaderTextProgressSlider(
+                                    scroll = scrollState,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                    onScrub = {
+                                        engagementState = engagementState.onExplicitInteraction()
+                                    },
+                                )
                             }
                             ReaderFloorBar(
                                 switchingFloor = switchingFloor,

@@ -2,12 +2,120 @@ package com.yamibo.pocket300.ui
 
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.yamibo.pocket300.data.ReadingHistoryEntry
+import kotlin.math.abs
 
 internal val LocalReadingHistory = staticCompositionLocalOf<Map<Int, ReadingHistoryEntry>> {
     emptyMap()
 }
 
 internal const val RESUME_PROMPT_MIN_FLOOR = 4
+internal const val THREAD_READ_ENGAGEMENT_DWELL_MS = 4_000L
+internal const val READER_READ_ENGAGEMENT_DWELL_MS = 3_000L
+internal const val THREAD_READ_ENGAGEMENT_SCROLL_DP = 480
+internal const val THREAD_READ_ENGAGEMENT_MIN_ITEM_DELTA = 2
+internal const val READER_READ_ENGAGEMENT_SCROLL_DP = 300
+internal const val READING_HISTORY_RECORD_DEBOUNCE_MS = 500L
+
+internal data class ListScrollPosition(
+    val firstVisibleItemIndex: Int,
+    val firstVisibleItemScrollOffset: Int,
+)
+
+internal data class ReadingEngagementState(
+    val trackingEnabled: Boolean = true,
+    val engaged: Boolean = false,
+    val allowProgressDowngrade: Boolean = false,
+    val lastCommittedFloor: Int? = null,
+    val writeEpoch: Int = 0,
+) {
+    fun onDwellElapsed(): ReadingEngagementState {
+        if (!trackingEnabled || engaged) return this
+        return copy(engaged = true)
+    }
+
+    fun onExplicitInteraction(): ReadingEngagementState {
+        if (!trackingEnabled) return this
+        return copy(engaged = true, allowProgressDowngrade = true)
+    }
+
+    fun onUserScrollEngaged(): ReadingEngagementState {
+        if (!trackingEnabled) return this
+        return copy(engaged = true, allowProgressDowngrade = true)
+    }
+
+    fun onManualMarkUnread(): ReadingEngagementState = copy(
+        trackingEnabled = false,
+        engaged = false,
+        allowProgressDowngrade = false,
+        lastCommittedFloor = null,
+        writeEpoch = writeEpoch + 1,
+    )
+
+    fun onManualMarkRead(floor: Int): ReadingEngagementState = copy(
+        trackingEnabled = true,
+        engaged = true,
+        allowProgressDowngrade = true,
+        lastCommittedFloor = floor.coerceAtLeast(1),
+        writeEpoch = writeEpoch + 1,
+    )
+
+    fun canCommitFloor(
+        floor: Int,
+        expectedEpoch: Int,
+        isForeground: Boolean,
+        existingLastReadFloor: Int? = null,
+        restoredFloor: Boolean = true,
+        resumePromptActive: Boolean = false,
+    ): Boolean {
+        val normalizedFloor = floor.coerceAtLeast(1)
+        val wouldDowngrade = existingLastReadFloor != null &&
+            normalizedFloor < existingLastReadFloor &&
+            !allowProgressDowngrade
+        return trackingEnabled &&
+            engaged &&
+            !wouldDowngrade &&
+            isForeground &&
+            restoredFloor &&
+            !resumePromptActive &&
+            expectedEpoch == writeEpoch &&
+            lastCommittedFloor != normalizedFloor
+    }
+
+    fun markCommitted(floor: Int): ReadingEngagementState = copy(
+        lastCommittedFloor = floor.coerceAtLeast(1),
+    )
+}
+
+internal fun hasThreadScrollEngagement(
+    baseline: ListScrollPosition,
+    current: ListScrollPosition,
+    thresholdPx: Int,
+    minItemDelta: Int = THREAD_READ_ENGAGEMENT_MIN_ITEM_DELTA,
+): Boolean {
+    val safeThreshold = thresholdPx.coerceAtLeast(1)
+    if (abs(current.firstVisibleItemIndex - baseline.firstVisibleItemIndex) >= minItemDelta.coerceAtLeast(1)) {
+        return true
+    }
+    return when {
+        current.firstVisibleItemIndex == baseline.firstVisibleItemIndex ->
+            abs(current.firstVisibleItemScrollOffset - baseline.firstVisibleItemScrollOffset) >= safeThreshold
+        current.firstVisibleItemIndex > baseline.firstVisibleItemIndex ->
+            current.firstVisibleItemScrollOffset >= safeThreshold
+        else ->
+            baseline.firstVisibleItemScrollOffset >= safeThreshold
+    }
+}
+
+internal fun hasReaderScrollEngagement(
+    baselineOffsetPx: Int,
+    currentOffsetPx: Int,
+    thresholdPx: Int,
+): Boolean = abs(currentOffsetPx - baselineOffsetPx) >= thresholdPx.coerceAtLeast(1)
+
+internal fun hasReaderImagePageEngagement(
+    initialPage: Int,
+    currentPage: Int,
+): Boolean = currentPage >= 0 && currentPage != initialPage
 
 internal fun lastReadFloor(
     threadId: Int,
