@@ -2,7 +2,29 @@ package com.yamibo.pocket300.api
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
 import kotlin.math.ceil
+
+data class GetUserThreadsInput(
+    val uid: Int,
+    val page: Int = 1,
+)
+
+data class YamiboUserThread(
+    val id: Int,
+    val subject: String,
+    val forumName: String?,
+    val createdAtText: String,
+    val replyCount: Int?,
+    val viewCount: Int?,
+    val webUrl: String,
+)
+
+data class YamiboUserThreadsPage(
+    val uid: Int,
+    val threads: List<YamiboUserThread>,
+    val pagination: YamiboForumPagination,
+)
 
 data class GetForumThreadsInput(
     val forumId: Int,
@@ -65,6 +87,25 @@ class YamiboThreadsApi(private val client: YamiboClient) {
             hasUnknownTotal = input.typeId != null ||
                 input.sort != YamiboForumThreadSort.LATEST_REPLY,
         )
+    }
+
+    suspend fun getUserThreads(input: GetUserThreadsInput): YamiboUserThreadsPage {
+        require(input.uid > 0) { "uid must be a positive integer" }
+        require(input.page > 0) { "page must be a positive integer" }
+        val response = client.requestPage(
+            "/home.php",
+            mapOf(
+                "do" to "thread",
+                "from" to "space",
+                "mobile" to "2",
+                "mod" to "space",
+                "page" to input.page.toString(),
+                "type" to "thread",
+                "uid" to input.uid.toString(),
+                "view" to "me",
+            ),
+        )
+        return parseUserThreadsPage(response.html, response.url, input.uid, input.page)
     }
 }
 
@@ -198,3 +239,226 @@ private fun optionalPositive(raw: Any?, field: String): Int? {
 
 private fun JSONArray.strictObjects(error: String): List<JSONObject> =
     (0 until length()).map { opt(it) as? JSONObject ?: invalidResponse(error) }
+
+internal fun parseUserThreadsPage(
+    html: String,
+    responseUrl: String,
+    uid: Int,
+    page: Int,
+): YamiboUserThreadsPage {
+    if (isUserThreadsLoginPage(html, responseUrl)) {
+        throw YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "请先登录百合会", "not_authenticated")
+    }
+    parseUserThreadsPageError(html)?.let { throw it }
+    if (!matchesUserThreadsIdentity(html, responseUrl, uid)) {
+        throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "无法解析该用户的主题列表")
+    }
+
+    val seenIds = mutableSetOf<Int>()
+    val threads = mutableListOf<YamiboUserThread>()
+    val containerBlocks = extractUserThreadItemBlocks(html)
+    for (block in containerBlocks) {
+        val parsed = parseUserThreadItemBlock(block) ?: continue
+        if (seenIds.add(parsed.id)) {
+            threads += parsed
+        }
+    }
+
+    val hasNextPage = threads.isNotEmpty() && hasUserThreadsNextPage(html, page)
+    return YamiboUserThreadsPage(
+        uid = uid,
+        threads = threads,
+        pagination = YamiboForumPagination(hasNextPage = hasNextPage, page = page),
+    )
+}
+
+private fun matchesUserThreadsIdentity(html: String, responseUrl: String, uid: Int): Boolean {
+    val urlUid = extractUserThreadsUid(responseUrl)
+    if (urlUid != null && urlUid != uid) return false
+    val isSpaceThreadUrl = runCatching {
+        val uri = URI(responseUrl)
+        val path = uri.path.orEmpty()
+        val query = uri.rawQuery.orEmpty()
+        (path.endsWith("/home.php") && ("do=thread" in query || "mod=space" in query)) ||
+            "space-uid-$uid" in path
+    }.getOrDefault(false)
+    val hasThreadContainer = USER_THREAD_CONTAINER_PATTERN.containsMatchIn(html)
+    if (urlUid == uid && (isSpaceThreadUrl || hasThreadContainer)) return true
+    return hasThreadContainer && Regex("""\buid=$uid(?:\D|$)|\bspace-uid-$uid\.html""", RegexOption.IGNORE_CASE)
+        .containsMatchIn(html)
+}
+
+private fun isUserThreadsLoginPage(html: String, responseUrl: String): Boolean {
+    val uriMatch = runCatching {
+        val uri = URI(responseUrl)
+        uri.path.endsWith("/member.php") && uri.query.orEmpty().split('&').any { it == "mod=logging" }
+    }.getOrDefault(false)
+    return uriMatch ||
+        Regex("""\bpg_logging\b""", RegexOption.IGNORE_CASE).containsMatchIn(html) ||
+        Regex("""<form\b[^>]*\bid=["']loginform["']""", RegexOption.IGNORE_CASE).containsMatchIn(html)
+}
+
+private fun parseUserThreadsPageError(html: String): YamiboApiException? {
+    val messageBlock = Regex(
+        """<div\b[^>]*id=["']messagetext["'][^>]*>([\s\S]*?)</div>|<div\b[^>]*class=["'][^"']*\balert_error\b[^"']*["'][^>]*>([\s\S]*?)</div>""",
+        RegexOption.IGNORE_CASE,
+    ).find(html)?.let { match ->
+        cleanUserThreadHtmlText(match.groupValues[1].ifEmpty { match.groupValues[2] })
+    }?.takeIf(String::isNotEmpty) ?: return null
+    return when {
+        "登录" in messageBlock ->
+            YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "请先登录百合会", "not_authenticated")
+        "不存在" in messageBlock ->
+            YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "该用户不存在", "space_does_not_exist")
+        "权限" in messageBlock || "隐私" in messageBlock ->
+            YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "暂无权限查看该用户的主题", "nopermission")
+        else ->
+            YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, messageBlock)
+    }
+}
+
+private fun extractUserThreadsUid(responseUrl: String): Int? {
+    val uri = runCatching { URI(responseUrl) }.getOrNull() ?: return null
+    val queryUid = uri.rawQuery.orEmpty()
+        .split('&')
+        .firstNotNullOfOrNull { pair ->
+            val parts = pair.split('=', limit = 2)
+            if (parts.size == 2 && parts[0].equals("uid", ignoreCase = true)) parts[1].toIntOrNull() else null
+        }
+    if (queryUid != null) return queryUid
+    return Regex("""(?:^|/)space-uid-(\d+)\.html""", RegexOption.IGNORE_CASE)
+        .find(uri.path.orEmpty())
+        ?.groupValues
+        ?.get(1)
+        ?.toIntOrNull()
+}
+
+private fun extractUserThreadItemBlocks(html: String): List<String> {
+    val scopedHtml = USER_THREAD_LIST_SECTION_PATTERN.find(html)?.value ?: html
+    val listItems = USER_THREAD_LI_PATTERN.findAll(scopedHtml).map { it.groupValues[1] }.toList()
+    if (listItems.any { USER_THREAD_LINK_PATTERN.containsMatchIn(it) }) return listItems
+    val tableRows = USER_THREAD_TR_PATTERN.findAll(scopedHtml).map { it.groupValues[1] }.toList()
+    if (tableRows.any { USER_THREAD_LINK_PATTERN.containsMatchIn(it) }) return tableRows
+    return emptyList()
+}
+
+private fun parseUserThreadItemBlock(block: String): YamiboUserThread? {
+    val linkMatch = USER_THREAD_LINK_PATTERN.find(block) ?: return null
+    val href = cleanUserThreadHtmlText(linkMatch.groupValues[1])
+    val threadId = extractThreadIdFromHref(href) ?: return null
+    val innerHtml = linkMatch.groupValues[2]
+    val subject = cleanUserThreadHtmlText(
+        innerHtml.replace(USER_THREAD_INNER_BADGE_PATTERN, " "),
+    ).ifEmpty {
+        USER_THREAD_TITLE_ATTR_PATTERN.find(linkMatch.value)?.groupValues?.get(1)?.let(::cleanUserThreadHtmlText).orEmpty()
+    }
+    if (subject.isEmpty()) return null
+
+    val forumName = USER_THREAD_FORUM_LINK_PATTERN.find(block)?.groupValues?.get(1)
+        ?.let(::cleanUserThreadHtmlText)
+        ?.takeIf(String::isNotEmpty)
+
+    var replyCount: Int? = null
+    var viewCount: Int? = null
+    val slashStats = USER_THREAD_SLASH_STATS_PATTERN.find(block)
+    if (slashStats != null) {
+        replyCount = slashStats.groupValues[1].toIntOrNull()
+        viewCount = slashStats.groupValues[2].toIntOrNull()
+    } else {
+        replyCount = USER_THREAD_NUM_SPAN_PATTERN.find(block)?.groupValues?.get(1)?.toIntOrNull()
+            ?: USER_THREAD_REPLY_LABEL_PATTERN.find(block)?.groupValues?.get(1)?.toIntOrNull()
+        viewCount = USER_THREAD_VIEW_LABEL_PATTERN.find(block)?.groupValues?.get(1)?.toIntOrNull()
+    }
+
+    val blockPlain = cleanUserThreadHtmlText(block)
+    val createdAtText = USER_THREAD_DATE_PATTERN.find(blockPlain)?.value.orEmpty()
+    val webUrl = "$YAMIBO_ORIGIN/thread-$threadId-1-1.html"
+
+    return YamiboUserThread(
+        id = threadId,
+        subject = subject,
+        forumName = forumName,
+        createdAtText = createdAtText,
+        replyCount = replyCount,
+        viewCount = viewCount,
+        webUrl = webUrl,
+    )
+}
+
+private fun extractThreadIdFromHref(href: String): Int? {
+    USER_THREAD_SEO_ID_PATTERN.find(href)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
+    USER_THREAD_QUERY_ID_PATTERN.find(href)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
+    return null
+}
+
+private fun hasUserThreadsNextPage(html: String, currentPage: Int): Boolean {
+    val pagerBlock = USER_THREAD_PAGER_PATTERN.find(html)?.value ?: return false
+    if (USER_THREAD_NEXT_CLASS_PATTERN.containsMatchIn(pagerBlock)) return true
+    if (Regex("""<a\b[^>]*href=["'][^"']*\bpage=${currentPage + 1}(?:\D|$)[^"']*["']""", RegexOption.IGNORE_CASE)
+            .containsMatchIn(pagerBlock)
+    ) return true
+    return USER_THREAD_NEXT_TEXT_PATTERN.containsMatchIn(pagerBlock)
+}
+
+private fun cleanUserThreadHtmlText(value: String): String = value
+    .replace(USER_THREAD_TAG_PATTERN, " ")
+    .replace("&nbsp;", " ")
+    .replace("&amp;", "&")
+    .replace("&lt;", "<")
+    .replace("&gt;", ">")
+    .replace("&quot;", "\"")
+    .replace("&#39;", "'")
+    .replace(Regex("""&#(\d+);""")) { match ->
+        match.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: match.value
+    }
+    .replace(Regex("""\s+"""), " ")
+    .trim()
+
+private val USER_THREAD_CONTAINER_PATTERN = Regex(
+    """class=["'][^"']*\b(?:threadlist|pg_space|tl|bm_c)\b[^"']*["']""",
+    RegexOption.IGNORE_CASE,
+)
+private val USER_THREAD_LIST_SECTION_PATTERN = Regex(
+    """<div\b[^>]*class=["'][^"']*\b(?:threadlist|tl)\b[^"']*["'][^>]*>[\s\S]*?(?:<div\b[^>]*class=["'][^"']*\bpg\b|</form>|</body>|$)""",
+    RegexOption.IGNORE_CASE,
+)
+private val USER_THREAD_PAGER_PATTERN = Regex(
+    """<div\b[^>]*class=["'][^"']*\b(?:pg|page)\b[^"']*["'][^>]*>[\s\S]*?</div>""",
+    RegexOption.IGNORE_CASE,
+)
+private val USER_THREAD_LI_PATTERN = Regex("""<li\b[^>]*>([\s\S]*?)</li>""", RegexOption.IGNORE_CASE)
+private val USER_THREAD_TR_PATTERN = Regex("""<tr\b[^>]*>([\s\S]*?)</tr>""", RegexOption.IGNORE_CASE)
+private val USER_THREAD_LINK_PATTERN = Regex(
+    """<a\b[^>]*\bhref=["']([^"']*(?:thread-\d+-|mod=viewthread[^"']*tid=\d+)[^"']*)["'][^>]*>([\s\S]*?)</a>""",
+    RegexOption.IGNORE_CASE,
+)
+private val USER_THREAD_INNER_BADGE_PATTERN = Regex(
+    """<span\b[^>]*class=["'][^"']*\b(?:num|icon|reply|by)\b[^"']*["'][^>]*>[\s\S]*?</span>""",
+    RegexOption.IGNORE_CASE,
+)
+private val USER_THREAD_TITLE_ATTR_PATTERN = Regex("""\btitle=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+private val USER_THREAD_FORUM_LINK_PATTERN = Regex(
+    """<a\b[^>]*\bhref=["'][^"']*(?:forum-\d+-|mod=forumdisplay[^"']*fid=\d+)[^"']*["'][^>]*>([\s\S]*?)</a>""",
+    RegexOption.IGNORE_CASE,
+)
+private val USER_THREAD_NUM_SPAN_PATTERN = Regex(
+    """<span\b[^>]*class=["'][^"']*\bnum\b[^"']*["'][^>]*>\s*(\d+)\s*</span>""",
+    RegexOption.IGNORE_CASE,
+)
+private val USER_THREAD_SLASH_STATS_PATTERN = Regex("""(?:回复|评论)?\s*(\d+)\s*/\s*(\d+)""")
+private val USER_THREAD_REPLY_LABEL_PATTERN = Regex("""(?:回复|回帖)\s*[:：]?\s*(\d+)""")
+private val USER_THREAD_VIEW_LABEL_PATTERN = Regex("""(?:查看|浏览)\s*[:：]?\s*(\d+)""")
+private val USER_THREAD_DATE_PATTERN = Regex(
+    """\d{4}-\d{1,2}-\d{1,2}(?:\s+\d{1,2}:\d{2})?|\d+\s*(?:分钟|小时|天)前|(?:今天|昨天|前天)(?:\s+\d{1,2}:\d{2})?""",
+)
+private val USER_THREAD_SEO_ID_PATTERN = Regex("""(?:^|/)thread-(\d+)-""", RegexOption.IGNORE_CASE)
+private val USER_THREAD_QUERY_ID_PATTERN = Regex("""(?:[?&]|&amp;)tid=(\d+)""", RegexOption.IGNORE_CASE)
+private val USER_THREAD_NEXT_CLASS_PATTERN = Regex(
+    """<a\b[^>]*class=["'][^"']*\bnxt\b[^"']*["'][^>]*href=["'][^"']+["']""",
+    RegexOption.IGNORE_CASE,
+)
+private val USER_THREAD_NEXT_TEXT_PATTERN = Regex(
+    """<a\b[^>]*href=["'][^"']+["'][^>]*>\s*下一页\s*</a>""",
+    RegexOption.IGNORE_CASE,
+)
+private val USER_THREAD_TAG_PATTERN = Regex("""<[^>]*>""")

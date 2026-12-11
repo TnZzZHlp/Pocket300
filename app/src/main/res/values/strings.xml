@@ -775,4 +775,10 @@
     <string name="user_profile_offline_hint">当前为离线模式，仅展示本地已知信息</string>
     <string name="user_profile_login_required">请先登录百合会后查看用户资料</string>
     <string name="user_profile_unavailable">无法加载用户资料</string>
+    <string name="user_profile_threads_heading">发布的主题</string>
+    <string name="user_profile_threads_empty">该用户暂未发布主题</string>
+    <string name="user_profile_threads_unavailable">无法加载发布的主题</string>
+    <string name="profile_my_threads">我的主题</string>
+    <string name="profile_my_threads_description">查看自己发布的主题</string>
+    <string name="my_threads_empty">你还没有发布过主题</string>
 </resources>

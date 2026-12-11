@@ -81,8 +81,10 @@ import com.yamibo.pocket300.ui.screens.ReadingHistoryScreen
 import com.yamibo.pocket300.ui.screens.SearchScreen
 import com.yamibo.pocket300.ui.screens.SettingsScreen
 import com.yamibo.pocket300.ui.screens.SharedUserProfileCache
+import com.yamibo.pocket300.ui.screens.SharedUserThreadsCache
 import com.yamibo.pocket300.ui.screens.ThreadScreen
 import com.yamibo.pocket300.ui.screens.UserProfileScreen
+import com.yamibo.pocket300.ui.screens.UserThreadsScreen
 import com.yamibo.pocket300.ui.screens.clearForumSnapshots
 import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.PocketTheme
@@ -156,7 +158,9 @@ fun Pocket300App() {
             runCatching { api.auth.getCurrentSession() }
         }
         LaunchedEffect(isAuthenticated, authStateVersion) {
-            SharedUserProfileCache.setScope(authStateVersion * 2 + if (isAuthenticated) 1 else 0)
+            val scopeKey = authStateVersion * 2 + if (isAuthenticated) 1 else 0
+            SharedUserProfileCache.setScope(scopeKey)
+            SharedUserThreadsCache.setScope(scopeKey)
         }
 
         LaunchedEffect(route, isAuthenticated, hasLocalCustomLists) {
@@ -397,10 +401,17 @@ fun Pocket300App() {
                     scrollToTopTrigger = profileScrollToTop,
                     onAuthStateChanged = {
                         SharedUserProfileCache.clear()
+                        SharedUserThreadsCache.clear()
                         authStateVersion++
                     },
                     onDownloads = { navController.navigate("downloads") },
                     onHistory = { navController.navigate("history") },
+                    onMyThreads = { session ->
+                        navController.navigate(
+                            "user-threads/${session.uid}?name=${Uri.encode(session.username)}" +
+                                "&avatar=${Uri.encode(session.avatarUrl)}",
+                        )
+                    },
                     onSettings = { navController.navigate("settings") },
                 )
             }
@@ -591,10 +602,40 @@ fun Pocket300App() {
                 if (uid <= 0) return@composable
                 UserProfileScreen(
                     uid = uid,
+                    sharedTransitionScope = sharedTransitionScope,
+                    animatedVisibilityScope = this,
                     initialName = backStack.arguments?.getString("name").orEmpty(),
                     initialAvatarUrl = backStack.arguments?.getString("avatar").orEmpty(),
                     offlineOnly = backStack.arguments?.getBoolean("offline") ?: false,
                     onBack = navController::navigateUp,
+                    onThread = { thread -> openThread(thread.id, "thread/${thread.id}") },
+                )
+            }
+            composable(
+                route = "user-threads/{uid}?name={name}&avatar={avatar}",
+                arguments = listOf(
+                    navArgument("uid") { type = NavType.IntType },
+                    navArgument("name") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                    navArgument("avatar") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                ),
+            ) { backStack ->
+                val uid = backStack.arguments?.getInt("uid") ?: return@composable
+                if (uid <= 0) return@composable
+                UserThreadsScreen(
+                    uid = uid,
+                    title = stringResource(R.string.profile_my_threads),
+                    authorName = backStack.arguments?.getString("name").orEmpty(),
+                    authorAvatarUrl = backStack.arguments?.getString("avatar").orEmpty(),
+                    sharedTransitionScope = sharedTransitionScope,
+                    animatedVisibilityScope = this,
+                    onBack = navController::navigateUp,
+                    onThread = { thread -> openThread(thread.id, "thread/${thread.id}") },
                 )
             }
             composable(

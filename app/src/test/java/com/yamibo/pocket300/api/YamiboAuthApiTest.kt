@@ -168,6 +168,56 @@ class YamiboAuthApiTest {
     }
 
     @Test
+    fun parsesNumericLastVisitAndMergesSupplementalProfileFields() {
+        val response = DiscuzResponse(
+            variables = JSONObject(
+                """
+                {
+                  "space": {
+                    "uid": 42,
+                    "username": "Alice",
+                    "credits": 500,
+                    "lastvisit": 1700000000
+                  }
+                }
+                """.trimIndent(),
+            ),
+            message = null,
+            error = null,
+            version = "4",
+            charset = "UTF-8",
+        )
+        val mobileProfile = requireNotNull(parseMobileProfileResponse(response, 42))
+        assertTrue(mobileProfile.fields.any { it.label == "最后访问" && it.value.startsWith("2023-11-") })
+
+        val base = YamiboUserProfile(
+            avatarUrl = "$YAMIBO_ORIGIN/avatar.jpg",
+            displayName = "Alice",
+            fields = listOf(YamiboProfileField("积分", "500")),
+            profileUrl = "$YAMIBO_ORIGIN/home.php?mod=space&uid=42",
+            uid = 42,
+        )
+        val supplemental = YamiboUserProfile(
+            avatarUrl = "$YAMIBO_ORIGIN/avatar.jpg",
+            displayName = "Alice",
+            fields = listOf(
+                YamiboProfileField("积分", "999"),
+                YamiboProfileField("最后访问", "2026-12-11 16:00"),
+            ),
+            profileUrl = "$YAMIBO_ORIGIN/home.php?mod=space&uid=42",
+            uid = 42,
+        )
+        val merged = mergeUserProfiles(base, supplemental)
+        assertEquals(
+            listOf(
+                YamiboProfileField("积分", "500"),
+                YamiboProfileField("最后访问", "2026-12-11 16:00"),
+            ),
+            merged.fields,
+        )
+    }
+
+    @Test
     fun detectsMobileProfileAuthAndNotFoundErrors() {
         val loginError = parseMobileProfileError(
             DiscuzResponse(null, DiscuzMessage(message = "请先登录", code = "to_login"), null, "4", "UTF-8"),
