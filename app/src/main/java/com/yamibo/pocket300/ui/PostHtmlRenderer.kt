@@ -356,10 +356,20 @@ private fun PostInlineHtml(
     if (paragraphSpacing == null || '\n' !in text.text) {
         Text(text = text, inlineContent = inlineContent, style = style)
     } else {
-        val paragraphs = remember(text) { text.readerParagraphs() }
+        val paragraphs = remember(text) { text.readerParagraphBlocks() }
         Column(verticalArrangement = Arrangement.spacedBy(paragraphSpacing)) {
-            paragraphs.forEach { paragraph ->
-                Text(text = paragraph, inlineContent = inlineContent, style = style)
+            paragraphs.forEachIndexed { index, paragraph ->
+                val extraGap = if (index > 0 && paragraph.blankLinesBefore > 0) {
+                    paragraphSpacing * paragraph.blankLinesBefore
+                } else {
+                    0.dp
+                }
+                Text(
+                    text = paragraph.text,
+                    inlineContent = inlineContent,
+                    style = style,
+                    modifier = if (extraGap > 0.dp) Modifier.padding(top = extraGap) else Modifier,
+                )
             }
         }
     }
@@ -395,16 +405,39 @@ private fun readablePostColor(color: Color, background: Color, onBackground: Col
     return lerp(color, onBackground, upper)
 }
 
-private val postLineBreaks = Regex("\\n+")
+internal data class ReaderParagraph(
+    val text: AnnotatedString,
+    val blankLinesBefore: Int = 0,
+)
 
-internal fun AnnotatedString.readerParagraphs(): List<AnnotatedString> = buildList {
-    var start = 0
-    postLineBreaks.findAll(text).forEach { separator ->
-        if (start < separator.range.first) add(subSequence(start, separator.range.first))
-        start = separator.range.last + 1
+private const val MAX_READER_EXTRA_BLANK_LINES = 2
+
+internal fun AnnotatedString.readerParagraphBlocks(): List<ReaderParagraph> = buildList {
+    var lineStart = 0
+    var pendingBlankLines = 0
+    fun consumeLine(start: Int, end: Int) {
+        val lineText = text.substring(start, end)
+        if (lineText.isBlank()) {
+            if (isNotEmpty()) pendingBlankLines++
+        } else {
+            val extraBlankLines = if (isEmpty()) 0 else pendingBlankLines.coerceAtMost(MAX_READER_EXTRA_BLANK_LINES)
+            add(ReaderParagraph(subSequence(start, end), blankLinesBefore = extraBlankLines))
+            pendingBlankLines = 0
+        }
     }
-    if (start < length) add(subSequence(start, length))
+    for (index in text.indices) {
+        if (text[index] == '\n') {
+            consumeLine(lineStart, index)
+            lineStart = index + 1
+        }
+    }
+    if (lineStart < length) {
+        consumeLine(lineStart, length)
+    }
 }
+
+internal fun AnnotatedString.readerParagraphs(): List<AnnotatedString> =
+    readerParagraphBlocks().map(ReaderParagraph::text)
 
 @Composable
 internal fun rememberPostImageRequest(
@@ -444,20 +477,173 @@ private fun isSmileyImage(source: String): Boolean = normalizePostImageUrl(sourc
 @Suppress("DEPRECATION")
 internal fun parsePostHtml(html: String): List<PostHtmlPart> {
     val sanitized = sanitizePostHtml(html)
-    val spanned = Html.fromHtml(resolveDiscuzImageSources(sanitized), Html.FROM_HTML_MODE_LEGACY) as Spanned
+    val normalized = normalizePostHtmlForParsing(resolveDiscuzImageSources(sanitized))
+    val spanned = Html.fromHtml(normalized, Html.FROM_HTML_MODE_LEGACY) as Spanned
     val images = spanned.getSpans(0, spanned.length, ImageSpan::class.java)
         .sortedBy(spanned::getSpanStart)
     val parts = mutableListOf<PostHtmlPart>()
     var cursor = 0
+    var trimLeadingBlockBoundary = true
     images.forEach { image ->
-        addPostText(parts, spanned, cursor, spanned.getSpanStart(image))
-        image.source?.takeIf(String::isNotBlank)?.let {
-            parts += PostHtmlPart.Image(it, isQuoted(spanned, spanned.getSpanStart(image), spanned.getSpanEnd(image)))
+        val source = image.source?.takeIf(String::isNotBlank)
+        val isBlockImage = source != null && !isSmileyImage(source)
+        addPostText(
+            parts = parts,
+            spanned = spanned,
+            start = cursor,
+            end = spanned.getSpanStart(image),
+            trimStart = trimLeadingBlockBoundary,
+            trimEnd = isBlockImage,
+        )
+        if (source != null) {
+            parts += PostHtmlPart.Image(source, isQuoted(spanned, spanned.getSpanStart(image), spanned.getSpanEnd(image)))
         }
         cursor = spanned.getSpanEnd(image)
+        trimLeadingBlockBoundary = isBlockImage
     }
-    addPostText(parts, spanned, cursor, spanned.length)
+    addPostText(
+        parts = parts,
+        spanned = spanned,
+        start = cursor,
+        end = spanned.length,
+        trimStart = trimLeadingBlockBoundary,
+        trimEnd = true,
+    )
     return parts
+}
+
+private val blockBreakTags = setOf(
+    "br", "p", "div", "blockquote", "tr", "li", "ul", "ol", "table",
+    "h1", "h2", "h3", "h4", "h5", "h6", "hr", "section", "article", "header", "footer",
+)
+private val unsupportedBlockClosingTags = setOf("tr", "section", "article", "header", "footer")
+
+internal fun normalizePostHtmlForParsing(html: String): String {
+    if (html.isEmpty()) return html
+    val input = html.replace("\r\n", "\n").replace('\r', '\n')
+    val out = StringBuilder(input.length + 32)
+    var index = 0
+    var preDepth = 0
+    var skipNextNewline = false
+    var atLineStart = true
+    while (index < input.length) {
+        val ch = input[index]
+        if (ch == '<') {
+            val closeIndex = findHtmlTagClose(input, index)
+            if (closeIndex > index) {
+                val tag = input.substring(index, closeIndex + 1)
+                val parsed = parseHtmlTagInfo(tag)
+                if (parsed != null) {
+                    val (name, isClosing) = parsed
+                    if (name == "pre") {
+                        if (isClosing) {
+                            if (preDepth > 0) preDepth--
+                        } else {
+                            preDepth++
+                        }
+                    }
+                    when {
+                        name == "hr" && !isClosing -> {
+                            out.append("<br />")
+                            skipNextNewline = true
+                            atLineStart = true
+                        }
+                        isClosing && name in unsupportedBlockClosingTags -> {
+                            out.append(tag).append("<br />")
+                            skipNextNewline = true
+                            atLineStart = true
+                        }
+                        isClosing && name == "td" -> {
+                            out.append(tag).append(' ')
+                            skipNextNewline = false
+                            atLineStart = false
+                        }
+                        else -> {
+                            out.append(tag)
+                            if (name in blockBreakTags) {
+                                skipNextNewline = true
+                                atLineStart = true
+                            }
+                        }
+                    }
+                } else {
+                    out.append(tag)
+                }
+                index = closeIndex + 1
+                continue
+            }
+        }
+        if (preDepth == 0 && ch == '\n') {
+            if (skipNextNewline) {
+                skipNextNewline = false
+            } else {
+                out.append("<br />")
+            }
+            atLineStart = true
+            index++
+            continue
+        }
+        if (preDepth == 0 && atLineStart && ch == ' ') {
+            var spaceEnd = index
+            while (spaceEnd < input.length && input[spaceEnd] == ' ') spaceEnd++
+            val spaceCount = spaceEnd - index
+            val nextChar = input.getOrNull(spaceEnd)
+            val followedByText = nextChar != null && nextChar != '<' && nextChar != '\n'
+            if (spaceCount >= 2 && followedByText) {
+                repeat(spaceCount) { out.append("&nbsp;") }
+                skipNextNewline = false
+                atLineStart = false
+            } else {
+                out.append(input, index, spaceEnd)
+                if (followedByText) {
+                    skipNextNewline = false
+                    atLineStart = false
+                }
+            }
+            index = spaceEnd
+            continue
+        }
+        out.append(ch)
+        skipNextNewline = false
+        if (ch != '\t') atLineStart = false
+        index++
+    }
+    return out.toString()
+}
+
+private fun findHtmlTagClose(html: String, openIndex: Int): Int {
+    var quote: Char? = null
+    for (i in openIndex + 1 until html.length) {
+        val c = html[i]
+        if (quote != null) {
+            if (c == quote) quote = null
+        } else {
+            when (c) {
+                '"', '\'' -> quote = c
+                '>' -> return i
+                '<' -> return -1
+            }
+        }
+    }
+    return -1
+}
+
+private fun parseHtmlTagInfo(tag: String): Pair<String, Boolean>? {
+    if (tag.length < 3 || tag[0] != '<' || tag.last() != '>') return null
+    var pos = 1
+    while (pos < tag.length - 1 && tag[pos].isWhitespace()) pos++
+    if (pos >= tag.length - 1) return null
+    val isClosing = tag[pos] == '/'
+    if (isClosing) {
+        pos++
+        while (pos < tag.length - 1 && tag[pos].isWhitespace()) pos++
+    }
+    val nameStart = pos
+    while (pos < tag.length - 1 && (tag[pos].isLetterOrDigit() || tag[pos] == '-' || tag[pos] == ':')) {
+        pos++
+    }
+    if (pos == nameStart) return null
+    return tag.substring(nameStart, pos).lowercase() to isClosing
 }
 
 private val nonContentHtmlRegexOptions = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
@@ -653,7 +839,29 @@ private fun readHtmlAttribute(tag: String, pattern: Regex): String? {
     return g3?.takeIf(String::isNotEmpty)
 }
 
-private fun addPostText(parts: MutableList<PostHtmlPart>, spanned: Spanned, start: Int, end: Int) {
+internal fun trimLeadingBlankLines(text: String): String {
+    var lineStart = 0
+    while (lineStart < text.length) {
+        val newlineIndex = text.indexOf('\n', lineStart)
+        if (newlineIndex < 0) {
+            return if (text.substring(lineStart).isBlank()) "" else text.substring(lineStart)
+        }
+        if (!text.substring(lineStart, newlineIndex).isBlank()) {
+            return text.substring(lineStart)
+        }
+        lineStart = newlineIndex + 1
+    }
+    return ""
+}
+
+private fun addPostText(
+    parts: MutableList<PostHtmlPart>,
+    spanned: Spanned,
+    start: Int,
+    end: Int,
+    trimStart: Boolean,
+    trimEnd: Boolean,
+) {
     if (start >= end) return
     val boundaries = buildSet {
         add(start)
@@ -671,8 +879,8 @@ private fun addPostText(parts: MutableList<PostHtmlPart>, spanned: Spanned, star
         var text = decodePostHtmlEntities(
             spanned.subSequence(from, to).toString().replace('\uFFFC'.toString(), ""),
         )
-        if (from == start) text = text.trimStart()
-        if (to == end) text = text.trimEnd()
+        if (trimStart && from == start) text = trimLeadingBlankLines(text)
+        if (trimEnd && to == end) text = text.trimEnd()
         if (text.isNotEmpty()) {
             val url = spanned.getSpans(from, to, URLSpan::class.java).firstOrNull { span ->
                 spanned.getSpanStart(span) < to && spanned.getSpanEnd(span) > from
