@@ -80,6 +80,7 @@ import com.yamibo.pocket300.ui.screens.RatingsScreen
 import com.yamibo.pocket300.ui.screens.ReadingHistoryScreen
 import com.yamibo.pocket300.ui.screens.SearchScreen
 import com.yamibo.pocket300.ui.screens.SettingsScreen
+import com.yamibo.pocket300.ui.screens.StorageScreen
 import com.yamibo.pocket300.ui.screens.SharedUserProfileCache
 import com.yamibo.pocket300.ui.screens.SharedUserThreadsCache
 import com.yamibo.pocket300.ui.screens.ThreadScreen
@@ -422,9 +423,20 @@ fun Pocket300App() {
                         colorTheme = updated
                         themePreferencesStore.save(updated)
                     },
+                    onStorage = {
+                        navController.navigate("storage") { launchSingleTop = true }
+                    },
                     onLogs = { navController.navigate("logs") },
                     isCheckingForUpdate = appUpdate.isChecking,
                     onCheckForUpdate = appUpdate::checkManually,
+                    onBack = navController::navigateUp,
+                )
+            }
+            composable("storage") {
+                StorageScreen(
+                    onOpenDownloads = {
+                        navController.navigate("downloads") { launchSingleTop = true }
+                    },
                     onBack = navController::navigateUp,
                 )
             }

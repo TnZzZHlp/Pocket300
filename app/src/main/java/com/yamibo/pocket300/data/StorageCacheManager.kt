@@ -101,7 +101,6 @@ internal class StorageCacheManager(
         targetBytes = { it.readerFontsBytes },
     ) {
         deleteReaderFontAction(font)
-        true
     }
 
     suspend fun clearDownloadedFonts(): StorageClearResult = measureTargetDelta(
@@ -210,6 +209,7 @@ internal class StorageCacheManager(
                 clearOfflineDownloadsAction = {
                     downloadManager.awaitInitialized()
                     downloadManager.deleteAll()
+                    CustomListDatabase(appContext).clearAutoDownloadRecords()
                     true
                 },
             )

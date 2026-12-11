@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import com.yamibo.pocket300.ui.icons.BugReport
+import com.yamibo.pocket300.ui.icons.DeleteSweep
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -30,10 +31,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,6 +55,9 @@ import androidx.compose.ui.unit.sp
 import com.yamibo.pocket300.BuildConfig
 import com.yamibo.pocket300.Pocket300Application
 import com.yamibo.pocket300.R
+import com.yamibo.pocket300.data.StorageCacheManager
+import com.yamibo.pocket300.data.formatStorageBytes
+import com.yamibo.pocket300.logging.AppLogger
 import com.yamibo.pocket300.ui.AppColorTheme
 import com.yamibo.pocket300.ui.ReaderPreferencesStore
 import com.yamibo.pocket300.ui.rememberReaderFontFamily
@@ -58,6 +71,7 @@ import com.yamibo.pocket300.ui.theme.pocketCardColors
 internal fun SettingsScreen(
     colorTheme: AppColorTheme,
     onColorThemeChange: (AppColorTheme) -> Unit,
+    onStorage: () -> Unit,
     onLogs: () -> Unit,
     isCheckingForUpdate: Boolean,
     onCheckForUpdate: () -> Unit,
@@ -65,7 +79,35 @@ internal fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val preferencesStore = remember(context) { ReaderPreferencesStore(context) }
-    var preferences by remember { mutableStateOf(preferencesStore.load()) }
+    val preferencesRevision by ReaderPreferencesStore.revision.collectAsState()
+    var preferences by remember(preferencesRevision) { mutableStateOf(preferencesStore.load()) }
+    val storageManager = remember(context) { StorageCacheManager.fromContext(context) }
+    val storageScope = rememberCoroutineScope()
+    var storageMeasureJob by remember { mutableStateOf<Job?>(null) }
+    var totalStorageBytes by remember { mutableStateOf<Long?>(null) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, storageManager) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                storageMeasureJob?.cancel()
+                storageMeasureJob = storageScope.launch {
+                    try {
+                        totalStorageBytes = storageManager.measureUsage().totalBytes
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        AppLogger.warn("SettingsScreen", error) { "Failed to measure storage usage" }
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            storageMeasureJob?.cancel()
+        }
+    }
 
     ScreenScaffold(
         title = stringResource(R.string.settings_title),
@@ -188,6 +230,48 @@ internal fun SettingsScreen(
                                 end = 18.dp,
                                 bottom = 4.dp,
                             ),
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onStorage)
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.DeleteSweep,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.storage_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    text = totalStorageBytes?.let { bytes ->
+                                        stringResource(
+                                            R.string.settings_storage_usage_summary,
+                                            formatStorageBytes(bytes),
+                                        )
+                                    } ?: stringResource(R.string.settings_storage_description),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(
+                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 18.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant,
                         )
                         Row(
                             modifier = Modifier
