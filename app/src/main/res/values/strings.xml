@@ -861,4 +861,12 @@
     <string name="thread_edit_title">编辑帖子</string>
     <string name="thread_edit_loading">正在加载原帖内容…</string>
     <string name="thread_edit_submitted">帖子已更新</string>
+    <string name="action_share">分享</string>
+    <string name="action_share_unavailable">未找到可用的分享应用</string>
+    <string name="action_text_copied">已复制到剪贴板</string>
+    <string name="thread_action_copy_post">复制全文</string>
+    <string name="reader_save_image">保存图片到相册</string>
+    <string name="reader_save_image_success">图片已保存到相册</string>
+    <string name="reader_save_image_failed">保存图片失败：%1$s</string>
+    <string name="reader_save_image_permission_denied">未授予存储权限，无法保存图片</string>
 </resources>

@@ -1,7 +1,13 @@
 package com.yamibo.pocket300.ui.screens
 
 import android.view.WindowManager
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -62,6 +68,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
@@ -84,6 +91,7 @@ import com.yamibo.pocket300.api.YamiboThreadDetails
 import com.yamibo.pocket300.api.YamiboThreadPostsPage
 import com.yamibo.pocket300.data.CustomListDatabase
 import com.yamibo.pocket300.data.CustomListThread
+import com.yamibo.pocket300.data.GalleryImageSaver
 import com.yamibo.pocket300.data.ReaderProgressStore
 import com.yamibo.pocket300.data.ReadingHistoryDatabase
 import com.yamibo.pocket300.data.download.DownloadedThread
@@ -177,6 +185,24 @@ internal fun ReaderScreen(
     onUserProfile: (YamiboPostAuthor, Boolean) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
+    var savingImage by remember { mutableStateOf(false) }
+    var pendingSaveAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val action = pendingSaveAction
+        pendingSaveAction = null
+        if (granted) {
+            action?.invoke()
+        } else {
+            Toast.makeText(
+                context,
+                resources.getString(R.string.reader_save_image_permission_denied),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
     var inspectedAuthor by remember { mutableStateOf<Pair<YamiboPostAuthor, Boolean>?>(null) }
     val customListDatabase = remember(context) { CustomListDatabase.getInstance(context) }
     val historyDatabase = remember(context) { ReadingHistoryDatabase.getInstance(context) }
@@ -1021,6 +1047,78 @@ internal fun ReaderScreen(
                                     }
                                 }
                                 val effectiveMode = if (readerImages.isNotEmpty()) readerMode else ReaderMode.TEXT
+                                if (effectiveMode == ReaderMode.IMAGES && readerImages.isNotEmpty()) {
+                                    val activeImageUrl = readerImages.getOrNull(imageIndex)
+                                    if (!activeImageUrl.isNullOrBlank()) {
+                                        IconButton(
+                                            enabled = !savingImage,
+                                            onClick = {
+                                                if (savingImage) return@IconButton
+                                                val targetUrl = activeImageUrl
+                                                val targetIndex = imageIndex
+                                                val targetThreadId = currentThreadId
+                                                val targetLocal = localImageUrls[targetUrl]
+                                                val performSave: () -> Unit = {
+                                                    if (!savingImage) {
+                                                        savingImage = true
+                                                        coroutineScope.launch {
+                                                            try {
+                                                                GalleryImageSaver.saveToGallery(
+                                                                    context = context,
+                                                                    sourceUrl = targetUrl,
+                                                                    threadId = targetThreadId,
+                                                                    imageIndex = targetIndex,
+                                                                    localPath = targetLocal,
+                                                                )
+                                                                Toast.makeText(
+                                                                    context,
+                                                                    resources.getString(R.string.reader_save_image_success),
+                                                                    Toast.LENGTH_SHORT,
+                                                                ).show()
+                                                            } catch (error: CancellationException) {
+                                                                throw error
+                                                            } catch (error: Exception) {
+                                                                Toast.makeText(
+                                                                    context,
+                                                                    resources.getString(
+                                                                        R.string.reader_save_image_failed,
+                                                                        error.message ?: error::class.java.simpleName,
+                                                                    ),
+                                                                    Toast.LENGTH_LONG,
+                                                                ).show()
+                                                            } finally {
+                                                                savingImage = false
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                                                    ContextCompat.checkSelfPermission(
+                                                        context,
+                                                        Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                                                    ) != PackageManager.PERMISSION_GRANTED
+                                                ) {
+                                                    pendingSaveAction = performSave
+                                                    storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                                                } else {
+                                                    performSave()
+                                                }
+                                            },
+                                        ) {
+                                            if (savingImage) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    strokeWidth = 2.dp,
+                                                )
+                                            } else {
+                                                Icon(
+                                                    Icons.Rounded.Download,
+                                                    contentDescription = stringResource(R.string.reader_save_image),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                                 if (readerImages.isNotEmpty()) {
                                     IconButton(onClick = {
                                         val updatedMode = if (effectiveMode == ReaderMode.TEXT) {
