@@ -40,6 +40,7 @@ internal class BookshelfCoverCache(
     private val activeTempFiles = mutableSetOf<String>()
     private val prefetchPermits = Semaphore(permits = 3)
     private val maintenance = Mutex()
+    private var cacheGeneration = 0L
 
     fun getCachedFile(url: String?): File? =
         normalizeUrl(url)?.let { cachedFile(cacheFileName(it)) }
@@ -55,9 +56,13 @@ internal class BookshelfCoverCache(
     }
 
     fun prefetch(urls: Collection<String>): Job = scope.launch {
+        val generation = synchronized(inFlight) { cacheGeneration }
         urls.mapNotNull(::normalizeUrl).toSet().forEach { url ->
             launch {
-                prefetchPermits.withPermit { ensureCached(url) }
+                prefetchPermits.withPermit {
+                    if (synchronized(inFlight) { cacheGeneration != generation }) return@withPermit
+                    ensureCached(url)
+                }
             }
         }
     }
@@ -84,6 +89,28 @@ internal class BookshelfCoverCache(
             inFlight.remove(fileName)
             File(cacheDirectory, fileName).delete()
         }
+    }
+
+    suspend fun clearAll(): Int = maintenance.withLock {
+        val (deleted, cancelledDownloads) = synchronized(inFlight) {
+            cacheGeneration++
+            val activeDownloads = inFlight.values.toList()
+            inFlight.clear()
+            val count = cacheDirectory.listFiles().orEmpty().count { file ->
+                if (!file.isFile) return@count false
+                val name = file.name
+                val deletable = when {
+                    ".tmp." in name -> name !in activeTempFiles
+                    name.endsWith(".img") -> true
+                    else -> false
+                }
+                deletable && file.delete()
+            }
+            count to activeDownloads
+        }
+        cancelledDownloads.forEach { it.cancel() }
+        if (deleted > 0) AppLogger.debug(TAG) { "Cleared $deleted bookshelf cover cache files" }
+        deleted
     }
 
     fun pruneUnused(activeUrls: Collection<String>): Int {

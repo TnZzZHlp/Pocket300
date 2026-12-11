@@ -151,8 +151,11 @@ class ThreadDownloadManager internal constructor(
     }
 
     companion object {
-        private const val ROOT_DIRECTORY_NAME = "thread-downloads"
+        internal const val ROOT_DIRECTORY_NAME = "thread-downloads"
         private const val LEGACY_ROOT_DIRECTORY_NAME = "post-downloads"
+
+        internal fun rootDirectory(context: Context): File =
+            File(context.applicationContext.noBackupFilesDir, ROOT_DIRECTORY_NAME)
 
         @Volatile
         private var instance: ThreadDownloadManager? = null
