@@ -37,6 +37,7 @@ import com.yamibo.pocket300.ui.icons.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import com.yamibo.pocket300.ui.icons.DownloadForOffline
 import com.yamibo.pocket300.ui.icons.EditNote
+import com.yamibo.pocket300.ui.icons.Forum
 import com.yamibo.pocket300.ui.icons.History
 import com.yamibo.pocket300.ui.icons.Visibility
 import com.yamibo.pocket300.ui.icons.VisibilityOff
@@ -271,6 +272,7 @@ internal fun ProfileScreen(
     onHistory: () -> Unit,
     onNotifications: () -> Unit = {},
     onMyThreads: (YamiboSession) -> Unit = {},
+    onMyReplies: (YamiboSession) -> Unit = {},
     onSettings: () -> Unit,
 ) {
     var sessionState: LoadState<YamiboSession?> by remember {
@@ -368,6 +370,7 @@ internal fun ProfileScreen(
                     onHistory = onHistory,
                     onNotifications = onNotifications,
                     onMyThreads = { onMyThreads(current.value) },
+                    onMyReplies = { onMyReplies(current.value) },
                     onLoggedOut = {
                         isRefreshing = false
                         ProfileScreenCache.clear()
@@ -662,6 +665,7 @@ private fun ProfileSummary(
     onHistory: () -> Unit,
     onNotifications: () -> Unit,
     onMyThreads: () -> Unit,
+    onMyReplies: () -> Unit,
     onLoggedOut: () -> Unit,
     listState: LazyListState,
 ) {
@@ -904,6 +908,17 @@ private fun ProfileSummary(
                         description = R.string.profile_my_threads_description,
                         count = 0,
                         onClick = onMyThreads,
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+                    ProfileLocalLibraryRow(
+                        icon = Icons.Rounded.Forum,
+                        title = R.string.profile_my_replies,
+                        description = R.string.profile_my_replies_description,
+                        count = 0,
+                        onClick = onMyReplies,
                     )
                 }
             }

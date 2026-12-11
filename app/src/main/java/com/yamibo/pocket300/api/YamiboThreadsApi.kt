@@ -10,6 +10,27 @@ data class GetUserThreadsInput(
     val page: Int = 1,
 )
 
+data class GetUserRepliesInput(
+    val uid: Int,
+    val page: Int = 1,
+)
+
+data class YamiboUserReply(
+    val threadId: Int,
+    val postId: Int?,
+    val subject: String,
+    val forumName: String?,
+    val replyExcerpt: String?,
+    val createdAtText: String,
+    val webUrl: String,
+)
+
+data class YamiboUserRepliesPage(
+    val uid: Int,
+    val replies: List<YamiboUserReply>,
+    val pagination: YamiboForumPagination,
+)
+
 data class YamiboUserThread(
     val id: Int,
     val subject: String,
@@ -106,6 +127,25 @@ class YamiboThreadsApi(private val client: YamiboClient) {
             ),
         )
         return parseUserThreadsPage(response.html, response.url, input.uid, input.page)
+    }
+
+    suspend fun getUserReplies(input: GetUserRepliesInput): YamiboUserRepliesPage {
+        require(input.uid > 0) { "uid must be a positive integer" }
+        require(input.page > 0) { "page must be a positive integer" }
+        val response = client.requestPage(
+            "/home.php",
+            mapOf(
+                "do" to "thread",
+                "from" to "space",
+                "mobile" to "2",
+                "mod" to "space",
+                "page" to input.page.toString(),
+                "type" to "reply",
+                "uid" to input.uid.toString(),
+                "view" to "me",
+            ),
+        )
+        return parseUserRepliesPage(response.html, response.url, input.uid, input.page)
     }
 }
 
@@ -270,6 +310,135 @@ internal fun parseUserThreadsPage(
         threads = threads,
         pagination = YamiboForumPagination(hasNextPage = hasNextPage, page = page),
     )
+}
+
+internal fun parseUserRepliesPage(
+    html: String,
+    responseUrl: String,
+    uid: Int,
+    page: Int,
+): YamiboUserRepliesPage {
+    if (isUserThreadsLoginPage(html, responseUrl)) {
+        throw YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "请先登录百合会", "not_authenticated")
+    }
+    parseUserThreadsPageError(html)?.let { throw it }
+    if (!matchesUserRepliesIdentity(html, responseUrl, uid)) {
+        throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "无法解析该用户的回复列表")
+    }
+
+    val seenKeys = mutableSetOf<String>()
+    val replies = mutableListOf<YamiboUserReply>()
+    val containerBlocks = extractUserReplyItemBlocks(html)
+    for (block in containerBlocks) {
+        val parsed = parseUserReplyItemBlock(block)
+        if (parsed != null) {
+            val prev = replies.lastOrNull()
+            // Desktop Discuz reply tables often place the thread title in one <tr> and the findpost
+            // detail row(s) in the immediately following <tr>(s) for the same threadId.
+            if (prev != null &&
+                prev.threadId == parsed.threadId &&
+                prev.postId == null &&
+                parsed.postId != null &&
+                block.contains("findpost", ignoreCase = true)
+            ) {
+                val merged = prev.copy(
+                    postId = parsed.postId,
+                    replyExcerpt = parsed.replyExcerpt ?: parsed.subject.takeIf { it != prev.subject },
+                    createdAtText = parsed.createdAtText.ifEmpty { prev.createdAtText },
+                    webUrl = parsed.webUrl,
+                )
+                replies[replies.lastIndex] = merged
+                seenKeys.add(userReplyDedupKey(merged))
+                continue
+            }
+            val key = userReplyDedupKey(parsed)
+            if (seenKeys.add(key)) {
+                replies += parsed
+            }
+        }
+    }
+
+    val hasNextPage = replies.isNotEmpty() && hasUserThreadsNextPage(html, page)
+    return YamiboUserRepliesPage(
+        uid = uid,
+        replies = replies,
+        pagination = YamiboForumPagination(hasNextPage = hasNextPage, page = page),
+    )
+}
+
+private fun matchesUserRepliesIdentity(html: String, responseUrl: String, uid: Int): Boolean {
+    if (!matchesUserThreadsIdentity(html, responseUrl, uid)) return false
+    if ("type=reply" in responseUrl) return true
+    if ("type=reply" in html) return true
+    return html.contains("goto=findpost", ignoreCase = true)
+}
+
+internal fun userReplyDedupKey(reply: YamiboUserReply): String =
+    if (reply.postId != null) {
+        "${reply.threadId}:${reply.postId}"
+    } else {
+        "${reply.threadId}:0:${reply.createdAtText}:${reply.replyExcerpt.orEmpty().hashCode()}"
+    }
+
+private fun extractUserReplyItemBlocks(html: String): List<String> {
+    val scopedHtml = USER_THREAD_LIST_SECTION_PATTERN.find(html)?.value ?: html
+    val listItems = USER_THREAD_LI_PATTERN.findAll(scopedHtml).map { it.groupValues[1] }.toList()
+    if (listItems.any { USER_REPLY_LINK_PATTERN.containsMatchIn(it) }) return listItems
+    val tableRows = USER_THREAD_TR_PATTERN.findAll(scopedHtml).map { it.groupValues[1] }.toList()
+    if (tableRows.any { USER_REPLY_LINK_PATTERN.containsMatchIn(it) }) return tableRows
+    return emptyList()
+}
+
+private fun parseUserReplyItemBlock(block: String): YamiboUserReply? {
+    val linkMatch = USER_REPLY_LINK_PATTERN.find(block) ?: return null
+    val href = cleanUserThreadHtmlText(linkMatch.groupValues[1])
+    val threadId = extractReplyThreadId(href) ?: return null
+    val postId = extractReplyPostId(block)
+    val innerHtml = linkMatch.groupValues[2]
+    val subject = cleanUserThreadHtmlText(
+        innerHtml.replace(USER_THREAD_INNER_BADGE_PATTERN, " "),
+    ).ifEmpty {
+        USER_THREAD_TITLE_ATTR_PATTERN.find(linkMatch.value)?.groupValues?.get(1)?.let(::cleanUserThreadHtmlText).orEmpty()
+    }
+    if (subject.isEmpty()) return null
+
+    val forumName = USER_THREAD_FORUM_LINK_PATTERN.find(block)?.groupValues?.get(1)
+        ?.let(::cleanUserThreadHtmlText)
+        ?.takeIf(String::isNotEmpty)
+
+    val replyExcerpt = USER_REPLY_EXCERPT_PATTERN.find(block)?.let { match ->
+        match.groupValues[1].ifEmpty { match.groupValues[2] }
+    }?.let(::cleanUserThreadHtmlText)?.takeIf { it.isNotEmpty() && it != subject }
+
+    val blockPlain = cleanUserThreadHtmlText(block)
+    val createdAtText = USER_THREAD_DATE_PATTERN.find(blockPlain)?.value.orEmpty()
+    val webUrl = if (postId != null) {
+        "$YAMIBO_ORIGIN/forum.php?mod=redirect&goto=findpost&ptid=$threadId&pid=$postId"
+    } else {
+        "$YAMIBO_ORIGIN/thread-$threadId-1-1.html"
+    }
+
+    return YamiboUserReply(
+        threadId = threadId,
+        postId = postId,
+        subject = subject,
+        forumName = forumName,
+        replyExcerpt = replyExcerpt,
+        createdAtText = createdAtText,
+        webUrl = webUrl,
+    )
+}
+
+private fun extractReplyThreadId(href: String): Int? {
+    extractThreadIdFromHref(href)?.let { return it }
+    return USER_REPLY_PTID_PATTERN.find(href)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
+}
+
+private fun extractReplyPostId(block: String): Int? {
+    val unescaped = block.replace("&amp;", "&")
+    return USER_REPLY_PID_PATTERN.find(unescaped)?.let { match ->
+        match.groupValues[1].ifEmpty { match.groupValues[2] }.toIntOrNull()
+    }?.takeIf { it > 0 }
 }
 
 private fun matchesUserThreadsIdentity(html: String, responseUrl: String, uid: Int): Boolean {
@@ -462,3 +631,13 @@ private val USER_THREAD_NEXT_TEXT_PATTERN = Regex(
     RegexOption.IGNORE_CASE,
 )
 private val USER_THREAD_TAG_PATTERN = Regex("""<[^>]*>""")
+private val USER_REPLY_LINK_PATTERN = Regex(
+    """<a\b[^>]*href=["']([^"']*(?:thread-\d+-|mod=viewthread[^"']*\btid=\d+|goto=findpost[^"']*\bptid=\d+)[^"']*)["'][^>]*>([\s\S]*?)</a>""",
+    RegexOption.IGNORE_CASE,
+)
+private val USER_REPLY_PTID_PATTERN = Regex("""\bptid=(\d+)""", RegexOption.IGNORE_CASE)
+private val USER_REPLY_PID_PATTERN = Regex("""\bpid=(\d+)|#pid(\d+)""", RegexOption.IGNORE_CASE)
+private val USER_REPLY_EXCERPT_PATTERN = Regex(
+    """<div\b[^>]*class=["'][^"']*\b(?:xg1|quote|reply_content)\b[^"']*["'][^>]*>([\s\S]*?)</div>|<p\b[^>]*class=["'][^"']*\b(?:xg1|reply_excerpt)\b[^"']*["'][^>]*>([\s\S]*?)</p>""",
+    RegexOption.IGNORE_CASE,
+)
