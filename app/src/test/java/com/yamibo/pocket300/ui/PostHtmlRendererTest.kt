@@ -131,4 +131,56 @@ class PostHtmlRendererTest {
             decodePostHtmlEntities("https://bbs.yamibo.com/forum.php?mod=redirect&amp;goto=findpost&amp;pid=1"),
         )
     }
+
+    @Test
+    fun preservesBareNewlinesAndLeadingIndentInPostHtml() {
+        val raw = "    第一段\r\n    第二段\r\n\r\n　　第三段"
+
+        assertEquals(
+            "&nbsp;&nbsp;&nbsp;&nbsp;第一段<br />&nbsp;&nbsp;&nbsp;&nbsp;第二段<br /><br />　　第三段",
+            normalizePostHtmlForParsing(raw),
+        )
+    }
+
+    @Test
+    fun avoidsDoublingDiscuzBrNewlinesWhileKeepingExtraBlankLines() {
+        val raw = "第一段<br />\r\n第二段<br />\r\n\r\n第三段"
+
+        assertEquals(
+            "第一段<br />第二段<br /><br />第三段",
+            normalizePostHtmlForParsing(raw),
+        )
+    }
+
+    @Test
+    fun keepsHtmlTagAttributeNewlinesAndSeparatesTableRowsAndHr() {
+        val raw = "<img\nsrc=\"a.jpg\" /><table><tr><td>甲</td><td>乙</td></tr>\n<tr><td>丙</td></tr></table><hr class=\"l\" />丁"
+
+        assertEquals(
+            "<img\nsrc=\"a.jpg\" /><table><tr><td>甲</td> <td>乙</td> </tr><br /><tr><td>丙</td> </tr><br /></table><br />丁",
+            normalizePostHtmlForParsing(raw),
+        )
+    }
+
+    @Test
+    fun trimsOnlyLeadingBlankLinesWhilePreservingParagraphIndent() {
+        assertEquals("　　第一段\n　　第二段", trimLeadingBlankLines("\n  \n　　第一段\n　　第二段"))
+        assertEquals("    缩进文本", trimLeadingBlankLines("\n    缩进文本"))
+        assertEquals("", trimLeadingBlankLines(" \n\t\n  "))
+    }
+
+    @Test
+    fun readerParagraphBlocksPreservesBlankLinesAndCapsExcessiveGaps() {
+        val text = buildAnnotatedString {
+            append("　　第一段\n　　第二段\n\n　　场景切换\n   \n\n\n\n　　尾声")
+        }
+
+        val blocks = text.readerParagraphBlocks()
+
+        assertEquals(
+            listOf("　　第一段", "　　第二段", "　　场景切换", "　　尾声"),
+            blocks.map { it.text.text },
+        )
+        assertEquals(listOf(0, 0, 1, 2), blocks.map { it.blankLinesBefore })
+    }
 }

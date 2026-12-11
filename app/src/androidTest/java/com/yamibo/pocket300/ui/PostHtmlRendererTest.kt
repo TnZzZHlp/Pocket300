@@ -57,4 +57,50 @@ class PostHtmlRendererTest {
         )
         assertFalse(parts.filterIsInstance<PostHtmlPart.Text>().single { it.url != null }.quoted)
     }
+
+    @Test
+    fun preservesBareNewlinesAndLeadingIndentationInNovelPosts() {
+        val html = "　　第一段正文。\r\n    第二段正文。\r\n\r\n　　第三段场景切换。"
+        val text = parsePostHtml(html)
+            .filterIsInstance<PostHtmlPart.Text>()
+            .joinToString("") { it.value }
+
+        assertEquals(
+            "　　第一段正文。\n\u00A0\u00A0\u00A0\u00A0第二段正文。\n\n　　第三段场景切换。",
+            text,
+        )
+    }
+
+    @Test
+    fun preservesLineBreaksAroundInlineSmileyImages() {
+        val html = """第一段<img src="https://bbs.yamibo.com/static/image/smiley/default/smile.gif" /><br />第二段<br /><img src="https://bbs.yamibo.com/static/image/smiley/default/smile.gif" />第三段"""
+        val parts = parsePostHtml(html)
+
+        assertEquals(5, parts.size)
+        assertEquals("第一段", (parts[0] as PostHtmlPart.Text).value)
+        assertTrue(parts[1] is PostHtmlPart.Image)
+        assertEquals("\n第二段\n", (parts[2] as PostHtmlPart.Text).value)
+        assertTrue(parts[3] is PostHtmlPart.Image)
+        assertEquals("第三段", (parts[4] as PostHtmlPart.Text).value)
+    }
+
+    @Test
+    fun preservesDiscuzBrAndBlankLinesWithoutCollapsingIntoSingleParagraph() {
+        val html = "　　第一段<br />\r\n　　第二段<br />\r\n<br />\r\n　　第三段"
+        val text = parsePostHtml(html)
+            .filterIsInstance<PostHtmlPart.Text>()
+            .joinToString("") { it.value }
+
+        assertEquals("　　第一段\n　　第二段\n\n　　第三段", text)
+    }
+
+    @Test
+    fun separatesTableRowsAndHorizontalRulesIntoDistinctLines() {
+        val html = "<table><tr><td>第一行</td></tr><tr><td>第二行</td></tr></table><hr />第三行"
+        val text = parsePostHtml(html)
+            .filterIsInstance<PostHtmlPart.Text>()
+            .joinToString("") { it.value }
+
+        assertTrue("Expected distinct lines, got: $text", text.lines().map(String::trim).filter(String::isNotEmpty) == listOf("第一行", "第二行", "第三行"))
+    }
 }
