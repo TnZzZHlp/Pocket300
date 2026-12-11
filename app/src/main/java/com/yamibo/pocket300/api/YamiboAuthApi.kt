@@ -1,9 +1,11 @@
 package com.yamibo.pocket300.api
 
 import com.yamibo.pocket300.logging.AppLogger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
 import java.net.URI
 import java.time.Instant
 import java.time.ZoneId
@@ -108,7 +110,13 @@ class YamiboAuthApi(private val client: YamiboClient) {
         if (!isSelf) {
             val mobileResult = request(mapOf("module" to "profile", "uid" to uid.toString()))
             parseMobileProfileError(mobileResult)?.let { throw it }
-            parseMobileProfileResponse(mobileResult, uid)?.let { return it }
+            parseMobileProfileResponse(mobileResult, uid)?.let { mobileProfile ->
+                if (mobileProfile.fields.any { it.label == LAST_VISIT_LABEL } || !client.isAuthenticated.value) {
+                    return mobileProfile
+                }
+                val supplemental = fetchSupplementalHtmlProfile(uid)
+                return if (supplemental != null) mergeUserProfiles(mobileProfile, supplemental) else mobileProfile
+            }
         }
         val params = buildMap {
             put("do", "profile")
@@ -118,7 +126,34 @@ class YamiboAuthApi(private val client: YamiboClient) {
             put("uid", uid.toString())
         }
         val response = client.requestPage("/home.php", params)
-        return parseUserProfilePage(response.html, response.url, uid, requireValidProfile = !isSelf)
+        val htmlProfile = parseUserProfilePage(response.html, response.url, uid, requireValidProfile = !isSelf)
+        if (isSelf && htmlProfile.fields.none { it.label == LAST_VISIT_LABEL }) {
+            val supplemental = fetchSupplementalMobileProfile(uid)
+            if (supplemental != null) return mergeUserProfiles(htmlProfile, supplemental)
+        }
+        return htmlProfile
+    }
+
+    private suspend fun fetchSupplementalHtmlProfile(uid: Int): YamiboUserProfile? = try {
+        val response = client.requestPage(
+            "/home.php",
+            mapOf("do" to "profile", "mobile" to "no", "mod" to "space", "uid" to uid.toString()),
+        )
+        parseUserProfilePage(response.html, response.url, uid, requireValidProfile = true)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        null
+    }
+
+    private suspend fun fetchSupplementalMobileProfile(uid: Int): YamiboUserProfile? = try {
+        val mobileResult = request(mapOf("module" to "profile", "uid" to uid.toString()))
+        if (parseMobileProfileError(mobileResult) != null) null
+        else parseMobileProfileResponse(mobileResult, uid)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        null
     }
 
     suspend fun getCurrentSession(forceRefresh: Boolean = false): YamiboSession? {
@@ -335,29 +370,42 @@ internal fun parseMobileProfileResponse(response: DiscuzResponse, uid: Int): Yam
 
     val groupTitle = space.optJSONObject("group")?.stringOrNull("grouptitle")
         ?: space.optJSONObject("admingroup")?.stringOrNull("grouptitle")
+    val status = space.optJSONObject("status")
     addField("用户组", groupTitle)
-    addField("自定义头衔", space.stringOrNull("customstatus"))
-    addField("积分", space.stringOrNull("credits"))
-    addField("主题", space.stringOrNull("threads"))
-    addField("回帖", space.stringOrNull("posts"))
-    addField("好友", space.stringOrNull("friends"))
+    addField("自定义头衔", space.scalarText("customstatus"))
+    addField("积分", space.scalarText("credits"))
+    addField("主题", space.scalarText("threads"))
+    addField("回帖", space.scalarText("posts"))
+    addField("好友", space.scalarText("friends"))
 
     val extCredits = variables.optJSONObject("extcredits")
     if (extCredits != null) {
         for (index in 1..8) {
             val meta = extCredits.optJSONObject(index.toString()) ?: continue
             val title = meta.stringOrNull("title")?.let(::htmlText)?.takeIf(String::isNotEmpty) ?: continue
-            val amount = space.stringOrNull("extcredits$index")?.trim()?.takeIf(String::isNotEmpty) ?: continue
+            val amount = space.scalarText("extcredits$index") ?: continue
             val unit = meta.stringOrNull("unit")?.let(::htmlText).orEmpty()
             addField(title, if (unit.isNotEmpty()) "$amount $unit" else amount)
         }
     }
 
-    addField("注册时间", formatProfileTimeValue(space.stringOrNull("regdate")))
-    addField("最后访问", formatProfileTimeValue(space.stringOrNull("lastvisit")))
-    addField("最后活动", formatProfileTimeValue(space.stringOrNull("lastactivity")))
-    addField("最后发表", formatProfileTimeValue(space.stringOrNull("lastpost")))
-    space.stringOrNull("oltime")?.trim()?.toIntOrNull()?.takeIf { it > 0 }?.let { hours ->
+    addField("注册时间", formatProfileTimeValue(space.scalarText("regdate")))
+    addField(
+        LAST_VISIT_LABEL,
+        formatProfileTimeValue(space.scalarText("lastvisit"))
+            ?: formatProfileTimeValue(status?.scalarText("lastvisit")),
+    )
+    addField(
+        "最后活动",
+        formatProfileTimeValue(space.scalarText("lastactivity"))
+            ?: formatProfileTimeValue(status?.scalarText("lastactivity")),
+    )
+    addField(
+        "最后发表",
+        formatProfileTimeValue(space.scalarText("lastpost"))
+            ?: formatProfileTimeValue(status?.scalarText("lastpost")),
+    )
+    space.scalarText("oltime")?.toIntOrNull()?.takeIf { it > 0 }?.let { hours ->
         addField("在线时间", "$hours 小时")
     }
     addField("个人签名", space.stringOrNull("sightml"))
@@ -386,6 +434,30 @@ internal fun formatProfileTimeValue(
 }
 
 private val PROFILE_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+private const val LAST_VISIT_LABEL = "最后访问"
+
+internal fun mergeUserProfiles(
+    primary: YamiboUserProfile,
+    supplemental: YamiboUserProfile,
+): YamiboUserProfile {
+    val existingLabels = primary.fields.mapTo(mutableSetOf()) { it.label.trim() }
+    val mergedFields = buildList {
+        addAll(primary.fields)
+        supplemental.fields.forEach { field ->
+            if (field.label.trim() !in existingLabels) {
+                existingLabels += field.label.trim()
+                add(field)
+            }
+        }
+    }
+    return primary.copy(
+        displayName = primary.displayName?.takeIf(String::isNotBlank) ?: supplemental.displayName,
+        fields = mergedFields,
+    )
+}
+
+private fun JSONObject.scalarText(key: String): String? =
+    opt(key)?.takeUnless { it === JSONObject.NULL }?.toString()?.trim()?.takeIf(String::isNotEmpty)
 
 private fun throwResponseError(response: DiscuzResponse): Nothing {
     val serverCode = response.message?.code?.takeIf(String::isNotEmpty)

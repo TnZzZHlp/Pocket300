@@ -79,6 +79,88 @@ class YamiboThreadsApiTest {
         assertFalse(page.pagination.hasNextPage)
     }
 
+    @Test
+    fun parsesUserThreadsMobilePageWithPaginationAndDeduplication() {
+        val html = """
+            <div class="threadlist">
+              <ul>
+                <li>
+                  <a href="forum.php?mod=viewthread&amp;tid=12345&amp;mobile=2">
+                    第一篇主题<span class="num">28</span>
+                  </a>
+                  <a href="forum-6-1.html">動漫區</a>
+                  <span>2026-11-20 18:30</span>
+                </li>
+                <li>
+                  <a href="thread-12345-1-1.html">重复主题应去重</a>
+                </li>
+                <li>
+                  <a href="thread-67890-1-1.html">第二篇主题</a>
+                  <span>回复 5 / 320</span>
+                  <span>3 天前</span>
+                </li>
+              </ul>
+              <div class="pg"><a class="nxt" href="home.php?mod=space&amp;uid=42&amp;do=thread&amp;page=2">下一页</a></div>
+            </div>
+        """.trimIndent()
+
+        val page = parseUserThreadsPage(
+            html = html,
+            responseUrl = "$YAMIBO_ORIGIN/home.php?mod=space&uid=42&do=thread&page=1",
+            uid = 42,
+            page = 1,
+        )
+
+        assertEquals(42, page.uid)
+        assertTrue(page.pagination.hasNextPage)
+        assertEquals(2, page.threads.size)
+
+        assertEquals(12345, page.threads[0].id)
+        assertEquals("第一篇主题", page.threads[0].subject)
+        assertEquals("動漫區", page.threads[0].forumName)
+        assertEquals(28, page.threads[0].replyCount)
+        assertEquals("2026-11-20 18:30", page.threads[0].createdAtText)
+
+        assertEquals(67890, page.threads[1].id)
+        assertEquals("第二篇主题", page.threads[1].subject)
+        assertEquals(5, page.threads[1].replyCount)
+        assertEquals(320, page.threads[1].viewCount)
+        assertEquals("3 天前", page.threads[1].createdAtText)
+    }
+
+    @Test
+    fun returnsEmptyUserThreadsPageWithoutNextPage() {
+        val html = """<div class="threadlist"><ul><li>还没有相关的帖子</li></ul></div>"""
+        val page = parseUserThreadsPage(
+            html = html,
+            responseUrl = "$YAMIBO_ORIGIN/home.php?mod=space&uid=42&do=thread&page=1",
+            uid = 42,
+            page = 1,
+        )
+        assertTrue(page.threads.isEmpty())
+        assertFalse(page.pagination.hasNextPage)
+    }
+
+    @Test(expected = YamiboApiException::class)
+    fun rejectsLoginRedirectWhenParsingUserThreads() {
+        parseUserThreadsPage(
+            html = "<form id='loginform'></form>",
+            responseUrl = "$YAMIBO_ORIGIN/member.php?mod=logging&action=login",
+            uid = 42,
+            page = 1,
+        )
+    }
+
+    @Test(expected = YamiboApiException::class)
+    fun rejectsMismatchedUidRedirectWhenParsingUserThreads() {
+        parseUserThreadsPage(
+            html = """<ul><li><a href="thread-1-1-1.html">他人主题</a></li></ul>""",
+            responseUrl = "$YAMIBO_ORIGIN/home.php?mod=space&uid=999&do=thread",
+            uid = 42,
+            page = 1,
+        )
+    }
+
     private companion object {
         val FIXTURE = """
           {

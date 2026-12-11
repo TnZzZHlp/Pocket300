@@ -35,6 +35,7 @@ import com.yamibo.pocket300.ui.icons.Logout
 import com.yamibo.pocket300.ui.icons.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import com.yamibo.pocket300.ui.icons.DownloadForOffline
+import com.yamibo.pocket300.ui.icons.EditNote
 import com.yamibo.pocket300.ui.icons.History
 import com.yamibo.pocket300.ui.icons.Visibility
 import com.yamibo.pocket300.ui.icons.VisibilityOff
@@ -266,6 +267,7 @@ internal fun ProfileScreen(
     onAuthStateChanged: () -> Unit,
     onDownloads: () -> Unit,
     onHistory: () -> Unit,
+    onMyThreads: (YamiboSession) -> Unit = {},
     onSettings: () -> Unit,
 ) {
     var sessionState: LoadState<YamiboSession?> by remember {
@@ -360,6 +362,7 @@ internal fun ProfileScreen(
                     onRefreshFinished = { isRefreshing = false },
                     onDownloads = onDownloads,
                     onHistory = onHistory,
+                    onMyThreads = { onMyThreads(current.value) },
                     onLoggedOut = {
                         isRefreshing = false
                         ProfileScreenCache.clear()
@@ -651,6 +654,7 @@ private fun ProfileSummary(
     onRefreshFinished: () -> Unit,
     onDownloads: () -> Unit,
     onHistory: () -> Unit,
+    onMyThreads: () -> Unit,
     onLoggedOut: () -> Unit,
     listState: LazyListState,
 ) {
@@ -865,6 +869,24 @@ private fun ProfileSummary(
                 onCheckIn = { checkingIn = true },
                 onRetry = { checkInReload++ },
             )
+        }
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp),
+                shape = MaterialTheme.shapes.large,
+                colors = pocketCardColors(),
+                border = pocketCardBorder(),
+            ) {
+                ProfileLocalLibraryRow(
+                    icon = Icons.Rounded.EditNote,
+                    title = R.string.profile_my_threads,
+                    description = R.string.profile_my_threads_description,
+                    count = 0,
+                    onClick = onMyThreads,
+                )
+            }
         }
         item {
             ProfileLocalLibraryCard(

@@ -1,5 +1,8 @@
 package com.yamibo.pocket300.ui.screens
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,10 +40,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,23 +55,33 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
+import com.yamibo.pocket300.api.GetUserThreadsInput
 import com.yamibo.pocket300.api.YamiboPostAuthor
 import com.yamibo.pocket300.api.YamiboProfileField
 import com.yamibo.pocket300.api.YamiboUserProfile
+import com.yamibo.pocket300.api.YamiboUserThread
+import com.yamibo.pocket300.api.YamiboUserThreadsPage
 import com.yamibo.pocket300.api.yamiboAvatarUrl
 import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.ThreadExternalLinkMenuButton
 import com.yamibo.pocket300.ui.api
+import com.yamibo.pocket300.ui.components.AutoLoadNextPage
+import com.yamibo.pocket300.ui.components.ListFooter
 import com.yamibo.pocket300.ui.components.PostAuthorAvatar
 import com.yamibo.pocket300.ui.components.SectionLabel
+import com.yamibo.pocket300.ui.components.ThreadCardContent
+import com.yamibo.pocket300.ui.components.ThreadCardSurface
 import com.yamibo.pocket300.ui.icons.OpenInNew
 import com.yamibo.pocket300.ui.load
 import com.yamibo.pocket300.ui.openInExternalBrowser
 import com.yamibo.pocket300.ui.theme.pocketCardBorder
 import com.yamibo.pocket300.ui.theme.pocketCardColors
+import com.yamibo.pocket300.ui.threadWebUrl
 import com.yamibo.pocket300.ui.userProfileWebUrl
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 internal class UserProfileCacheStore(
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
@@ -75,6 +92,9 @@ internal class UserProfileCacheStore(
 
     private val entries = LinkedHashMap<Int, Entry>(16, 0.75f, true)
     private var activeScopeKey: Int = 0
+
+    @Synchronized
+    fun currentScope(): Int = activeScopeKey
 
     @Synchronized
     fun setScope(scopeKey: Int) {
@@ -94,7 +114,8 @@ internal class UserProfileCacheStore(
     }
 
     @Synchronized
-    fun put(uid: Int, profile: YamiboUserProfile) {
+    fun put(uid: Int, profile: YamiboUserProfile, expectedScopeKey: Int = activeScopeKey) {
+        if (activeScopeKey != expectedScopeKey) return
         entries[uid] = Entry(profile, clockMillis())
         while (entries.size > maxEntries) {
             val eldestKey = entries.entries.firstOrNull()?.key ?: break
@@ -103,7 +124,8 @@ internal class UserProfileCacheStore(
     }
 
     @Synchronized
-    fun remove(uid: Int) {
+    fun remove(uid: Int, expectedScopeKey: Int = activeScopeKey) {
+        if (activeScopeKey != expectedScopeKey) return
         entries.remove(uid)
     }
 
@@ -120,11 +142,91 @@ internal class UserProfileCacheStore(
 
 internal val SharedUserProfileCache = UserProfileCacheStore()
 
+internal class UserThreadsCacheStore(
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
+    private val ttlMillis: Long = UserProfileCacheStore.DEFAULT_TTL_MILLIS,
+    private val maxEntries: Int = UserProfileCacheStore.MAX_ENTRIES,
+) {
+    private data class Entry(val page: YamiboUserThreadsPage, val savedAtMillis: Long)
+
+    private val entries = LinkedHashMap<Int, Entry>(16, 0.75f, true)
+    private var activeScopeKey: Int = 0
+
+    @Synchronized
+    fun currentScope(): Int = activeScopeKey
+
+    @Synchronized
+    fun setScope(scopeKey: Int) {
+        if (activeScopeKey != scopeKey) {
+            activeScopeKey = scopeKey
+            entries.clear()
+        }
+    }
+
+    @Synchronized
+    fun get(uid: Int): YamiboUserThreadsPage? = entries[uid]?.page
+
+    @Synchronized
+    fun isFresh(uid: Int): Boolean {
+        val entry = entries[uid] ?: return false
+        return clockMillis() - entry.savedAtMillis < ttlMillis
+    }
+
+    @Synchronized
+    fun put(uid: Int, page: YamiboUserThreadsPage, expectedScopeKey: Int = activeScopeKey) {
+        if (activeScopeKey != expectedScopeKey) return
+        entries[uid] = Entry(page, clockMillis())
+        while (entries.size > maxEntries) {
+            val eldestKey = entries.entries.firstOrNull()?.key ?: break
+            entries.remove(eldestKey)
+        }
+    }
+
+    @Synchronized
+    fun remove(uid: Int, expectedScopeKey: Int = activeScopeKey) {
+        if (activeScopeKey != expectedScopeKey) return
+        entries.remove(uid)
+    }
+
+    @Synchronized
+    fun clear() {
+        entries.clear()
+    }
+}
+
+internal val SharedUserThreadsCache = UserThreadsCacheStore()
+
+internal fun mergeUserThreadPages(
+    existing: List<YamiboUserThread>,
+    incoming: List<YamiboUserThread>,
+): List<YamiboUserThread> {
+    if (existing.isEmpty()) return incoming.distinctBy(YamiboUserThread::id)
+    val seen = existing.mapTo(mutableSetOf()) { it.id }
+    return buildList(existing.size + incoming.size) {
+        addAll(existing)
+        incoming.forEach { thread ->
+            if (seen.add(thread.id)) add(thread)
+        }
+    }
+}
+
+private suspend fun loadUserThreadsFirstPage(uid: Int): LoadState<YamiboUserThreadsPage> {
+    val requestScope = SharedUserThreadsCache.currentScope()
+    val result = load { api.threads.getUserThreads(GetUserThreadsInput(uid = uid, page = 1)) }
+    when (result) {
+        is LoadState.Ready -> SharedUserThreadsCache.put(uid, result.value, requestScope)
+        is LoadState.Failed -> SharedUserThreadsCache.remove(uid, requestScope)
+        LoadState.Loading -> Unit
+    }
+    return result
+}
+
 private suspend fun loadOtherUserProfile(uid: Int): LoadState<YamiboUserProfile> {
+    val requestScope = SharedUserProfileCache.currentScope()
     val result = load { api.auth.getUserProfile(uid, isSelf = false) }
     when (result) {
-        is LoadState.Ready -> SharedUserProfileCache.put(uid, result.value)
-        is LoadState.Failed -> SharedUserProfileCache.remove(uid)
+        is LoadState.Ready -> SharedUserProfileCache.put(uid, result.value, requestScope)
+        is LoadState.Failed -> SharedUserProfileCache.remove(uid, requestScope)
         LoadState.Loading -> Unit
     }
     return result
@@ -140,15 +242,16 @@ internal fun UserProfileBottomSheet(
 ) {
     val uid = author.id?.takeIf { it > 0 } ?: return
     val context = LocalContext.current
+    val isAuthenticated by api.auth.isAuthenticated.collectAsState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var reload by remember(uid) { mutableIntStateOf(0) }
-    var state by remember(uid, offlineOnly) {
+    var reload by remember(uid, isAuthenticated) { mutableIntStateOf(0) }
+    var state by remember(uid, offlineOnly, isAuthenticated) {
         mutableStateOf<LoadState<YamiboUserProfile>>(
             SharedUserProfileCache.get(uid)?.let { LoadState.Ready(it) } ?: LoadState.Loading,
         )
     }
 
-    LaunchedEffect(uid, offlineOnly, reload) {
+    LaunchedEffect(uid, offlineOnly, isAuthenticated, reload) {
         if (offlineOnly) return@LaunchedEffect
         if (reload == 0 && SharedUserProfileCache.isFresh(uid)) return@LaunchedEffect
         if (state !is LoadState.Ready) state = LoadState.Loading
@@ -300,28 +403,41 @@ internal fun UserProfileBottomSheet(
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun UserProfileScreen(
     uid: Int,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
     initialName: String = "",
     initialAvatarUrl: String = "",
     offlineOnly: Boolean = false,
     onBack: () -> Unit,
+    onThread: (YamiboUserThread) -> Unit,
 ) {
     val context = LocalContext.current
-    var reload by remember(uid) { mutableIntStateOf(0) }
-    var isRefreshing by remember(uid) { mutableStateOf(false) }
-    var state by remember(uid, offlineOnly) {
+    val isAuthenticated by api.auth.isAuthenticated.collectAsState()
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    var reload by remember(uid, isAuthenticated) { mutableIntStateOf(0) }
+    var threadsReload by remember(uid, isAuthenticated) { mutableIntStateOf(0) }
+    var threadsGeneration by remember(uid, isAuthenticated) { mutableIntStateOf(0) }
+    var loadMoreJob by remember(uid, isAuthenticated) { mutableStateOf<Job?>(null) }
+    var isRefreshing by remember(uid, isAuthenticated) { mutableStateOf(false) }
+    var state by remember(uid, offlineOnly, isAuthenticated) {
         mutableStateOf<LoadState<YamiboUserProfile>>(
-            if (offlineOnly) {
-                SharedUserProfileCache.get(uid)?.let { LoadState.Ready(it) } ?: LoadState.Loading
-            } else {
-                SharedUserProfileCache.get(uid)?.let { LoadState.Ready(it) } ?: LoadState.Loading
-            },
+            SharedUserProfileCache.get(uid)?.let { LoadState.Ready(it) } ?: LoadState.Loading,
         )
     }
+    var threadsState by remember(uid, offlineOnly, isAuthenticated) {
+        mutableStateOf<LoadState<YamiboUserThreadsPage>>(
+            SharedUserThreadsCache.get(uid)?.let { LoadState.Ready(it) } ?: LoadState.Loading,
+        )
+    }
+    var isLoadingMoreThreads by remember(uid, isAuthenticated) { mutableStateOf(false) }
+    var loadMoreError by remember(uid, isAuthenticated) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(uid, offlineOnly, reload) {
+    LaunchedEffect(uid, offlineOnly, isAuthenticated, reload) {
         if (offlineOnly) {
             isRefreshing = false
             return@LaunchedEffect
@@ -344,6 +460,63 @@ internal fun UserProfileScreen(
         }
     }
 
+    LaunchedEffect(uid, offlineOnly, isAuthenticated, reload, threadsReload) {
+        if (offlineOnly) return@LaunchedEffect
+        val forceRefresh = reload > 0 || threadsReload > 0
+        if (!forceRefresh && SharedUserThreadsCache.isFresh(uid)) return@LaunchedEffect
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        isLoadingMoreThreads = false
+        threadsGeneration++
+        if (threadsState !is LoadState.Ready) threadsState = LoadState.Loading
+        loadMoreError = null
+        val fetched = loadUserThreadsFirstPage(uid)
+        threadsState = if (fetched is LoadState.Failed && ("登录" in fetched.message || "权限" in fetched.message)) {
+            fetched
+        } else {
+            mergeProfileRefresh(threadsState, fetched)
+        }
+    }
+
+    fun loadNextThreadsPage() {
+        val current = (threadsState as? LoadState.Ready)?.value ?: return
+        if (offlineOnly || isLoadingMoreThreads || !current.pagination.hasNextPage) return
+        val generation = threadsGeneration
+        val requestScope = SharedUserThreadsCache.currentScope()
+        isLoadingMoreThreads = true
+        loadMoreError = null
+        val nextPage = current.pagination.page + 1
+        loadMoreJob = coroutineScope.launch {
+            try {
+                when (val fetched = load { api.threads.getUserThreads(GetUserThreadsInput(uid = uid, page = nextPage)) }) {
+                    is LoadState.Ready -> {
+                        if (generation == threadsGeneration && requestScope == SharedUserThreadsCache.currentScope()) {
+                            val latest = (threadsState as? LoadState.Ready)?.value ?: current
+                            val mergedThreads = mergeUserThreadPages(latest.threads, fetched.value.threads)
+                            val hasMore = fetched.value.pagination.hasNextPage && mergedThreads.size > latest.threads.size
+                            val merged = latest.copy(
+                                threads = mergedThreads,
+                                pagination = fetched.value.pagination.copy(hasNextPage = hasMore),
+                            )
+                            SharedUserThreadsCache.put(uid, merged, requestScope)
+                            threadsState = LoadState.Ready(merged)
+                        }
+                    }
+                    is LoadState.Failed -> {
+                        if (generation == threadsGeneration) {
+                            loadMoreError = fetched.message
+                        }
+                    }
+                    LoadState.Loading -> Unit
+                }
+            } finally {
+                if (generation == threadsGeneration) {
+                    isLoadingMoreThreads = false
+                }
+            }
+        }
+    }
+
     val loaded = (state as? LoadState.Ready)?.value
     val partitioned = remember(loaded?.fields) {
         partitionProfileFields(loaded?.fields.orEmpty())
@@ -361,6 +534,15 @@ internal fun UserProfileScreen(
         )
     }
     val profileWebUrl = loaded?.profileUrl?.takeIf(String::isNotBlank) ?: userProfileWebUrl(uid)
+    val readyThreadsPage = (threadsState as? LoadState.Ready)?.value
+
+    if (!offlineOnly && readyThreadsPage != null) {
+        AutoLoadNextPage(
+            listState = listState,
+            hasNextPage = readyThreadsPage.pagination.hasNextPage && !isLoadingMoreThreads && loadMoreError == null,
+            onLoadMore = ::loadNextThreadsPage,
+        )
+    }
 
     ScreenScaffold(
         title = displayName,
@@ -374,22 +556,25 @@ internal fun UserProfileScreen(
             }
         },
         isRefreshing = !offlineOnly && isRefreshing,
+        onTopBarDoubleClick = { coroutineScope.launch { listState.animateScrollToItem(0) } },
         actions = {
             ThreadExternalLinkMenuButton(url = profileWebUrl)
         },
     ) { padding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+            contentPadding = PaddingValues(vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
+            item(key = "profile-hero") {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
                         .widthIn(max = 720.dp),
                     shape = RoundedCornerShape(24.dp),
                     colors = pocketCardColors(),
@@ -426,10 +611,11 @@ internal fun UserProfileScreen(
             }
 
             if (offlineOnly) {
-                item {
+                item(key = "profile-offline") {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
                             .widthIn(max = 720.dp),
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -442,53 +628,352 @@ internal fun UserProfileScreen(
                         )
                     }
                 }
-            } else when (val current = state) {
-                LoadState.Loading -> item {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator()
+            } else {
+                when (val current = state) {
+                    LoadState.Loading -> item(key = "profile-loading") {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    }
+
+                    is LoadState.Failed -> item(key = "profile-error") {
+                        EmptyState(
+                            title = stringResource(R.string.user_profile_unavailable),
+                            message = current.message,
+                            onRetry = {
+                                state = LoadState.Loading
+                                reload++
+                            },
+                        )
+                    }
+
+                    is LoadState.Ready -> {
+                        if (partitioned.details.isNotEmpty()) {
+                            item(key = "profile-details") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
+                                        .widthIn(max = 720.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    SectionLabel(stringResource(R.string.user_profile_details_heading))
+                                    UserProfileFieldsCard(partitioned.details)
+                                }
+                            }
+                        } else if (partitioned.highlights.isEmpty()) {
+                            item(key = "profile-empty") {
+                                EmptyState(
+                                    title = stringResource(R.string.user_profile_empty),
+                                    message = "",
+                                )
+                            }
+                        }
                     }
                 }
 
-                is LoadState.Failed -> item {
-                    EmptyState(
-                        title = stringResource(R.string.user_profile_unavailable),
-                        message = current.message,
-                        onRetry = {
-                            state = LoadState.Loading
-                            reload++
-                        },
-                    )
+                item(key = "user-threads-heading") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .widthIn(max = 720.dp),
+                    ) {
+                        SectionLabel(stringResource(R.string.user_profile_threads_heading))
+                    }
                 }
 
-                is LoadState.Ready -> {
-                    if (partitioned.details.isNotEmpty()) {
-                        item {
-                            Column(
+                when (val currentThreads = threadsState) {
+                    LoadState.Loading -> item(key = "user-threads-loading") {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                        }
+                    }
+
+                    is LoadState.Failed -> item(key = "user-threads-error") {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .widthIn(max = 720.dp),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = pocketCardColors(),
+                            border = pocketCardBorder(),
+                        ) {
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .widthIn(max = 720.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                SectionLabel(stringResource(R.string.user_profile_details_heading))
-                                UserProfileFieldsCard(partitioned.details)
+                                Text(
+                                    text = currentThreads.message.ifBlank {
+                                        stringResource(R.string.user_profile_threads_unavailable)
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = {
+                                        threadsState = LoadState.Loading
+                                        threadsReload++
+                                    },
+                                ) {
+                                    Text(stringResource(R.string.action_retry))
+                                }
                             }
                         }
-                    } else if (partitioned.highlights.isEmpty()) {
-                        item {
-                            EmptyState(
-                                title = stringResource(R.string.user_profile_empty),
-                                message = "",
-                            )
+                    }
+
+                    is LoadState.Ready -> {
+                        val threads = currentThreads.value.threads
+                        if (threads.isEmpty()) {
+                            item(key = "user-threads-empty") {
+                                Text(
+                                    text = stringResource(R.string.user_profile_threads_empty),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                )
+                            }
+                        } else {
+                            items(threads, key = { "user-thread-${it.id}" }) { thread ->
+                                UserThreadCard(
+                                    thread = thread,
+                                    author = displayAuthor,
+                                    sharedTransitionScope = sharedTransitionScope,
+                                    animatedVisibilityScope = animatedVisibilityScope,
+                                    onClick = { onThread(thread) },
+                                )
+                            }
+                            item(key = "user-threads-footer") {
+                                ListFooter(
+                                    hasNextPage = currentThreads.value.pagination.hasNextPage,
+                                    isLoadingMore = isLoadingMoreThreads,
+                                    onLoadMore = ::loadNextThreadsPage,
+                                    errorMessage = loadMoreError,
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            item { Spacer(Modifier.height(16.dp)) }
+            item(key = "profile-bottom-spacer") { Spacer(Modifier.height(16.dp)) }
         }
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+internal fun UserThreadsScreen(
+    uid: Int,
+    title: String,
+    authorName: String,
+    authorAvatarUrl: String,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    onBack: () -> Unit,
+    onThread: (YamiboUserThread) -> Unit,
+) {
+    val isAuthenticated by api.auth.isAuthenticated.collectAsState()
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    var reload by remember(uid, isAuthenticated) { mutableIntStateOf(0) }
+    var generation by remember(uid, isAuthenticated) { mutableIntStateOf(0) }
+    var loadMoreJob by remember(uid, isAuthenticated) { mutableStateOf<Job?>(null) }
+    var isRefreshing by remember(uid, isAuthenticated) { mutableStateOf(false) }
+    var state by remember(uid, isAuthenticated) {
+        mutableStateOf<LoadState<YamiboUserThreadsPage>>(
+            SharedUserThreadsCache.get(uid)?.let { LoadState.Ready(it) } ?: LoadState.Loading,
+        )
+    }
+    var isLoadingMore by remember(uid, isAuthenticated) { mutableStateOf(false) }
+    var loadMoreError by remember(uid, isAuthenticated) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(uid, isAuthenticated, reload) {
+        val forceRefresh = reload > 0
+        if (!forceRefresh && SharedUserThreadsCache.isFresh(uid)) {
+            isRefreshing = false
+            return@LaunchedEffect
+        }
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        isLoadingMore = false
+        generation++
+        if (state !is LoadState.Ready) state = LoadState.Loading
+        loadMoreError = null
+        try {
+            val fetched = loadUserThreadsFirstPage(uid)
+            state = if (fetched is LoadState.Failed && ("登录" in fetched.message || "权限" in fetched.message)) {
+                fetched
+            } else {
+                mergeProfileRefresh(state, fetched)
+            }
+        } finally {
+            isRefreshing = false
+        }
+    }
+
+    fun loadNextPage() {
+        val current = (state as? LoadState.Ready)?.value ?: return
+        if (isLoadingMore || !current.pagination.hasNextPage) return
+        val activeGen = generation
+        val requestScope = SharedUserThreadsCache.currentScope()
+        isLoadingMore = true
+        loadMoreError = null
+        val nextPage = current.pagination.page + 1
+        loadMoreJob = coroutineScope.launch {
+            try {
+                when (val fetched = load { api.threads.getUserThreads(GetUserThreadsInput(uid = uid, page = nextPage)) }) {
+                    is LoadState.Ready -> {
+                        if (activeGen == generation && requestScope == SharedUserThreadsCache.currentScope()) {
+                            val latest = (state as? LoadState.Ready)?.value ?: current
+                            val mergedThreads = mergeUserThreadPages(latest.threads, fetched.value.threads)
+                            val hasMore = fetched.value.pagination.hasNextPage && mergedThreads.size > latest.threads.size
+                            val merged = latest.copy(
+                                threads = mergedThreads,
+                                pagination = fetched.value.pagination.copy(hasNextPage = hasMore),
+                            )
+                            SharedUserThreadsCache.put(uid, merged, requestScope)
+                            state = LoadState.Ready(merged)
+                        }
+                    }
+                    is LoadState.Failed -> {
+                        if (activeGen == generation) loadMoreError = fetched.message
+                    }
+                    LoadState.Loading -> Unit
+                }
+            } finally {
+                if (activeGen == generation) isLoadingMore = false
+            }
+        }
+    }
+
+    val readyPage = (state as? LoadState.Ready)?.value
+    val author = remember(uid, authorName, authorAvatarUrl) {
+        YamiboPostAuthor(
+            avatarUrl = authorAvatarUrl.takeIf(String::isNotBlank) ?: yamiboAvatarUrl(uid),
+            id = uid,
+            name = authorName,
+        )
+    }
+
+    if (readyPage != null) {
+        AutoLoadNextPage(
+            listState = listState,
+            hasNextPage = readyPage.pagination.hasNextPage && !isLoadingMore && loadMoreError == null,
+            onLoadMore = ::loadNextPage,
+        )
+    }
+
+    ScreenScaffold(
+        title = title,
+        onBack = onBack,
+        onRefresh = {
+            isRefreshing = true
+            reload++
+        },
+        isRefreshing = isRefreshing,
+        onTopBarDoubleClick = { coroutineScope.launch { listState.animateScrollToItem(0) } },
+    ) { padding ->
+        when (val current = state) {
+            LoadState.Loading -> Box(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator()
+            }
+
+            is LoadState.Failed -> Box(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentAlignment = Alignment.Center,
+            ) {
+                EmptyState(
+                    title = stringResource(R.string.user_profile_threads_unavailable),
+                    message = current.message,
+                    onRetry = {
+                        state = LoadState.Loading
+                        reload++
+                    },
+                )
+            }
+
+            is LoadState.Ready -> if (current.value.threads.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    EmptyState(
+                        title = stringResource(R.string.my_threads_empty),
+                        message = "",
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    items(current.value.threads, key = { "my-thread-${it.id}" }) { thread ->
+                        UserThreadCard(
+                            thread = thread,
+                            author = author,
+                            sharedTransitionScope = sharedTransitionScope,
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            onClick = { onThread(thread) },
+                        )
+                    }
+                    item(key = "my-threads-footer") {
+                        ListFooter(
+                            hasNextPage = current.value.pagination.hasNextPage,
+                            isLoadingMore = isLoadingMore,
+                            onLoadMore = ::loadNextPage,
+                            errorMessage = loadMoreError,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun UserThreadCard(
+    thread: YamiboUserThread,
+    author: YamiboPostAuthor,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    onClick: () -> Unit,
+) {
+    ThreadCardSurface(
+        onClick = onClick,
+        browserUrl = threadWebUrl(thread.id, webUrl = thread.webUrl),
+        modifier = with(sharedTransitionScope) {
+            Modifier.sharedBounds(
+                rememberSharedContentState("thread-${thread.id}"),
+                animatedVisibilityScope,
+            )
+        },
+    ) {
+        ThreadCardContent(
+            threadId = thread.id,
+            subject = thread.subject,
+            category = thread.forumName,
+            author = author,
+            dateText = thread.createdAtText,
+            replyCount = thread.replyCount,
+            viewCount = thread.viewCount,
+        )
     }
 }
 

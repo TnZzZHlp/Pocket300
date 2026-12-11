@@ -1,7 +1,10 @@
 package com.yamibo.pocket300.ui.screens
 
+import com.yamibo.pocket300.api.YamiboForumPagination
 import com.yamibo.pocket300.api.YamiboProfileField
 import com.yamibo.pocket300.api.YamiboUserProfile
+import com.yamibo.pocket300.api.YamiboUserThread
+import com.yamibo.pocket300.api.YamiboUserThreadsPage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -34,5 +37,35 @@ class UserProfileScreenTest {
         cache.setScope(1)
         assertNull(cache.get(2))
         assertNull(cache.get(3))
+    }
+
+    @Test
+    fun mergesUserThreadPagesWithoutDuplicateIds() {
+        val t1 = YamiboUserThread(1, "A", "板块", "2026-01-01", 1, 10, "https://bbs.yamibo.com/thread-1-1-1.html")
+        val t2 = YamiboUserThread(2, "B", "板块", "2026-01-02", 2, 20, "https://bbs.yamibo.com/thread-2-1-1.html")
+        val t3 = YamiboUserThread(3, "C", "板块", "2026-01-03", 3, 30, "https://bbs.yamibo.com/thread-3-1-1.html")
+
+        val merged = mergeUserThreadPages(listOf(t1, t2), listOf(t2, t3))
+        assertEquals(listOf(1, 2, 3), merged.map(YamiboUserThread::id))
+    }
+
+    @Test
+    fun invalidatesUserThreadsCacheOnScopeChangeAndRemoval() {
+        var now = 1_000L
+        val cache = UserThreadsCacheStore(clockMillis = { now }, ttlMillis = 5_000L, maxEntries = 2)
+        val page = YamiboUserThreadsPage(42, emptyList(), YamiboForumPagination(false, 1))
+
+        cache.put(42, page)
+        assertTrue(cache.isFresh(42))
+        cache.remove(42)
+        assertNull(cache.get(42))
+
+        cache.put(42, page)
+        cache.setScope(2)
+        assertNull(cache.get(42))
+
+        // Stale in-flight write from old scope must be ignored
+        cache.put(42, page, expectedScopeKey = 1)
+        assertNull(cache.get(42))
     }
 }
