@@ -52,6 +52,31 @@ data class DiscuzResponse(
 
 data class YamiboPageResponse(val html: String, val url: String)
 
+data class YamiboNoticeCounts(
+    val newPrompt: Int = 0,
+    val newPm: Int = 0,
+    val newMyPost: Int = 0,
+    val newPush: Int = 0,
+) {
+    val unreadNotifications: Int
+        get() = maxOf(newPrompt, newMyPost)
+
+    val totalUnread: Int
+        get() = unreadNotifications + newPm
+}
+
+internal fun parseNoticeCounts(variables: JSONObject?): YamiboNoticeCounts? {
+    val notice = variables?.objectOrNull("notice") ?: return null
+    fun countField(key: String): Int =
+        notice.opt(key)?.toString()?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+    return YamiboNoticeCounts(
+        newPrompt = countField("newprompt"),
+        newPm = countField("newpm"),
+        newMyPost = countField("newmypost"),
+        newPush = countField("newpush"),
+    )
+}
+
 internal data class CachedSessionEntry(
     val session: YamiboSession?,
     val recordedAtMillis: Long,
@@ -83,6 +108,9 @@ class YamiboClient(
     )
     val isAuthenticated: StateFlow<Boolean> = _isAuthenticated.asStateFlow()
 
+    private val _noticeCounts = MutableStateFlow(YamiboNoticeCounts())
+    val noticeCounts: StateFlow<YamiboNoticeCounts> = _noticeCounts.asStateFlow()
+
     private val sessionLock = Any()
     private var cachedSessionEntry: CachedSessionEntry? = null
     private var lastKnownUid: Int? = null
@@ -99,6 +127,7 @@ class YamiboClient(
             _isAuthenticated.value = authenticated
             if (!authenticated) {
                 cachedSessionEntry = CachedSessionEntry(null, clockMillis())
+                _noticeCounts.value = YamiboNoticeCounts()
                 if (lastKnownUid != null || previousAuth) {
                     lastKnownUid = null
                     authVersion++
@@ -141,6 +170,20 @@ class YamiboClient(
             val entry = cachedSessionEntry ?: return null
             if (now - entry.recordedAtMillis >= maxAgeMillis) return null
             return entry
+        }
+    }
+
+    internal fun clearUnreadPromptCount() {
+        val current = _noticeCounts.value
+        if (current.newPrompt != 0 || current.newMyPost != 0) {
+            _noticeCounts.value = current.copy(newPrompt = 0, newMyPost = 0)
+        }
+    }
+
+    internal fun clearUnreadPmCount() {
+        val current = _noticeCounts.value
+        if (current.newPm != 0) {
+            _noticeCounts.value = current.copy(newPm = 0)
         }
     }
 
@@ -193,6 +236,9 @@ class YamiboClient(
         ).also { response ->
             if (variables != null && variables.has("member_uid")) {
                 updateCachedSession(parseSession(response))
+            }
+            parseNoticeCounts(variables)?.let { counts ->
+                _noticeCounts.value = counts
             }
         }
     }
