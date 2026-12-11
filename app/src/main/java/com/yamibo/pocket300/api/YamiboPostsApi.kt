@@ -1,5 +1,7 @@
 package com.yamibo.pocket300.api
 
+import kotlinx.coroutines.CancellationException
+
 import com.yamibo.pocket300.logging.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,6 +30,15 @@ data class ReplyToThreadInput(
     val threadId: Int,
     val message: String,
     val attachmentIds: List<Int> = emptyList(),
+    val quotePostId: Int? = null,
+)
+
+internal data class DiscuzQuoteMetadata(
+    val repPid: String,
+    val repPost: String,
+    val noticeAuthor: String = "",
+    val noticeTrimStr: String = "",
+    val noticeAuthorMsg: String = "",
 )
 
 data class CommentOnPostInput(
@@ -277,21 +288,53 @@ class YamiboPostsApi(private val client: YamiboClient) {
     suspend fun replyToThread(input: ReplyToThreadInput): YamiboReplyResult {
         require(input.forumId > 0) { "forumId must be a positive integer" }
         require(input.threadId > 0) { "threadId must be a positive integer" }
+        input.quotePostId?.let { require(it > 0) { "quotePostId must be a positive integer" } }
         val message = input.message.trim()
         require(message.isNotEmpty()) { "message must not be blank" }
 
         val session = YamiboAuthApi(client).requireSessionWithFormHash("百合会未返回回帖所需的校验值")
+        val quoteMetadata = input.quotePostId?.let { postId ->
+            fetchQuoteMetadata(
+                forumId = input.forumId,
+                threadId = input.threadId,
+                postId = postId,
+            )
+        }
 
         val response = client.requestMobileApi(
             parameters = replyToThreadParameters(input),
-            form = replyToThreadForm(session.formHash, message, input.attachmentIds),
+            form = replyToThreadForm(
+                formHash = session.formHash,
+                message = message,
+                attachmentIds = input.attachmentIds,
+                quote = quoteMetadata,
+            ),
         )
         val result = parseReplyResult(response, input.threadId)
         invalidateThreadCache(input.threadId)
         AppLogger.info(TAG) {
-            "Reply submitted for thread ${input.threadId}; pendingModeration=${result.pendingModeration}"
+            "Reply submitted for thread ${input.threadId}; quotePostId=${input.quotePostId}; pendingModeration=${result.pendingModeration}"
         }
         return result
+    }
+
+    private suspend fun fetchQuoteMetadata(
+        forumId: Int,
+        threadId: Int,
+        postId: Int,
+    ): DiscuzQuoteMetadata {
+        val page = client.requestPage(
+            "/forum.php",
+            mapOf(
+                "mod" to "post",
+                "action" to "reply",
+                "fid" to forumId.toString(),
+                "tid" to threadId.toString(),
+                "repquote" to postId.toString(),
+                "mobile" to "2",
+            ),
+        )
+        return parseDiscuzQuoteMetadata(page.html, postId)
     }
 
     suspend fun commentOnPost(input: CommentOnPostInput) {
@@ -495,22 +538,96 @@ internal fun requireSuccessfulPollVote(response: YamiboPageResponse, expectedThr
     throw YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, message)
 }
 
-internal fun replyToThreadParameters(input: ReplyToThreadInput): Map<String, String> = mapOf(
-    "fid" to input.forumId.toString(),
-    "module" to "sendreply",
-    "replysubmit" to "yes",
-    "tid" to input.threadId.toString(),
-)
+internal fun replyToThreadParameters(input: ReplyToThreadInput): Map<String, String> = buildMap {
+    put("fid", input.forumId.toString())
+    put("module", "sendreply")
+    put("replysubmit", "yes")
+    put("tid", input.threadId.toString())
+    input.quotePostId?.let { put("repquote", it.toString()) }
+}
 
 internal fun replyToThreadForm(
     formHash: String,
     message: String,
     attachmentIds: List<Int> = emptyList(),
+    quote: DiscuzQuoteMetadata? = null,
 ): Map<String, String> = buildMap {
     put("formhash", formHash)
     put("message", message)
+    if (quote != null) {
+        put("reppid", quote.repPid)
+        put("reppost", quote.repPost)
+        if (quote.noticeAuthor.isNotEmpty()) put("noticeauthor", quote.noticeAuthor)
+        if (quote.noticeTrimStr.isNotEmpty()) put("noticetrimstr", quote.noticeTrimStr)
+        if (quote.noticeAuthorMsg.isNotEmpty()) put("noticeauthormsg", quote.noticeAuthorMsg)
+    }
     attachmentIds.filter { it > 0 }.distinct().forEach { aid -> put("attachnew[$aid][description]", "") }
 }
+
+internal fun parseDiscuzQuoteMetadata(html: String, postId: Int): DiscuzQuoteMetadata {
+    val formBlock = discuzReplyFormPattern.find(html)?.value
+        ?: throw YamiboApiException(
+            YamiboApiErrorCode.INVALID_RESPONSE,
+            "无法获取引用回复表单，请重试",
+        )
+    val hiddenFields = mutableMapOf<String, String>()
+    discuzInputTagPattern.findAll(formBlock).forEach { tagMatch ->
+        val tag = tagMatch.value
+        val attrs = parseHtmlAttributes(tag)
+        val type = attrs["type"]?.lowercase()
+        val name = attrs["name"]?.lowercase() ?: return@forEach
+        if (type == "hidden" && name !in hiddenFields) {
+            hiddenFields[name] = decodeSinglePassHtmlEntities(attrs["value"].orEmpty())
+        }
+    }
+    val repPid = hiddenFields["reppid"].orEmpty().trim()
+    val repPost = hiddenFields["reppost"].orEmpty().trim().ifEmpty { repPid }
+    val noticeAuthor = hiddenFields["noticeauthor"].orEmpty()
+    val noticeTrimStr = hiddenFields["noticetrimstr"].orEmpty()
+    val noticeAuthorMsg = hiddenFields["noticeauthormsg"].orEmpty()
+    if (repPid != postId.toString() || (noticeTrimStr.isBlank() && noticeAuthor.isBlank())) {
+        throw YamiboApiException(
+            YamiboApiErrorCode.INVALID_RESPONSE,
+            "引用目标与当前楼层不一致，请重试",
+        )
+    }
+    return DiscuzQuoteMetadata(
+        repPid = repPid,
+        repPost = repPost,
+        noticeAuthor = noticeAuthor,
+        noticeTrimStr = noticeTrimStr,
+        noticeAuthorMsg = noticeAuthorMsg,
+    )
+}
+
+private val discuzReplyFormPattern = Regex(
+    """<form\b[^>]*(?:id=["']postform["']|action=["'][^"']*action=reply[^"']*["'])[^>]*>[\s\S]*?</form>""",
+    RegexOption.IGNORE_CASE,
+)
+private val discuzInputTagPattern = Regex("""<input\b[^>]*>""", RegexOption.IGNORE_CASE)
+private val htmlAttrPattern = Regex("""([a-zA-Z0-9_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+private val singlePassEntityPattern = Regex("""&(amp|lt|gt|quot|#39|nbsp);""")
+
+private fun parseHtmlAttributes(tag: String): Map<String, String> = buildMap {
+    htmlAttrPattern.findAll(tag).forEach { match ->
+        val key = match.groupValues[1].lowercase()
+        val value = if (match.groups[2] != null) match.groupValues[2] else match.groupValues[3]
+        put(key, value)
+    }
+}
+
+private fun decodeSinglePassHtmlEntities(raw: String): String =
+    singlePassEntityPattern.replace(raw) { match ->
+        when (match.groupValues[1]) {
+            "amp" -> "&"
+            "lt" -> "<"
+            "gt" -> ">"
+            "quot" -> "\""
+            "#39" -> "'"
+            "nbsp" -> " "
+            else -> match.value
+        }
+    }
 
 internal const val POST_COMMENT_MAX_LENGTH = 200
 

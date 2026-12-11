@@ -62,6 +62,7 @@ import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.ReplyImageException
 import com.yamibo.pocket300.api.YamiboPostsApi
 import com.yamibo.pocket300.api.YamiboSmiley
+import com.yamibo.pocket300.ui.icons.FormatQuote
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -95,6 +96,8 @@ internal fun VisualReplyEditor(
     draft: VisualReplyDraft,
     submitting: Boolean,
     threadClosed: Boolean,
+    quoteBanner: String? = null,
+    onClearQuote: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onSubmit: (String, List<Int>) -> Unit,
 ) {
@@ -235,6 +238,48 @@ internal fun VisualReplyEditor(
                     }
                 },
             )
+            if (!quoteBanner.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FormatQuote,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = quoteBanner,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 8.dp),
+                        )
+                        if (onClearQuote != null) {
+                            IconButton(
+                                onClick = onClearQuote,
+                                enabled = !submitting,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.thread_reply_quote_clear),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             HorizontalDivider()
             when {
                 threadClosed -> Box(Modifier.fillMaxWidth().weight(1f).padding(16.dp)) {
