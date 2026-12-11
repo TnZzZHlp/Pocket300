@@ -682,7 +682,9 @@ fun Pocket300App() {
             visible = isTopLevel,
             enter = fadeIn(PocketMotion.enterTween(PocketMotion.DurationNavEnter)),
             exit = fadeOut(PocketMotion.exitTween(PocketMotion.DurationNavExit)),
-            modifier = Modifier.align(Alignment.BottomCenter),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .renderInSharedTransitionScopeOverlay(zIndexInOverlay = 1f),
         ) {
             Column(Modifier.onSizeChanged { bottomBarHeightPx = it.height }) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
