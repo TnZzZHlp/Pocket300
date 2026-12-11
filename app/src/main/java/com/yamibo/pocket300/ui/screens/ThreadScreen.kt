@@ -187,6 +187,7 @@ import com.yamibo.pocket300.ui.ReaderPreferences
 import com.yamibo.pocket300.ui.ReaderTone
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.ThreadExternalLinkMenuButton
+import com.yamibo.pocket300.ui.copyTextToClipboard
 import com.yamibo.pocket300.ui.threadWebUrl
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.components.AutoLoadNextPage
@@ -922,6 +923,7 @@ internal fun ThreadScreen(
                     page = currentDisplayPage,
                     webUrl = loadedThread?.webUrl,
                 ),
+                shareTitle = loadedThread?.subject,
             )
         },
         floatingActionButton = {
@@ -2994,7 +2996,9 @@ private fun PostCard(
                         }
                     }
                 }
-                if (networkActionsEnabled) {
+                val copyableText = remember(post.html) { plainText(post.html).trim() }
+                if (networkActionsEnabled || copyableText.isNotEmpty()) {
+                    val context = LocalContext.current
                     val commentDescription = if (post.isOriginalPost) {
                         stringResource(R.string.thread_comment_original_post_action)
                     } else {
@@ -3017,10 +3021,18 @@ private fun PostCard(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (editEnabled) {
+                        if (copyableText.isNotEmpty()) {
+                            TextButton(
+                                onClick = { copyTextToClipboard(context, copyableText) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text(stringResource(R.string.thread_action_copy_post), style = typography.action)
+                            }
+                        }
+                        if (networkActionsEnabled && editEnabled) {
                             TextButton(
                                 onClick = onEdit,
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -3035,46 +3047,48 @@ private fun PostCard(
                                 Text(stringResource(R.string.thread_action_edit), style = typography.action)
                             }
                         }
-                        TextButton(
-                            onClick = onQuoteReply,
-                            enabled = replyEnabled,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier.semantics { contentDescription = replyDescription },
-                        ) {
-                            Icon(
-                                Icons.Rounded.FormatQuote,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.thread_action_reply), style = typography.action)
-                        }
-                        TextButton(
-                            onClick = onComment,
-                            enabled = commentEnabled,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier.semantics { contentDescription = commentDescription },
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.Comment,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.thread_action_comment), style = typography.action)
-                        }
-                        TextButton(
-                            onClick = onRate,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier.semantics { contentDescription = rateDescription },
-                        ) {
-                            Icon(
-                                Icons.Rounded.Star,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.thread_action_rate), style = typography.action)
+                        if (networkActionsEnabled) {
+                            TextButton(
+                                onClick = onQuoteReply,
+                                enabled = replyEnabled,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.semantics { contentDescription = replyDescription },
+                            ) {
+                                Icon(
+                                    Icons.Rounded.FormatQuote,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.thread_action_reply), style = typography.action)
+                            }
+                            TextButton(
+                                onClick = onComment,
+                                enabled = commentEnabled,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.semantics { contentDescription = commentDescription },
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.Comment,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.thread_action_comment), style = typography.action)
+                            }
+                            TextButton(
+                                onClick = onRate,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.semantics { contentDescription = rateDescription },
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Star,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.thread_action_rate), style = typography.action)
+                            }
                         }
                     }
                 }

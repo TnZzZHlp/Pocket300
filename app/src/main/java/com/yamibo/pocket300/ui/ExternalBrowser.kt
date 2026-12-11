@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -79,10 +80,51 @@ internal fun copyLinkToClipboard(context: Context, url: String, label: String = 
     Toast.makeText(context, R.string.action_link_copied, Toast.LENGTH_SHORT).show()
 }
 
+internal fun copyTextToClipboard(
+    context: Context,
+    text: String,
+    label: String = "Text",
+    toastMessageRes: Int = R.string.action_text_copied,
+) {
+    if (text.isBlank()) return
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+    Toast.makeText(context, toastMessageRes, Toast.LENGTH_SHORT).show()
+}
+
+internal fun formatSharePayload(title: String?, url: String): String {
+    val trimmedTitle = title?.trim().orEmpty()
+    val trimmedUrl = url.trim()
+    return if (trimmedTitle.isNotEmpty()) "$trimmedTitle\n$trimmedUrl" else trimmedUrl
+}
+
+internal fun shareThreadLink(context: Context, title: String?, url: String): Boolean {
+    if (!isSafeExternalHttpUrl(url)) {
+        Toast.makeText(context, R.string.external_browser_unavailable, Toast.LENGTH_SHORT).show()
+        return false
+    }
+    return try {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            if (!title.isNullOrBlank()) putExtra(Intent.EXTRA_SUBJECT, title.trim())
+            putExtra(Intent.EXTRA_TEXT, formatSharePayload(title, url))
+        }
+        val chooser = Intent.createChooser(sendIntent, context.getString(R.string.action_share)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+        true
+    } catch (_: Exception) {
+        Toast.makeText(context, R.string.action_share_unavailable, Toast.LENGTH_SHORT).show()
+        false
+    }
+}
+
 @Composable
 internal fun ThreadExternalLinkMenuButton(
     url: String,
     modifier: Modifier = Modifier,
+    shareTitle: String? = null,
     iconSize: Dp? = null,
     enabled: Boolean = true,
 ) {
@@ -118,6 +160,14 @@ internal fun ThreadExternalLinkMenuButton(
                 onClick = {
                     expanded = false
                     copyLinkToClipboard(context, url)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.action_share)) },
+                leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                onClick = {
+                    expanded = false
+                    shareThreadLink(context, shareTitle, url)
                 },
             )
         }
