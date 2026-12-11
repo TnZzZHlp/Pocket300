@@ -38,6 +38,7 @@ internal fun shouldRedirectUnauthorizedRoute(
     return when {
         currentRoute == "favorites" -> true
         currentRoute == "notifications" -> true
+        currentRoute.startsWith("my-replies/") -> true
         currentRoute.startsWith("search") -> true
         currentRoute == "custom-list/new" -> true
         currentRoute.startsWith("custom-list/") && currentRoute.endsWith("/edit") -> true

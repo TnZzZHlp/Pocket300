@@ -74,6 +74,7 @@ import com.yamibo.pocket300.ui.screens.ForumIndexScreen
 import com.yamibo.pocket300.ui.screens.ForumScreen
 import com.yamibo.pocket300.ui.screens.ListScreen
 import com.yamibo.pocket300.ui.screens.LogScreen
+import com.yamibo.pocket300.ui.screens.MyRepliesScreen
 import com.yamibo.pocket300.ui.screens.NotificationsScreen
 import com.yamibo.pocket300.ui.screens.ProfileScreen
 import com.yamibo.pocket300.ui.screens.ReaderContent
@@ -421,7 +422,28 @@ fun Pocket300App() {
                                 "&avatar=${Uri.encode(session.avatarUrl)}",
                         )
                     },
+                    onMyReplies = { session ->
+                        navController.navigate("my-replies/${session.uid}") { launchSingleTop = true }
+                    },
                     onSettings = { navController.navigate("settings") },
+                )
+            }
+            composable(
+                route = "my-replies/{uid}",
+                arguments = listOf(navArgument("uid") { type = NavType.IntType }),
+            ) { backStack ->
+                val uid = backStack.arguments?.getInt("uid") ?: return@composable
+                MyRepliesScreen(
+                    uid = uid,
+                    sharedTransitionScope = sharedTransitionScope,
+                    animatedVisibilityScope = this,
+                    onReply = { reply ->
+                        openThread(
+                            threadId = reply.threadId,
+                            route = "thread/${reply.threadId}?postId=${reply.postId ?: 0}",
+                        )
+                    },
+                    onBack = navController::navigateUp,
                 )
             }
             composable("notifications") {
