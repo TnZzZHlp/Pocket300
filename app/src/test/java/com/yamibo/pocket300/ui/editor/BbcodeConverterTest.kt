@@ -79,6 +79,19 @@ class BbcodeConverterTest {
     }
 
     @Test
+    fun extractsMixedAttachmentTagsInOrderOutsideArgumentsAndRawText() {
+        val code = "[url=[attach]1[/attach][/url][img][attach]2[/attach][/img]" +
+            "[ATTACHIMG] 7 [/attachimg][attach]3[/attach][attach]7[/attach]"
+        assertEquals(listOf(7, 3), BbcodeConverter.extractAttachmentIds(code))
+    }
+
+    @Test
+    fun preservesLiteralUnclosedListAroundMatchedFormatting() {
+        val code = "[LIST=1][*][b]one[/b][*]two"
+        assertEquals("[LIST=1][*]<b>one</b>[*]two", BbcodeConverter.bbcodeToHtml(code))
+    }
+
+    @Test
     fun keepsCodeLiteralAndDecodesEntitiesOnce() {
         val code = "[code]\n[b]<tag>&amp;\n  甲[/b][/code]"
         assertEquals("<pre><code>\n[b]&lt;tag&gt;&amp;amp;\n  甲[/b]</code></pre>", BbcodeConverter.bbcodeToHtml(code))

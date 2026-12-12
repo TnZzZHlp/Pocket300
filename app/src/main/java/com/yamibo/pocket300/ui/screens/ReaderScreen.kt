@@ -115,6 +115,7 @@ import com.yamibo.pocket300.ui.hasReaderScrollEngagement
 import com.yamibo.pocket300.ui.threadWebUrl
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.load
+import com.yamibo.pocket300.ui.firstPostIndex
 import com.yamibo.pocket300.ui.normalizePostImageUrl
 import com.yamibo.pocket300.ui.postImageUrls
 import com.yamibo.pocket300.ui.reader.ImageReader
@@ -527,9 +528,11 @@ internal fun ReaderScreen(
     val (previousFloorTarget, nextFloorTarget) = remember(
         navigationPosts, resolvedPostId, navigationPageNumber, navigationHasNextPage, authorFilter,
     ) {
+        val index = navigationPosts.firstPostIndex(resolvedPostId)
         fun resolveFloor(forward: Boolean) = resolveAdjacentReaderFloor(
             posts = navigationPosts,
             currentPostId = resolvedPostId,
+            currentIndex = index,
             currentPage = navigationPageNumber,
             hasNextPage = navigationHasNextPage,
             forward = forward,
@@ -1347,14 +1350,22 @@ internal fun resolveReaderImageUrls(
     allowRemoteImages: Boolean = true,
 ): List<String> {
     if (remoteImageUrls.isEmpty()) return emptyList()
-    val resolvedUrls = ArrayList<String>(remoteImageUrls.size)
-    if (allowRemoteImages && localImageUrls.isEmpty()) {
-        remoteImageUrls.forEachReaderImageUrl { url -> resolvedUrls.add(normalizePostImageUrl(url)) }
-    } else {
-        remoteImageUrls.forEachReaderImageUrl { url ->
-            val resolved = resolvePostImageSource(url, localImageUrls, allowRemoteImages)
-            if (resolved != null) resolvedUrls.add(resolved)
+    if (allowRemoteImages && localImageUrls.isEmpty() && remoteImageUrls is RandomAccess) {
+        for (i in remoteImageUrls.indices) {
+            val url = remoteImageUrls[i]
+            val normalized = normalizePostImageUrl(url)
+            if (normalized === url) continue
+            val result = ArrayList(remoteImageUrls)
+            result[i] = normalized
+            for (j in i + 1 until result.size) result[j] = normalizePostImageUrl(result[j])
+            return result
         }
+        return remoteImageUrls
+    }
+    val resolvedUrls = ArrayList<String>(remoteImageUrls.size)
+    remoteImageUrls.forEachReaderImageUrl { url ->
+        val resolved = resolvePostImageSource(url, localImageUrls, allowRemoteImages)
+        if (resolved != null) resolvedUrls.add(resolved)
     }
     return resolvedUrls
 }

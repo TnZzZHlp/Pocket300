@@ -754,6 +754,17 @@ private fun isQuoted(spanned: Spanned, start: Int, end: Int): Boolean =
     spanned.textSpans<QuoteSpan>(start, end).isNotEmpty()
 
 internal fun normalizePostImageUrl(source: String): String {
+    if (source.isNotEmpty() && !source[source.lastIndex].isWhitespace() && source.indexOf('&') < 0) {
+        when (source[0]) {
+            'h' -> if (source.startsWith("https://")) return source
+            '/' -> return if (source.length > 1 && source[1] == '/') "https:$source" else "$YAMIBO_ORIGIN$source"
+            'd' -> if (source.startsWith("data/")) return "$YAMIBO_ORIGIN/$source"
+        }
+    }
+    return normalizeOtherPostImageUrl(source)
+}
+
+private fun normalizeOtherPostImageUrl(source: String): String {
     val trimmed = source.trim()
     val escaped = "&amp;" in trimmed
     val value = if (escaped) trimmed.replace("&amp;", "&") else trimmed
@@ -770,9 +781,9 @@ internal fun resolvePostImageSource(
     allowRemoteImages: Boolean,
 ): String? {
     val normalized = normalizePostImageUrl(source)
-    return localImageUrls[normalized]
-        ?: localImageUrls[source]
-        ?: normalized.takeIf { allowRemoteImages || !it.isRemotePostImageUrl() }
+    localImageUrls[normalized]?.let { return it }
+    if (normalized !== source) localImageUrls[source]?.let { return it }
+    return normalized.takeIf { allowRemoteImages || !it.isRemotePostImageUrl() }
 }
 
 private fun String.isRemotePostImageUrl(): Boolean =

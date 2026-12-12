@@ -1,20 +1,17 @@
 package com.yamibo.pocket300.ui.editor
 
+import com.yamibo.pocket300.api.YAMIBO_ORIGIN
 import java.net.URI
 import java.util.regex.Pattern
 
 object BbcodeConverter {
-    fun htmlToBbcode(html: String): String {
-        val nodes = parseEditorHtml(html)
-        if (nodes.none(EditorNode::hasContent)) return ""
-        return buildString { nodes.forEach { appendBbcode(it) } }.trim()
-    }
+    fun htmlToBbcode(html: String): String = editorHtmlToBbcode(html)
 
     fun bbcodeToHtml(
         bbcode: String,
         smileyUrlByCode: Map<String, String> = emptyMap(),
         attachmentUrlById: Map<Int, String> = emptyMap(),
-    ): String = BbcodeHtml(smileyUrlByCode, attachmentUrlById).render(parseBbcode(bbcode))
+    ): String = BbcodeHtml(bbcode, smileyUrlByCode, attachmentUrlById).render()
 
     fun extractAttachmentIds(bbcode: String): List<Int> = scanAttachmentIds(bbcode)
 }
@@ -26,18 +23,7 @@ private val unicodeRgbColor = Pattern.compile(
     Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE,
 )
 private val rgbVerticalTabIsSpace = unicodeRgbColor.matcher("rgb(\u000b0,0,0)").matches()
-private val fontPixels = intArrayOf(10, 13, 16, 18, 24, 32, 48)
-private val fontKeywords = mapOf(
-    "xx-small" to 1,
-    "x-small" to 1,
-    "small" to 2,
-    "medium" to 3,
-    "large" to 4,
-    "x-large" to 5,
-    "xx-large" to 6,
-    "xxx-large" to 7,
-)
-private val textAlignments = setOf("left", "center", "right")
+internal val textAlignments = setOf("left", "center", "right")
 
 internal fun normalizedColor(color: String?): String? {
     if (color.isNullOrEmpty()) return null
@@ -104,264 +90,251 @@ private fun rgbHex(packed: Int): String {
     return chars.concatToString()
 }
 
-private fun discuzSize(size: String?): Int? = size?.toIntOrNull()?.takeIf { it in 1..7 }
+internal fun discuzSize(size: String?): Int? = size?.toIntOrNull()?.takeIf { it in 1..7 }
 
-internal fun editorHttpUrl(value: String): String? = runCatching { URI(value) }.getOrNull()
-    ?.takeIf {
-        (it.scheme.equals("https", ignoreCase = true) || it.scheme.equals("http", ignoreCase = true)) &&
-            it.host != null && it.userInfo == null
+internal fun editorHttpUrl(value: String): String? {
+    if (value.startsWith("$YAMIBO_ORIGIN/") && value.hasSimplePath()) return value
+    val uri = runCatching { URI(value) }.getOrNull() ?: return null
+    return value.takeIf {
+        (uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true)) &&
+            uri.host != null && uri.userInfo == null
     }
-    ?.let { value }
-
-private fun bbcodeUrl(value: String): String? = if ('[' in value || ']' in value) null else editorHttpUrl(value)
-
-private fun isSmiley(value: String): Boolean = smileyCode.matcher(value).matches()
-
-private fun EditorNode.hasContent(): Boolean = when (tag) {
-    "" -> value.any { it != '\u200b' && !it.isWhitespace() }
-    "img" -> attributes["data-aid"]?.toIntOrNull()?.let { it > 0 } == true ||
-        attributes["data-smiley"]?.let(::isSmiley) == true || attributes["src"]?.let(::bbcodeUrl) != null
-    else -> children.any(EditorNode::hasContent)
 }
 
-private fun StringBuilder.breakLine() {
-    if (isNotEmpty() && last() != '\n') append('\n')
-}
-
-private fun StringBuilder.appendBbcode(node: EditorNode, inList: Boolean = false) {
-    val tag = node.tag
-    val attrs = node.attributes
-    when (tag) {
-        "" -> { append(node.value.replace('\u00a0', ' ').replace("\u200b", "")); return }
-        "br" -> { append('\n'); return }
-        "img" -> {
-            val aid = attrs["data-aid"]?.toIntOrNull()?.takeIf { it > 0 }
-            if (aid != null) append("[attach]").append(aid).append("[/attach]")
-            else {
-                val smiley = attrs["data-smiley"]?.takeIf(::isSmiley)
-                if (smiley != null) append(smiley)
-                else attrs["src"]?.let(::bbcodeUrl)?.let { append("[img]").append(it).append("[/img]") }
-            }
-            return
-        }
-        "pre" -> {
-            append("[code]")
-            node.appendPlainTextTo(this)
-            append("[/code]")
-            return
+private fun String.hasSimplePath(): Boolean {
+    for (i in YAMIBO_ORIGIN.length + 1 until length) {
+        when (this[i]) {
+            in 'a'..'z', in 'A'..'Z', in '0'..'9', '/', '.', '_', '-' -> continue
+            else -> return false
         }
     }
-    val css = attrs["style"]?.let(::parseCss)
-    val quote = tag == "blockquote"
-    val url = if (tag == "a") attrs["href"]?.let(::bbcodeUrl) else null
-    val align = (attrs["align"]?.lowercase() ?: css?.align ?: "center".takeIf { tag == "center" })
-        ?.takeIf { it in textAlignments }
-    val weight = css?.weight
-    val bold = tag == "b" || tag == "strong" || weight == "bold" || (weight?.toIntOrNull() ?: 0) >= 600
-    val style = css?.fontStyle
-    val italic = tag == "i" || tag == "em" || style == "italic" || style == "oblique"
-    val decoration = css?.decoration
-    val decorationLine = css?.decorationLine
-    val underline = tag == "u" || decoration?.contains("underline") == true || decorationLine?.contains("underline") == true
-    val strike = tag == "s" || tag == "strike" || tag == "del" ||
-        decoration?.contains("line-through") == true || decorationLine?.contains("line-through") == true
-    val color = normalizedColor(css?.color ?: attrs["color"])
-    val size = discuzSize(attrs["size"]) ?: css?.size?.let { cssSize ->
-        fontKeywords[cssSize] ?: cssSize.takeIf { it.endsWith("px") }
-            ?.removeSuffix("px")?.toIntOrNull()?.let { px ->
-                fontPixels.indices.minBy { kotlin.math.abs(fontPixels[it] - px) } + 1
-            }
-    }
-    val list = tag == "ul" || tag == "ol"
-    val block = align == null && (tag == "p" || tag == "div" || tag == "center")
-    val item = tag == "li"
-    if (block) breakLine()
-    val start = length
-    if (item && inList) append("[*]")
-    val formatStart = length
-    if (quote) append("[quote]")
-    if (url != null) append("[url=").append(url).append(']')
-    if (align != null) append("[align=").append(align).append(']')
-    if (bold) append("[b]")
-    if (italic) append("[i]")
-    if (underline) append("[u]")
-    if (strike) append("[s]")
-    if (color != null) append("[color=").append(color).append(']')
-    if (size != null) append("[size=").append(size).append(']')
-    if (list) append(if (tag == "ol") "[list=1]" else "[list]")
-    val contentStart = length
-    node.children.forEach { appendBbcode(it, inList || list) }
-    if (length == contentStart && (contentStart != formatStart || !item)) setLength(start)
-    else {
-        if (list) append("[/list]")
-        if (size != null) append("[/size]")
-        if (color != null) append("[/color]")
-        if (strike) append("[/s]")
-        if (underline) append("[/u]")
-        if (italic) append("[/i]")
-        if (bold) append("[/b]")
-        if (align != null) append("[/align]")
-        if (url != null) append("[/url]")
-        if (quote) append("[/quote]")
-    }
-    if (block) breakLine()
+    return true
 }
 
-private class EditorCss {
-    var align: String? = null
-    var weight: String? = null
-    var fontStyle: String? = null
-    var decoration: String? = null
-    var decorationLine: String? = null
-    var color: String? = null
-    var size: String? = null
-}
+internal fun bbcodeUrl(value: String): String? = if ('[' in value || ']' in value) null else editorHttpUrl(value)
 
-private fun parseCss(style: String): EditorCss {
-    val css = EditorCss()
-    var start = 0
-    while (start < style.length) {
-        val separator = style.indexOf(';', start)
-        val end = if (separator < 0) style.length else separator
-        var colon = start
-        while (colon < end && style[colon] != ':') colon++
-        if (colon < end) {
-            val valueStart = colon + 1
-            fun value(): String = style.trimmedLowercase(valueStart, end)
-            when (style.trimmedLowercase(start, colon)) {
-                "text-align" -> css.align = value()
-                "font-weight" -> css.weight = value()
-                "font-style" -> css.fontStyle = value()
-                "text-decoration" -> css.decoration = value()
-                "text-decoration-line" -> css.decorationLine = value()
-                "color" -> css.color = value()
-                "font-size" -> css.size = value()
-            }
-        }
-        start = end + 1
-    }
-    return css
-}
-
-private fun String.trimmedLowercase(start: Int, end: Int): String {
-    var from = start
-    var to = end
-    while (from < to && this[from].isWhitespace()) from++
-    while (to > from && this[to - 1].isWhitespace()) to--
-    return substring(from, to).lowercase()
-}
+internal fun isSmiley(value: String): Boolean = value.startsWith("{:") && smileyCode.matcher(value).matches()
 
 private class BbcodeHtml(
+    private val source: String,
     private val smileys: Map<String, String>,
     private val attachments: Map<Int, String>,
 ) {
-    fun render(nodes: List<EditorNode>): String = buildString { nodes.forEach { appendNode(it) } }
+    private class Frame {
+        var tag = ""
+        var start = 0
+        var close = ""
+        var item = false
+        var plainUrl: StringBuilder? = null
+        var linkStart = 0
+    }
 
-    private fun StringBuilder.appendNode(node: EditorNode) {
-        val arg = node.value
-        fun wrap(open: String, close: String) {
-            append(open)
-            node.children.forEach { appendNode(it) }
-            append(close)
+    private val out = StringBuilder(source.length + source.length / 2)
+    private val stack = ArrayList<Frame>()
+    private val hasSmileys = "{:" in source
+    private var depth = 0
+    private var implicitLinks = 0
+
+    fun render(): String {
+        scan(null)
+        if (depth > 0) {
+            val unmatched = IntArray(depth) { stack[it].start }
+            out.setLength(0)
+            depth = 0
+            implicitLinks = 0
+            scan(unmatched)
         }
-        when (node.tag) {
-            "" -> appendText(arg)
-            "b" -> wrap("<b>", "</b>")
-            "i" -> wrap("<i>", "</i>")
-            "u" -> wrap("<u>", "</u>")
-            "s" -> wrap("<s>", "</s>")
-            "quote" -> wrap("<blockquote>", "</blockquote>")
-            "code" -> {
-                append("<pre><code>")
-                appendEscapedHtml(arg)
-                append("</code></pre>")
-            }
-            "color" -> {
-                val color = normalizedColor(arg)
-                if (color == null) wrap("", "")
+        return out.toString()
+    }
+
+    private fun scan(unmatched: IntArray?) {
+        val token = BbcodeTokens(source)
+        var cursor = 0
+        var literal = 0
+        while (token.next()) {
+            val start = token.start
+            if (cursor < start) text(cursor, start)
+            cursor = token.end
+            val raw = token.rawTag()
+            if (raw != null) {
+                val end = token.consumeRaw(raw)
+                if (end < 0) text(start, cursor)
                 else {
-                    append("<font color=\"").append(color)
-                    wrap("\">", "</font>")
+                    beginItem()
+                    appendRaw(raw, cursor, end)
+                    cursor = token.end
+                }
+                continue
+            }
+            val tag = token.tag()
+            val parent = if (depth > 0) stack[depth - 1] else null
+            when {
+                token.closing -> {
+                    if (!token.hasArg && parent != null && parent.tag == tag) {
+                        depth--
+                        if (parent.item) out.append("</li>")
+                        parent.plainUrl?.let {
+                            implicitLinks--
+                            val url = bbcodeUrl(it.toString())
+                            if (url != null) {
+                                out.insert(parent.linkStart, "<a href=\"" + htmlEscape(url) + "\">")
+                                out.append("</a>")
+                            }
+                        }
+                        out.append(parent.close)
+                    } else text(start, cursor)
+                }
+                tag == "*" && !token.hasArg && parent?.tag == "list" -> {
+                    if (parent.item) out.append("</li>")
+                    out.append("<li>")
+                    parent.item = true
+                }
+                tag == "" || tag == "*" || depth == MAX_NESTING ||
+                    token.hasArg && (tag.length == 1 || tag == "quote") -> text(start, cursor)
+                unmatched != null && literal < unmatched.size && unmatched[literal] == start -> {
+                    literal++
+                    text(start, cursor)
+                    push("literal", start)
+                }
+                else -> {
+                    beginItem()
+                    val frame = push(tag, start)
+                    frame.close = open(frame, token.argument())
                 }
             }
-            "size" -> {
-                val size = discuzSize(arg)
-                if (size == null) wrap("", "")
-                else {
-                    append("<font size=\"").append(size)
-                    wrap("\">", "</font>")
-                }
-            }
-            "align" -> {
-                val align = arg.lowercase()
-                if (align !in textAlignments) wrap("", "")
-                else {
-                    append("<div style=\"text-align:").append(align)
-                    wrap("\">", "</div>")
-                }
-            }
-            "url" -> {
-                val url = bbcodeUrl(arg.ifEmpty { node.plainText() })
-                if (url != null) {
-                    append("<a href=\"")
-                    appendEscapedHtml(url)
-                    wrap("\">", "</a>")
-                } else wrap("", "")
-            }
-            "img" -> {
-                val url = bbcodeUrl(arg)
-                if (url != null) {
-                    append("<img src=\"")
-                    appendEscapedHtml(url)
-                    append("\">")
-                } else {
-                    append("[img]")
-                    appendText(arg)
-                    append("[/img]")
-                }
-            }
-            "attach" -> {
-                val aid = arg.toIntOrNull()?.takeIf { it > 0 }
-                val url = attachments[aid]?.let(::editorHttpUrl)
-                if (aid != null && url != null) {
-                    append("<img class=\"attachment\" data-aid=\"").append(aid).append("\" src=\"")
-                    appendEscapedHtml(url)
-                    append("\">")
-                } else {
-                    append("[attach]")
-                    appendText(arg)
-                    append("[/attach]")
-                }
-            }
-            "list" -> {
-                val ordered = arg == "1"
-                append(if (ordered) "<ol>" else "<ul>")
-                var item = false
-                node.children.forEach {
-                    if (it.tag == "*") {
-                        if (item) append("</li>")
-                        append("<li>")
-                        item = true
-                    } else if (item || it.tag != "" || it.value.isNotBlank()) {
-                        if (!item) append("<li>")
-                        item = true
-                        appendNode(it)
-                    }
-                }
-                if (item) append("</li>")
-                append(if (ordered) "</ol>" else "</ul>")
-            }
-            "*" -> append("[*]")
+        }
+        if (cursor < source.length) text(cursor, source.length)
+    }
+
+    private fun push(tag: String, start: Int): Frame {
+        if (depth == stack.size) stack.add(Frame())
+        val frame = stack[depth++]
+        frame.tag = tag
+        frame.start = start
+        frame.close = ""
+        frame.item = false
+        frame.plainUrl = null
+        return frame
+    }
+
+    private fun beginItem() {
+        if (depth == 0) return
+        val parent = stack[depth - 1]
+        if (parent.tag == "list" && !parent.item) {
+            out.append("<li>")
+            parent.item = true
         }
     }
 
-    private fun StringBuilder.appendText(value: String) {
-        if ("{:" !in value) {
-            appendEscapedHtml(value, lineBreaks = true)
+    private fun text(start: Int, end: Int) {
+        if (implicitLinks > 0) {
+            for (i in 0 until depth) stack[i].plainUrl?.append(source, start, end)
+        }
+        if (depth > 0) {
+            val parent = stack[depth - 1]
+            if (parent.tag == "list" && !parent.item) {
+                var i = start
+                while (i < end && source[i].isWhitespace()) i++
+                if (i == end) return
+                beginItem()
+            }
+        }
+        out.appendText(source, start, end)
+    }
+
+    private fun open(frame: Frame, arg: String): String {
+        when (frame.tag) {
+            "b" -> { out.append("<b>"); return "</b>" }
+            "i" -> { out.append("<i>"); return "</i>" }
+            "u" -> { out.append("<u>"); return "</u>" }
+            "s" -> { out.append("<s>"); return "</s>" }
+            "quote" -> { out.append("<blockquote>"); return "</blockquote>" }
+            "color" -> {
+                val color = normalizedColor(arg) ?: return ""
+                out.append("<font color=\"").append(color).append("\">")
+                return "</font>"
+            }
+            "size" -> {
+                val size = discuzSize(arg) ?: return ""
+                out.append("<font size=\"").append(size).append("\">")
+                return "</font>"
+            }
+            "align" -> {
+                val align = arg.lowercase()
+                if (align !in textAlignments) return ""
+                out.append("<div style=\"text-align:").append(align).append("\">")
+                return "</div>"
+            }
+            "url" -> {
+                if (arg.isEmpty()) {
+                    frame.plainUrl = StringBuilder()
+                    frame.linkStart = out.length
+                    implicitLinks++
+                    return ""
+                }
+                val url = bbcodeUrl(arg) ?: return ""
+                out.append("<a href=\"")
+                out.appendEscapedHtml(url)
+                out.append("\">")
+                return "</a>"
+            }
+            "list" -> {
+                if (arg == "1") { out.append("<ol>"); return "</ol>" }
+                out.append("<ul>")
+                return "</ul>"
+            }
+            else -> return ""
+        }
+    }
+
+    private fun appendRaw(raw: BbRawTag, start: Int, end: Int) {
+        if (raw == BbRawTag.CODE) {
+            out.append("<pre><code>")
+            out.appendEscapedHtml(source, start, end)
+            out.append("</code></pre>")
             return
         }
-        val matcher = smileyCode.matcher(value)
-        var start = 0
+        var from = start
+        var to = end
+        while (from < to && source[from].isWhitespace()) from++
+        while (to > from && source[to - 1].isWhitespace()) to--
+        if (raw == BbRawTag.IMG) {
+            val url = bbcodeUrl(source.substring(from, to))
+            if (url != null) {
+                out.append("<img src=\"")
+                out.appendEscapedHtml(url)
+                out.append("\">")
+                return
+            }
+            out.append("[img]")
+        } else {
+            if (attachments.isNotEmpty()) {
+                val aid = source.attachmentId(from, to)
+                val url = if (aid > 0) attachments[aid]?.let(::editorHttpUrl) else null
+                if (url != null) {
+                    out.append("<img class=\"attachment\" data-aid=\"").append(aid).append("\" src=\"")
+                    out.appendEscapedHtml(url)
+                    out.append("\">")
+                    return
+                }
+            }
+            out.append("[attach]")
+        }
+        out.appendText(source, from, to)
+        out.append(raw.closing)
+    }
+
+    private fun StringBuilder.appendText(value: String, fromIndex: Int = 0, end: Int = value.length) {
+        var opening = fromIndex
+        if (hasSmileys) {
+            while (opening < end && value[opening] != '{') opening++
+        }
+        if (!hasSmileys || opening == end) {
+            appendEscapedHtml(value, fromIndex, end, lineBreaks = true)
+            return
+        }
+        val matcher = smileyCode.matcher(value).region(opening, end)
+        var start = fromIndex
         while (matcher.find()) {
             val from = matcher.start()
             val to = matcher.end()
@@ -382,7 +355,7 @@ private class BbcodeHtml(
             }
             start = to
         }
-        appendEscapedHtml(value, start, lineBreaks = true)
+        appendEscapedHtml(value, start, end, lineBreaks = true)
     }
 }
 

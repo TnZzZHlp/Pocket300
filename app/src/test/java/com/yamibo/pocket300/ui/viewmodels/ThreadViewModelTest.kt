@@ -161,6 +161,16 @@ class ThreadViewModelTest {
     }
 
     @Test
+    fun appendsOnlyMissingIdsWhenPageOverlapsGapsInExistingPosts() {
+        val existing = listOf(testPost(9), testPost(11), testPost(13))
+        val loaded = listOf(testPost(10), testPost(11), testPost(12), testPost(14))
+        val merged = mergeThreadPosts(existing, loaded, page = 2)
+
+        assertEquals(listOf(9, 11, 13, 10, 12, 14), merged.map { it.id })
+        assertSame(existing[1], merged[1])
+    }
+
+    @Test
     fun replacesExistingPostsWhenJumpingDirectlyToLaterPage() {
         val merged = mergeThreadPosts(
             existing = listOf(testPost(9), testPost(10)),
