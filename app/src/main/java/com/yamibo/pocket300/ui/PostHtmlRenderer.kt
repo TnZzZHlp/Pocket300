@@ -67,6 +67,8 @@ import com.yamibo.pocket300.api.POCKET300_USER_AGENT
 import com.yamibo.pocket300.api.YAMIBO_ORIGIN
 import com.yamibo.pocket300.data.download.downloadablePostImageUrls
 import com.yamibo.pocket300.data.download.normalizeThreadImageUrl
+import com.yamibo.pocket300.data.download.rewriteThreadImageUrl
+import com.yamibo.pocket300.html.decodeHtmlEntities
 import com.yamibo.pocket300.logging.AppLogger
 
 internal sealed interface PostHtmlPart {
@@ -646,162 +648,7 @@ private fun parseHtmlTagInfo(tag: String): Pair<String, Boolean>? {
     return tag.substring(nameStart, pos).lowercase() to isClosing
 }
 
-private val nonContentHtmlRegexOptions = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-private val nonContentHtmlBlocks = listOf("style", "script", "noscript").map { tag ->
-    tag to Regex("""<$tag\b[^>]*+>.*?</$tag>""", nonContentHtmlRegexOptions)
-}
-private val htmlComment = Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL)
-private val unclosedNonContentHtmlBlock = Regex(
-    """<(?:style|script|noscript)\b[^>]*+>.*$""",
-    nonContentHtmlRegexOptions,
-)
-
-internal fun sanitizePostHtml(html: String): String {
-    var result = html
-    for ((tag, pattern) in nonContentHtmlBlocks) {
-        if (result.mayContainHtmlTag(tag)) result = pattern.replace(result, "")
-    }
-    if ("<!--" in result) result = htmlComment.replace(result, "")
-    if (nonContentHtmlBlocks.any { (tag, _) -> result.mayContainHtmlTag(tag) }) {
-        result = unclosedNonContentHtmlBlock.replace(result, "")
-    }
-    return result
-}
-
-private fun String.mayContainHtmlTag(prefix: String): Boolean {
-    var opening = indexOf('<')
-    while (opening >= 0) {
-        for (index in prefix.indices) {
-            val offset = opening + 1 + index
-            if (offset >= length) return false
-            val char = this[offset]
-            if (char > '\u007F') return true
-            if ((char.code or 0x20) != prefix[index].code) break
-            if (index == prefix.lastIndex) return true
-        }
-        opening = indexOf('<', opening + 1)
-    }
-    return false
-}
-
-private val unicodeDecimalHtmlEntity = Regex("""\d{1,7};""").toPattern()
-private val namedHtmlEntitiesByInitial = mapOf(
-    "amp" to "&",
-    "lt" to "<",
-    "gt" to ">",
-    "quot" to "\"",
-    "apos" to "'",
-    "nbsp" to " ",
-    "ensp" to " ",
-    "emsp" to "\u3000",
-    "thinsp" to " ",
-    "mdash" to "—",
-    "ndash" to "–",
-    "hellip" to "…",
-    "ldquo" to "“",
-    "rdquo" to "”",
-    "lsquo" to "‘",
-    "rsquo" to "’",
-    "middot" to "·",
-    "bull" to "•",
-    "times" to "×",
-    "divide" to "÷",
-    "copy" to "©",
-    "reg" to "®",
-    "trade" to "™",
-    "laquo" to "«",
-    "raquo" to "»",
-    "hearts" to "♥",
-    "star" to "☆",
-).entries.groupBy { it.key[0] }
-
-private fun parseDecimalHtmlEntity(text: String, start: Int, end: Int): Int {
-    var value = 0
-    for (index in start until end) {
-        val digit = Character.digit(text[index], 10)
-        if (digit < 0) return -1
-        value = value * 10 + digit
-    }
-    return value
-}
-
-internal fun decodePostHtmlEntities(text: String): String {
-    var current = text
-    repeat(2) {
-        current = decodePostHtmlEntityPass(current) ?: return current
-    }
-    return current
-}
-
-private fun decodePostHtmlEntityPass(text: String): String? {
-    var amp = text.indexOf('&')
-    var cursor = 0
-    var output: StringBuilder? = null
-    while (amp >= 0 && amp < text.length - 2) {
-        var end = amp + 1
-        var codePoint = -1
-        val replacement = if (text[end] == '#') {
-            end++
-            val hex = text[end] == 'x' || text[end] == 'X'
-            if (hex) end++
-            val start = end
-            val maxDigits = if (hex) 6 else 7
-            val radix = if (hex) 16 else 10
-            var value = 0
-            while (end < text.length && end - start < maxDigits) {
-                val char = text[end]
-                val lower = char.code or 0x20
-                val digit = when {
-                    char in '0'..'9' -> char - '0'
-                    hex && lower in 'a'.code..'f'.code -> lower - 'a'.code + 10
-                    else -> break
-                }
-                value = value * radix + digit
-                end++
-            }
-            if (!hex && end < text.length && text[end] > '\u007F') {
-                val matcher = unicodeDecimalHtmlEntity.matcher(text).region(start, text.length)
-                if (matcher.lookingAt()) {
-                    end = matcher.end() - 1
-                    value = parseDecimalHtmlEntity(text, start, end)
-                }
-            }
-            if (end > start && value > 0 && Character.isValidCodePoint(value)) codePoint = value
-            null
-        } else {
-            val start = end
-            val initial = (text[start].code or 0x20).toChar()
-            val candidates = namedHtmlEntitiesByInitial[initial]
-            if (candidates != null) {
-                while (end < text.length && end - start < 16) {
-                    val char = text[end]
-                    if ((char.code or 0x20) !in 'a'.code..'z'.code && char !in '0'..'9') break
-                    end++
-                }
-            }
-            if (candidates != null && end < text.length && text[end] == ';') {
-                val length = end - start
-                candidates.firstOrNull { (name, _) ->
-                    name.length == length && text.regionMatches(start, name, 0, length, ignoreCase = true)
-                }?.value
-            } else {
-                null
-            }
-        }
-        if (end < text.length && text[end] == ';' && (codePoint >= 0 || replacement != null)) {
-            val builder = output ?: StringBuilder(text.length).also { output = it }
-            builder.append(text, cursor, amp)
-            when {
-                codePoint == 0xA0 -> builder.append(' ')
-                codePoint >= 0 -> builder.appendCodePoint(codePoint)
-                else -> builder.append(replacement)
-            }
-            cursor = end + 1
-        }
-        amp = text.indexOf('&', maxOf(amp + 1, cursor))
-    }
-    return output?.append(text, cursor, text.length)?.toString()
-}
+internal fun decodePostHtmlEntities(text: String): String = decodeHtmlEntities(text, post = true)
 
 private val imageTagPattern = Regex("""<img\b[^>]*+>""", RegexOption.IGNORE_CASE)
 private val sourceAttributePattern = Regex(
@@ -908,16 +755,13 @@ private fun isQuoted(spanned: Spanned, start: Int, end: Int): Boolean =
 
 internal fun normalizePostImageUrl(source: String): String {
     val trimmed = source.trim()
-    val value = if ("&amp;" in trimmed) trimmed.replace("&amp;", "&") else trimmed
-    return when {
-        value.startsWith("file:", ignoreCase = true) ||
-            value.startsWith("content:", ignoreCase = true) ||
-            value.startsWith("android.resource:", ignoreCase = true) -> value
-        else -> {
-            val remoteValue = if (value === trimmed || "&amp;" !in value) value else value.replace("&amp;", "&")
-            com.yamibo.pocket300.data.download.rewriteThreadImageUrl(remoteValue)
-        }
-    }
+    val escaped = "&amp;" in trimmed
+    val value = if (escaped) trimmed.replace("&amp;", "&") else trimmed
+    if (value.startsWith("file:", true) || value.startsWith("content:", true) ||
+        value.startsWith("android.resource:", true)
+    ) return value
+    val remote = if (escaped && "&amp;" in value) value.replace("&amp;", "&") else value
+    return rewriteThreadImageUrl(remote)
 }
 
 internal fun resolvePostImageSource(

@@ -494,6 +494,12 @@ class YamiboPostsApiTest {
     }
 
     @Test
+    fun removesNestedHiddenSpansBeforeJammerElements() {
+        val html = "前<span class='jammer'>甲<span style='display:none'>乙</span>丙</span>后"
+        assertEquals("前后", sanitizePostHtml(html))
+    }
+
+    @Test
     fun removesHiddenSpamFromPostHtml() {
         val html = """正文<span style="display:none">+ v% [0 P+ _; u3 {$ y9 r</span>结尾"""
 

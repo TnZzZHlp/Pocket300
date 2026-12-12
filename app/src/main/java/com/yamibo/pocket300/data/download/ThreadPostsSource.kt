@@ -85,13 +85,13 @@ internal fun normalizeThreadImageUrl(source: String): String {
 }
 
 internal fun rewriteThreadImageUrl(value: String): String = when {
-    value.startsWith("//") -> "https:$value"
-    value.startsWith("/") -> "$YAMIBO_ORIGIN$value"
-    value.startsWith("http://bbs.yamibo.com/", ignoreCase = true) ->
-        "https:" + value.substring(5)
-    value.startsWith("http://", ignoreCase = true) ||
-        value.startsWith("https://", ignoreCase = true) -> value
-    else -> "$YAMIBO_ORIGIN/${value.trimStart('/')}"
+    value.startsWith("https://", ignoreCase = true) -> value
+    value.startsWith('/') -> if (value.startsWith("//")) "https:$value" else "$YAMIBO_ORIGIN$value"
+    value.startsWith("http://", ignoreCase = true) ->
+        if (value.startsWith("http://bbs.yamibo.com/", ignoreCase = true)) {
+            buildString(value.length + 1) { append("https:").append(value, 5, value.length) }
+        } else value
+    else -> "$YAMIBO_ORIGIN/$value"
 }
 
 private fun normalizableRemoteImageUrl(source: String): String? = runCatching {

@@ -117,6 +117,11 @@ class PostHtmlRendererTest {
     }
 
     @Test
+    fun limitsDecodingToTwoPassesWhenEntitiesFormAcrossBoundaries() {
+        assertEquals("&lt; A", decodePostHtmlEntities("&amp;amp;lt; &#&#54;5;"))
+    }
+
+    @Test
     fun decodesSingleAndDoubleEscapedHtmlEntities() {
         assertEquals(
             "“你好” & '世界' — 测试… <tag>",

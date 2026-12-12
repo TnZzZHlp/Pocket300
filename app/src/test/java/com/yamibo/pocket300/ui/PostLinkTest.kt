@@ -46,6 +46,11 @@ class PostLinkTest {
         assertEquals(PostLinkTarget.Forum(7), resolvePostLink("https://bbs.yamibo.com/forum-7-1.html"))
     }
 
+    @Test fun keepsLookalikeHostsExternalEvenWithThreadParameters() {
+        val url = "https://bbs.yamibo.com.example.org/thread-42-1.html?tid=42"
+        assertEquals(PostLinkTarget.External(url), resolvePostLink(url))
+    }
+
     @Test fun leavesExternalLinkForBrowser() {
         assertEquals(
             PostLinkTarget.External("https://example.com/page"),
