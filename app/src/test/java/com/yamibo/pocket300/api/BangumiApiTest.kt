@@ -1,6 +1,7 @@
 package com.yamibo.pocket300.api
 
 import org.json.JSONException
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -70,6 +71,39 @@ class BangumiApiTest {
         assertEquals(listOf(123), page.data.map { it.id })
         assertEquals(8, page.nextOffset)
         assertNull(page.copy(total = 8).nextOffset)
+    }
+
+    @Test
+    fun handlesOutOfOrderSearchFieldsAndRatingFallbacks() {
+        val subject = parseBangumiSubjectSearch(
+            """
+            {"data":[{"rating":{"rank":0},"score":7.5,"rank":"12","total_episodes":-1,"eps":"9",
+              "infobox":[{"value":[{"v":" A "},{"v":"B"}],"key":"别名"},{"value":"A","key":"中文名"}],
+              "images":{"grid":"grid","large":"large"},"id":"42"}]}
+            """.trimIndent(),
+        ).single()
+
+        assertNull(subject.score)
+        assertEquals(12, subject.rank)
+        assertEquals(9, subject.totalEps)
+        assertEquals("large", subject.coverUrl)
+        assertEquals(listOf("A", "B"), subject.aliases)
+    }
+
+    @Test
+    fun matchesCollectionParserForNumericStrings() {
+        for (value in listOf("7", "7.8", "7e0", "07", "+7", " 7 ", "4294967297", "invalid")) {
+            val subject = JSONObject().put("id", 1).put("rank", value).put("score", value)
+            val parsed = parseBangumiSubjectSearch("""{"data":[$subject]}""").single()
+            assertEquals(value, subject.rank(), parsed.rank)
+            assertEquals(value, subject.score(), parsed.score)
+        }
+    }
+
+    @Test
+    fun rejectsDuplicateSubjectKeysAndTruncatedUnknownValues() {
+        assertThrows(JSONException::class.java) { parseBangumiSubjectSearch("""{"data":[{"id":1,"id":2}]}""") }
+        assertThrows(JSONException::class.java) { parseBangumiSubjectSearch("""{"unknown":[{"item":""") }
     }
 
     @Test

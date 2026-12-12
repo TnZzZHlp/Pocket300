@@ -101,10 +101,10 @@ data class ThreadDownloadSnapshot(
         require(posts.all { it.threadId == thread.id }) {
             "Every post in a thread snapshot must belong to that thread"
         }
-        require(posts.distinctBy(YamiboPost::id).size == posts.size) {
+        require(posts.hasUniqueKeys(YamiboPost::id)) {
             "Post IDs in a thread snapshot must be unique"
         }
-        require(posts == posts.sortedWith(THREAD_POST_READING_ORDER)) {
+        require(posts.inReadingOrder()) {
             "Posts in a thread snapshot must be in reading order"
         }
     }
@@ -121,7 +121,7 @@ data class ThreadDownloadImage(
         requireHttpUrl(remoteUrl)
         require(relativePath.isNotBlank()) { "relativePath must not be blank" }
         require(byteCount > 0) { "byteCount must be positive" }
-        require(SHA_256_PATTERN.matches(sha256)) {
+        require(sha256.length == 64 && sha256.all { it in '0'..'9' || it in 'a'..'f' }) {
             "sha256 must be a lowercase SHA-256 digest"
         }
     }
@@ -142,10 +142,10 @@ data class ThreadDownloadManifest(
         }
         require(requestedAt >= 0) { "requestedAt must not be negative" }
         require(completedAt >= requestedAt) { "completedAt must not precede requestedAt" }
-        require(images.distinctBy(ThreadDownloadImage::remoteUrl).size == images.size) {
+        require(images.hasUniqueKeys(ThreadDownloadImage::remoteUrl)) {
             "Downloaded image URLs must be unique"
         }
-        require(images.distinctBy(ThreadDownloadImage::relativePath).size == images.size) {
+        require(images.hasUniqueKeys(ThreadDownloadImage::relativePath)) {
             "Downloaded image paths must be unique"
         }
     }
@@ -209,10 +209,28 @@ data class ThreadDownloadStatus(
 )
 
 internal const val CURRENT_THREAD_DOWNLOAD_MANIFEST_VERSION = 1
-internal val THREAD_POST_READING_ORDER: Comparator<YamiboPost> =
-    compareBy<YamiboPost>({ it.position }, { it.number }, { it.id })
+internal val THREAD_POST_READING_ORDER = Comparator<YamiboPost> { left, right ->
+    when {
+        left.position != right.position -> left.position.compareTo(right.position)
+        left.number != right.number -> left.number.compareTo(right.number)
+        else -> left.id.compareTo(right.id)
+    }
+}
 
-private val SHA_256_PATTERN = Regex("[0-9a-f]{64}")
+private fun List<YamiboPost>.inReadingOrder(): Boolean {
+    var previous: YamiboPost? = null
+    for (post in this) {
+        if (previous != null && THREAD_POST_READING_ORDER.compare(previous, post) > 0) return false
+        previous = post
+    }
+    return true
+}
+
+private inline fun <T, K> List<T>.hasUniqueKeys(key: (T) -> K): Boolean {
+    if (size < 2) return true
+    val seen = HashSet<K>(size + size / 3 + 1)
+    return all { seen.add(key(it)) }
+}
 
 private fun isHttpUrl(value: String): Boolean = runCatching {
     requireHttpUrl(value)
