@@ -79,8 +79,7 @@ import com.yamibo.pocket300.ui.ScrollableEmptyState
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.components.CustomListOverviewLoadingSkeleton
 import com.yamibo.pocket300.ui.components.LocalSearchField
-import com.yamibo.pocket300.ui.components.matchesLocalSearchTerms
-import com.yamibo.pocket300.ui.components.parseLocalSearchTerms
+import com.yamibo.pocket300.ui.components.LocalSearchMatcher
 import com.yamibo.pocket300.ui.load
 import com.yamibo.pocket300.ui.tabContentPadding
 import com.yamibo.pocket300.ui.theme.PocketMotion
@@ -308,23 +307,25 @@ internal fun ListScreen(
                 val sort = settings.sort
                 val filterReadIds = if (filter == BookshelfFilter.UNREAD) readThreadIds else emptySet()
                 val filterDownloadIds = if (filter == BookshelfFilter.DOWNLOADED) downloadedThreadIds else emptySet()
-                val matching = remember(lists, filterReadIds, filterDownloadIds, filter, searchQuery) {
-                    val filtered = filterBookshelfItems(lists, filterReadIds, filterDownloadIds, filter)
-                    val terms = parseLocalSearchTerms(searchQuery)
-                    if (terms.isEmpty()) filtered else filtered.filter { item ->
+                val unreadCounts = if (sort == CustomListOverviewSort.UNREAD_DESC) {
+                    remember(lists, readThreadIds) { BookshelfUnreadCounts(readThreadIds) }
+                } else null
+                val matching = remember(lists, filterReadIds, filterDownloadIds, filter, searchQuery, unreadCounts) {
+                    val filtered = filterBookshelfItems(lists, filterReadIds, filterDownloadIds, filter, unreadCounts)
+                    val matcher = LocalSearchMatcher(searchQuery)
+                    if (matcher.size == 0) filtered else filtered.filter { item ->
                         val list = item.list
-                        matchesLocalSearchTerms(
-                            terms,
-                            list.name,
-                            list.bookshelfTitle(),
-                            list.bangumi?.name.orEmpty(),
-                            list.keywords.joinToString(" "),
-                        )
+                        val title = list.bookshelfTitle()
+                        (0 until matcher.size).all { index ->
+                            matcher.contains(list.name, index) ||
+                                (title !== list.name && matcher.contains(title, index)) ||
+                                matcher.contains(list.bangumi?.name.orEmpty(), index) ||
+                                list.keywords.any { matcher.contains(it, index) }
+                        }
                     }
                 }
-                val sortReadIds = if (sort == CustomListOverviewSort.UNREAD_DESC) readThreadIds else emptySet()
-                val visibleLists = remember(matching, sortReadIds, sort) {
-                    sortCustomListOverviewItems(matching, sortReadIds, sort)
+                val visibleLists = remember(matching, unreadCounts, sort) {
+                    sortCustomListOverviewItems(matching, readThreadIds, sort, unreadCounts)
                 }
                 if (visibleLists.isEmpty()) {
                     val resetFilters = searchQuery.isNotBlank() || settings.filter != BookshelfFilter.ALL
@@ -375,7 +376,7 @@ internal fun ListScreen(
                     ) {
                         items(visibleLists, key = { it.list.id }) { item ->
                             val list = item.list
-                            val unreadCount = remember(item.threadIds, readThreadIds) {
+                            val unreadCount = unreadCounts?.count(item) ?: remember(item.threadIds, readThreadIds) {
                                 unreadCustomListThreadCount(item.threadIds, readThreadIds)
                             }
                             val downloadedCount = if (settings.showDownloadedBadge && downloadedThreadIds.isNotEmpty()) {

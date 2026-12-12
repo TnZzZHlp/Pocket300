@@ -49,7 +49,7 @@ import com.yamibo.pocket300.ui.components.LocalSearchField
 import com.yamibo.pocket300.ui.components.ThreadCardContent
 import com.yamibo.pocket300.ui.components.ThreadCardSurface
 import com.yamibo.pocket300.ui.threadWebUrl
-import com.yamibo.pocket300.ui.components.parseLocalSearchTerms
+import com.yamibo.pocket300.ui.components.LocalSearchMatcher
 import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.Dispatchers
@@ -209,17 +209,9 @@ internal fun filterReadingHistoryEntries(
     entries: List<ReadingHistoryEntry>,
     query: String,
 ): List<ReadingHistoryEntry> {
-    val terms = parseLocalSearchTerms(query)
-    if (terms.all(String::isEmpty)) return entries
-    return entries.filter { entry ->
-        for (index in terms.indices) {
-            val term = terms[index]
-            if (!entry.subject.contains(term, ignoreCase = true) &&
-                !entry.authorName.contains(term, ignoreCase = true)
-            ) return@filter false
-        }
-        true
-    }
+    val matcher = LocalSearchMatcher(query)
+    if (matcher.size == 0) return entries
+    return entries.filter { matcher.matches(it.subject, it.authorName) }
 }
 
 @Composable

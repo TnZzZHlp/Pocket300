@@ -86,25 +86,35 @@ internal fun bangumiSearchDisplayTags(
     if (maxCount == 0) return emptyList()
 
     val tags = ArrayList<String>(minOf(maxCount, 12))
-    val seen = if (maxCount > 12) HashSet<String>() else null
-
-    fun addTag(rawTag: String): Boolean {
-        val tag = rawTag.trim()
-        if (tag.isNotEmpty() && (seen?.add(tag) ?: (tag !in tags))) {
-            tags.add(tag)
-        }
-        return tags.size == maxCount
-    }
-
-    val platform = item.platform
-    if (platform != null && addTag(platform)) return tags
-    for (tag in item.metaTags) {
-        if (addTag(tag)) return tags
-    }
-    for (tag in item.tags) {
-        if (addTag(tag)) return tags
-    }
+    item.platform?.let { tags.addDisplayTag(it) }
+    if (tags.size < maxCount) tags.addDisplayTags(item.metaTags, maxCount)
+    if (tags.size < maxCount) tags.addDisplayTags(item.tags, maxCount)
     return tags
+}
+
+private fun ArrayList<String>.addDisplayTags(source: List<String>, limit: Int) {
+    if (source is RandomAccess) {
+        for (index in source.indices) {
+            addDisplayTag(source[index])
+            if (size == limit) break
+        }
+    } else {
+        for (tag in source) {
+            addDisplayTag(tag)
+            if (size == limit) break
+        }
+    }
+}
+
+private fun ArrayList<String>.addDisplayTag(raw: String) {
+    val start = raw.trimmedStart()
+    val end = raw.trimmedEnd(start)
+    if (start == end) return
+    for (index in indices) {
+        val tag = this[index]
+        if (tag[0] == raw[start] && tag.matchesSlice(raw, start, end)) return
+    }
+    add(raw.substring(start, end))
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)

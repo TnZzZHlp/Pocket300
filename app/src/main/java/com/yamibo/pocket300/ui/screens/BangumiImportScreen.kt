@@ -40,7 +40,7 @@ import com.yamibo.pocket300.data.BangumiCollectionImporter
 import com.yamibo.pocket300.data.BangumiImportCandidate
 import com.yamibo.pocket300.data.BangumiSession
 import com.yamibo.pocket300.ui.LoadState
-import com.yamibo.pocket300.ui.components.matchesLocalSearch
+import com.yamibo.pocket300.ui.components.LocalSearchMatcher
 import com.yamibo.pocket300.ui.load
 import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.rememberReducedMotion
@@ -107,7 +107,8 @@ internal fun BangumiImportScreen(
     val entries = pagination.entries
     val visible = remember(entries, myCollections, collectionQuery) {
         if (myCollections && collectionQuery.isNotBlank()) {
-            entries.filter { matchesLocalSearch(collectionQuery, it.nameCn, it.name) }
+            val matcher = LocalSearchMatcher(collectionQuery)
+            entries.filter { matcher.matches(it.nameCn, it.name) }
         } else {
             entries
         }

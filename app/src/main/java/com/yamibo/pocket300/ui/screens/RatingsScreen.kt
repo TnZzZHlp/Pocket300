@@ -203,17 +203,36 @@ internal data class RatingCreditSummary(
 
 internal fun summarizePostRatings(ratings: List<YamiboPostRating>): List<RatingCreditSummary> {
     if (ratings.isEmpty()) return emptyList()
-    val totals = LinkedHashMap<Pair<String, String>, Int>()
-    ratings.forEach { rating ->
-        val key = rating.creditName.trim() to rating.unit.trim()
-        totals[key] = (totals[key] ?: 0) + rating.score
+    var totals = IntArray(minOf(8, ratings.size))
+    var keys = arrayOfNulls<String>(totals.size * 2)
+    var size = 0
+    for (rating in ratings) {
+        val name = rating.creditName
+        val unit = rating.unit
+        val nameStart = name.trimmedStart()
+        val nameEnd = name.trimmedEnd(nameStart)
+        val unitStart = unit.trimmedStart()
+        val unitEnd = unit.trimmedEnd(unitStart)
+        var index = 0
+        while (index < size) {
+            if (keys[index * 2]!!.matchesSlice(name, nameStart, nameEnd) &&
+                keys[index * 2 + 1]!!.matchesSlice(unit, unitStart, unitEnd)
+            ) break
+            index++
+        }
+        if (index == size) {
+            if (size == totals.size) {
+                totals = totals.copyOf(size * 2)
+                keys = keys.copyOf(keys.size * 2)
+            }
+            keys[index * 2] = name.substring(nameStart, nameEnd)
+            keys[index * 2 + 1] = unit.substring(unitStart, unitEnd)
+            size++
+        }
+        totals[index] += rating.score
     }
-    return totals.map { (key, totalScore) ->
-        RatingCreditSummary(
-            creditName = key.first,
-            unit = key.second,
-            totalScore = totalScore,
-        )
+    return List(size) { index ->
+        RatingCreditSummary(keys[index * 2]!!, keys[index * 2 + 1]!!, totals[index])
     }
 }
 

@@ -1244,21 +1244,32 @@ internal fun customListFilterCounts(
     threads: List<CustomListThread>,
     readThreadIds: Set<Int>,
 ): CustomListFilterCounts {
+    if (readThreadIds.isEmpty()) return CustomListFilterCounts(threads.size, 0, threads.size)
+    return customListFilterCounts(threads, readThreadIds) { _, _ -> }
+}
+
+internal inline fun customListFilterCounts(
+    threads: List<CustomListThread>,
+    readThreadIds: Set<Int>,
+    visit: (CustomListThread, Boolean) -> Unit,
+): CustomListFilterCounts {
     val allCount = threads.size
-    val readCount = when {
-        readThreadIds.isEmpty() -> 0
-        threads is RandomAccess -> {
-            var count = 0
-            for (index in 0 until allCount) {
-                if (threads[index].threadId in readThreadIds) count++
-            }
-            count
+    var readCount = 0
+    if (readThreadIds.isEmpty()) {
+        for (thread in threads) visit(thread, false)
+    } else if (threads is RandomAccess) {
+        for (index in 0 until allCount) {
+            val thread = threads[index]
+            val read = thread.threadId in readThreadIds
+            readCount += if (read) 1 else 0
+            visit(thread, read)
         }
-        else -> threads.count { it.threadId in readThreadIds }
+    } else {
+        for (thread in threads) {
+            val read = thread.threadId in readThreadIds
+            if (read) readCount++
+            visit(thread, read)
+        }
     }
-    return CustomListFilterCounts(
-        unread = allCount - readCount,
-        read = readCount,
-        all = allCount,
-    )
+    return CustomListFilterCounts(unread = allCount - readCount, read = readCount, all = allCount)
 }

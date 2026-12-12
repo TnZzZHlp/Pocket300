@@ -2,6 +2,7 @@ package com.yamibo.pocket300.ui.screens
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.collection.MutableIntIntMap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -69,7 +70,7 @@ import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.ThreadExternalLinkMenuButton
 import com.yamibo.pocket300.ui.threadWebUrl
 import com.yamibo.pocket300.ui.components.LocalSearchField
-import com.yamibo.pocket300.ui.components.parseLocalSearchTerms
+import com.yamibo.pocket300.ui.components.LocalSearchMatcher
 import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.pocketCardBorder
 import com.yamibo.pocket300.ui.theme.pocketCardColors
@@ -78,18 +79,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 
-private const val DEFAULT_DOWNLOAD_TIME_PATTERN = "yyyy-MM-dd HH:mm"
-private const val MAX_CACHED_DOWNLOAD_TIME_PATTERNS = 16
-
-@Volatile
-private var defaultDownloadTimeFormatter = DateTimeFormatter.ofPattern(DEFAULT_DOWNLOAD_TIME_PATTERN)
-private val customDownloadTimeFormatters = ConcurrentHashMap<String, DateTimeFormatter>()
 private val defaultDownloadSizeUnits = arrayOf("KB", "MB", "GB", "TB")
 private val downloadRecencyOrder = Comparator<DownloadListItem> { first, second ->
     val byTime = second.downloadedAt.compareTo(first.downloadedAt)
@@ -668,30 +659,22 @@ internal fun filterAndSortDownloads(
     query: String,
     queueOrder: List<ThreadDownloadKey> = emptyList(),
 ): List<DownloadListItem> {
-    val terms = parseLocalSearchTerms(query)
-    val items = if (terms.all(String::isEmpty)) {
+    val matcher = LocalSearchMatcher(query)
+    val items = if (matcher.size == 0) {
         ArrayList(downloads)
     } else {
-        downloads.filterTo(ArrayList<DownloadListItem>()) { item ->
-            for (index in terms.indices) {
-                val term = terms[index]
-                if (!item.subject.contains(term, ignoreCase = true) &&
-                    !item.author.contains(term, ignoreCase = true)
-                ) return@filterTo false
-            }
-            true
-        }
+        downloads.filterTo(ArrayList(downloads.size)) { matcher.matches(it.subject, it.author) }
     }
     if (items.size < 2) return items
 
     if (queueOrder.isEmpty()) {
         items.sortWith(downloadRecencyOrder)
     } else {
-        val queueIndexes = HashMap<ThreadDownloadKey, Int>(queueOrder.size)
-        queueOrder.forEachIndexed { index, key -> queueIndexes[key] = index }
+        val queueIndexes = MutableIntIntMap(queueOrder.size)
+        queueOrder.forEachIndexed { index, key -> queueIndexes[key.threadId] = index }
         items.sortWith { first, second ->
-            val firstIndex = queueIndexes[first.key] ?: Int.MAX_VALUE
-            val secondIndex = queueIndexes[second.key] ?: Int.MAX_VALUE
+            val firstIndex = queueIndexes.getOrDefault(first.key.threadId, Int.MAX_VALUE)
+            val secondIndex = queueIndexes.getOrDefault(second.key.threadId, Int.MAX_VALUE)
             val byQueue = firstIndex.compareTo(secondIndex)
             if (byQueue != 0) byQueue else downloadRecencyOrder.compare(first, second)
         }
@@ -716,35 +699,6 @@ internal fun formatDownloadSize(
         unitIndex++
     } while (value >= 1_024 && unitIndex < units.lastIndex)
     return valueFormat.format(locale, value, units[unitIndex])
-}
-
-internal fun formatDownloadTime(
-    downloadedAt: Long,
-    zoneId: ZoneId = ZoneId.systemDefault(),
-    pattern: String = DEFAULT_DOWNLOAD_TIME_PATTERN,
-): String = Instant.ofEpochMilli(downloadedAt)
-    .atZone(zoneId)
-    .format(downloadTimeFormatter(pattern))
-
-private fun downloadTimeFormatter(pattern: String): DateTimeFormatter {
-    val locale = Locale.getDefault(Locale.Category.FORMAT)
-    if (pattern == DEFAULT_DOWNLOAD_TIME_PATTERN) {
-        val formatter = defaultDownloadTimeFormatter
-        if (formatter.locale == locale) return formatter
-        return formatter.withLocale(locale).also { defaultDownloadTimeFormatter = it }
-    }
-
-    customDownloadTimeFormatters[pattern]?.let { formatter ->
-        if (formatter.locale == locale) return formatter
-        return formatter.withLocale(locale).also { customDownloadTimeFormatters[pattern] = it }
-    }
-    val formatter = DateTimeFormatter.ofPattern(pattern, locale)
-    synchronized(customDownloadTimeFormatters) {
-        if (customDownloadTimeFormatters.size < MAX_CACHED_DOWNLOAD_TIME_PATTERNS) {
-            customDownloadTimeFormatters.putIfAbsent(pattern, formatter)
-        }
-    }
-    return formatter
 }
 
 internal fun threadSharedContentKey(threadId: Int): String = "thread-$threadId"

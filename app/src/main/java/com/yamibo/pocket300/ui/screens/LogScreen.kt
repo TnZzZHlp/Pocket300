@@ -60,7 +60,7 @@ import com.yamibo.pocket300.logging.LogLevel
 import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.components.LocalSearchField
-import com.yamibo.pocket300.ui.components.parseLocalSearchTerms
+import com.yamibo.pocket300.ui.components.LocalSearchMatcher
 import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.pocketCardBorder
 import com.yamibo.pocket300.ui.theme.pocketCardColors
@@ -252,29 +252,26 @@ internal fun filterLogEntries(
     selectedLevel: LogLevel?,
     query: String,
 ): List<AppLogEntry> {
-    val terms = parseLocalSearchTerms(query)
-    if (terms.all(String::isEmpty)) {
+    val matcher = LocalSearchMatcher(query)
+    if (matcher.size == 0) {
         return if (selectedLevel == null) entries.reversed()
         else entries.asReversed().filter { it.level == selectedLevel }
     }
 
-    val lastStackTraces = arrayOfNulls<String>(terms.size)
-    val lastStackMatches = BooleanArray(terms.size)
+    val lastStackTraces = arrayOfNulls<String>(matcher.size)
+    val lastStackMatches = BooleanArray(matcher.size)
     val filtered = ArrayList<AppLogEntry>()
     val iterator = entries.listIterator(entries.size)
     entryLoop@ while (iterator.hasPrevious()) {
         val entry = iterator.previous()
         if (selectedLevel != null && entry.level != selectedLevel) continue
-        for (index in terms.indices) {
-            val term = terms[index]
-            if (entry.component.contains(term, ignoreCase = true) ||
-                entry.message.contains(term, ignoreCase = true)
-            ) continue
+        for (index in 0 until matcher.size) {
+            if (matcher.contains(entry.component, index) || matcher.contains(entry.message, index)) continue
 
             val stackTrace = entry.stackTrace ?: continue@entryLoop
             if (stackTrace != lastStackTraces[index]) {
                 lastStackTraces[index] = stackTrace
-                lastStackMatches[index] = stackTrace.contains(term, ignoreCase = true)
+                lastStackMatches[index] = matcher.contains(stackTrace, index)
             }
             if (!lastStackMatches[index]) continue@entryLoop
         }
