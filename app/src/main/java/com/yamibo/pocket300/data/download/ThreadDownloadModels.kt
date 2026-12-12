@@ -5,6 +5,7 @@ import com.yamibo.pocket300.api.YamiboPost
 import com.yamibo.pocket300.api.YamiboPostAuthor
 import com.yamibo.pocket300.api.YamiboThreadDetails
 import com.yamibo.pocket300.api.YamiboThreadPoll
+import com.yamibo.pocket300.api.hasPlainUrlTail
 import com.yamibo.pocket300.data.CustomListThread
 import java.io.File
 import java.net.URI
@@ -110,6 +111,15 @@ data class ThreadDownloadSnapshot(
     }
 }
 
+private fun String.isSha256(): Boolean {
+    if (length != 64) return false
+    for (i in indices) {
+        val c = this[i]
+        if (c !in '0'..'9' && c !in 'a'..'f') return false
+    }
+    return true
+}
+
 data class ThreadDownloadImage(
     val remoteUrl: String,
     val relativePath: String,
@@ -121,7 +131,7 @@ data class ThreadDownloadImage(
         requireHttpUrl(remoteUrl)
         require(relativePath.isNotBlank()) { "relativePath must not be blank" }
         require(byteCount > 0) { "byteCount must be positive" }
-        require(sha256.length == 64 && sha256.all { it in '0'..'9' || it in 'a'..'f' }) {
+        require(sha256.isSha256()) {
             "sha256 must be a lowercase SHA-256 digest"
         }
     }
@@ -237,6 +247,7 @@ private fun isHttpUrl(value: String): Boolean = runCatching {
 }.isSuccess
 
 internal fun requireHttpUrl(value: String) {
+    if (value.startsWith("$YAMIBO_ORIGIN/") && value.hasPlainUrlTail(YAMIBO_ORIGIN.length + 1)) return
     val uri = runCatching { URI(value) }.getOrNull()
     require(
         uri != null &&

@@ -21,7 +21,7 @@ class ThreadDownloadManifestCodec {
         request: ThreadDownloadRequest,
         state: ThreadDownloadRequestState = ThreadDownloadRequestState.PENDING,
         queueOrder: Long = request.requestedAt,
-    ): String = buildString(512) {
+    ): String = ManifestBuffer(512).apply {
         append("{\"version\":").append(CURRENT_THREAD_DOWNLOAD_MANIFEST_VERSION)
         append(",\"queueState\":\"").append(state.name).append('"')
         append(",\"queueOrder\":").append(queueOrder)
@@ -29,7 +29,7 @@ class ThreadDownloadManifestCodec {
         append(",\"thread\":")
         writeThread(request.thread)
         append('}')
-    }
+    }.toString()
 
     fun decodeStoredRequest(json: String): StoredThreadDownloadRequest {
         val root = JSONObject(json)

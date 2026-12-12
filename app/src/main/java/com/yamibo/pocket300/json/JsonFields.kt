@@ -6,7 +6,7 @@ internal class JsonFields(
 ) {
     private val byInitial = IntArray(32) { -1 }
     private val next = IntArray(names.size)
-    private val quotedEnds = Array(names.size) { names[it] + '"' }
+    private val quotedEnds = Array(names.size) { (names[it] + "\":").toCharArray() }
     val required: Int
 
     init {
@@ -25,7 +25,12 @@ internal class JsonFields(
     fun matchQuoted(source: String, start: Int): Int {
         var index = byInitial[source[start].code and byInitial.lastIndex]
         while (index >= 0) {
-            if (source.startsWith(quotedEnds[index], start)) return index
+            val token = quotedEnds[index]
+            if (token.size <= source.length - start && source[start + token.size - 1] == ':') {
+                var i = 0
+                while (i < token.size - 1 && source[start + i] == token[i]) i++
+                if (i == token.size - 1) return index
+            }
             index = next[index]
         }
         return -1

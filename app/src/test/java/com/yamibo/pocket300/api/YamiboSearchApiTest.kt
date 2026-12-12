@@ -124,6 +124,13 @@ class YamiboSearchApiTest {
     }
 
     @Test
+    fun decodesEntitiesSpanningSearchHighlightTagsOnlyOnce() {
+        val html = HTML.replace("标题 &amp; 测试", "标题 &a<em>mp</em>;lt; &#x767E;<em>合</em>")
+        val page = parseSearchPage(html, ParseSearchPageContext(null, 1, YAMIBO_ORIGIN, YamiboSearchScope.SITE))
+        assertEquals("标题 &lt; 百合", page.threads.single().subject)
+    }
+
+    @Test
     fun doesNotBorrowMissingFieldsFromTheNextResult() {
         val html = HTML.replace("<li class=\"list\">", "<LI CLASS='LIST'>viewthread&tid=99<li class=\"list\">")
         val context = ParseSearchPageContext(null, 1, YAMIBO_ORIGIN, YamiboSearchScope.SITE)

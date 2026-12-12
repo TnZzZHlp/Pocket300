@@ -2,6 +2,7 @@ package com.yamibo.pocket300.api
 
 import com.yamibo.pocket300.html.decodeHtmlEntities
 import com.yamibo.pocket300.html.matchesAt
+import com.yamibo.pocket300.html.readEntity
 import com.yamibo.pocket300.html.skipHtmlSpace
 import java.net.URI
 import java.net.URLDecoder
@@ -295,6 +296,43 @@ private fun throwForSearchTip(html: String) {
 }
 
 internal fun searchText(value: String, start: Int = 0, end: Int = value.length): String {
+    var i = start
+    var run = start
+    var output: CharArray? = null
+    var size = 0
+    while (i < end) {
+        when (value[i]) {
+            '\r', '\n' -> return complexSearchText(value, start, end)
+            '<' -> {
+                val close = value.indexOf('>', i + 1)
+                if (close !in i until end || value.matchesAt(i, "<br")) return complexSearchText(value, start, end)
+                val buffer = output ?: CharArray(end - start).also { output = it }
+                value.toCharArray(buffer, size, run, i)
+                size += i - run
+                i = close + 1
+            }
+            '&' -> {
+                val entity = readEntity(value, i + 1, end, post = false)
+                if (entity.code < 0 || entity.code == '\n'.code) return complexSearchText(value, start, end)
+                val buffer = output ?: CharArray(end - start).also { output = it }
+                value.toCharArray(buffer, size, run, i)
+                size += i - run
+                size += Character.toChars(entity.code, buffer, size)
+                i = entity.end
+            }
+            else -> {
+                i++
+                continue
+            }
+        }
+        run = i
+    }
+    if (output == null) return value.substring(start, end).trim()
+    value.toCharArray(output, size, run, end)
+    return output.concatToString(0, size + (end - run)).trim()
+}
+
+private fun complexSearchText(value: String, start: Int, end: Int): String {
     var open = value.indexOf('<', start)
     var cursor = start
     var output: StringBuilder? = null
@@ -327,13 +365,21 @@ internal fun searchText(value: String, start: Int = 0, end: Int = value.length):
     return result.append(text, cursor, text.length).toString().trim()
 }
 
+private val searchUrlChars = BooleanArray(128) {
+    val c = it.toChar()
+    c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in "/-_.?&="
+}
+
+private fun String.isSearchPath(decoded: Boolean): Boolean =
+    startsWith('/') && !startsWith("//") && all {
+        it.code < searchUrlChars.size && searchUrlChars[it.code] && (decoded || it != '&')
+    }
+
 internal fun normalizeSearchUrl(raw: String): String {
+    if (raw.isSearchPath(decoded = false)) return "$YAMIBO_ORIGIN$raw"
     val value = decodeHtmlEntities(raw.trim(), post = false)
     if (value.startsWith("//")) return "https:$value"
-    if (value.startsWith('/') && value.all {
-            it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "/-_.?&="
-        }
-    ) return "$YAMIBO_ORIGIN$value"
+    if (value.isSearchPath(decoded = true)) return "$YAMIBO_ORIGIN$value"
     return SEARCH_BASE_URI.resolve(value).toString()
 }
 

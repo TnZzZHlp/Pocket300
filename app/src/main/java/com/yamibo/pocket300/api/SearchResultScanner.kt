@@ -7,7 +7,9 @@ import com.yamibo.pocket300.html.matchesAt
 import com.yamibo.pocket300.html.skipHtmlSpace
 
 internal class SearchResultScanner(private val html: String) {
-    private var starts = IntArray(24)
+    private var starts = IntArray(32)
+    private var markers = IntArray((html.length / 48).coerceIn(16, 1024))
+    private var markerCount = 0
     private var size = 0
     var hasTip = false
         private set
@@ -21,16 +23,9 @@ internal class SearchResultScanner(private val html: String) {
         while (eq >= 0 && eq + 1 < html.length) {
             if (html[eq + 1].isQuote()) {
                 val start = eq + 2
+                val isClass = html.matchesAt(eq - 5, "class")
                 when {
-                    html.quoted(start, "list") && html.matchesAt(eq - 5, "class") -> {
-                        var li = eq - 5
-                        while (li > 0 && html[li - 1].isHtmlSpace()) li--
-                        val end = html.skipHtmlSpace(start + 5)
-                        if (li < eq - 5 && html.matchesAt(li - 3, "<li") && end < html.length && html[end] == '>') {
-                            if (size == starts.size) starts = starts.copyOf(size * 2)
-                            starts[size++] = li - 3
-                        }
-                    }
+                    isClass && html.quoted(start, "list") -> recordList(eq, start)
                     html.quoted(start, "jump_c") -> hasTip = true
                     pageCount == null && start < html.length && html[start] == '共' &&
                         html.matchesAt(eq - 5, "title") -> {
@@ -42,10 +37,29 @@ internal class SearchResultScanner(private val html: String) {
                         }
                     }
                 }
-            } else if (searchId == null && html[eq + 1].isRegexDigit() && html.matchesAt(eq - 8, "searchid")) {
-                searchId = html.substring(eq + 1, html.digitsEnd(eq + 1))
+                if (size > 0 && isClass) recordMarker(eq)
+            } else if (html[eq + 1].isRegexDigit()) {
+                if (searchId == null && html.matchesAt(eq - 8, "searchid")) {
+                    searchId = html.substring(eq + 1, html.digitsEnd(eq + 1))
+                }
+                if (size > 0) recordMarker(eq)
             }
             eq = html.indexOf('=', eq + 1)
+        }
+    }
+
+    private fun recordMarker(eq: Int) {
+        if (markerCount == markers.size) markers = markers.copyOf(markerCount * 2)
+        markers[markerCount++] = eq
+    }
+
+    private fun recordList(eq: Int, start: Int) {
+        var li = eq - 5
+        while (li > 0 && html[li - 1].isHtmlSpace()) li--
+        val end = html.skipHtmlSpace(start + 5)
+        if (li < eq - 5 && html.matchesAt(li - 3, "<li") && end < html.length && html[end] == '>') {
+            if (size == starts.size) starts = starts.copyOf(size * 2)
+            starts[size++] = li - 3
         }
     }
 
@@ -103,8 +117,12 @@ internal class SearchResultScanner(private val html: String) {
         if (pg >= 0) end = pg
         val mask = html.indexOf("<div id=\"mask\"", last)
         if (mask in 0 until end) end = mask
+        var marker = 0
         return List(size) { i ->
-            SearchItem(html, starts[i], if (i + 1 < size) starts[i + 1] else end).parse()
+            val limit = if (i + 1 < size) starts[i + 1] else end
+            val item = SearchItem(html, starts[i], limit)
+            while (marker < markerCount && markers[marker] + 1 < limit) item.readMarker(markers[marker++])
+            item.parse()
         }
     }
 }
@@ -136,33 +154,30 @@ private class SearchItem(private val html: String, private val start: Int, priva
     private var images: ArrayList<String>? = null
     private var imageEnd = -1
 
-    fun parse(): YamiboSearchThread {
-        var eq = html.indexOf('=', start)
-        while (eq >= 0 && eq + 1 < end) {
-            if (html[eq + 1].isQuote() && html.matchesAt(eq - 5, "class")) {
-                readClass(eq + 2)
-            } else if (html[eq + 1].isRegexDigit()) {
-                val prefixEnd = when {
-                    html[eq - 4] == '&' -> eq - 4
-                    html.matchesAt(eq - 8, "&amp;") -> eq - 8
-                    else -> -1
-                }
-                if (prefixEnd >= start) {
-                    when {
-                        tid < 0 && html.matchesAt(eq - 3, "tid") && html.matchesAt(prefixEnd - 10, "viewthread") ->
-                            tid = eq + 1
-                        uid < 0 && html.matchesAt(eq - 3, "uid") && html.matchesAt(prefixEnd - 5, "space") ->
-                            uid = eq + 1
-                        html.matchesAt(eq - 3, "fid") && html.matchesAt(prefixEnd - 12, "forumdisplay") -> {
-                            if (fid < 0) fid = eq + 1
-                            if (forum < 0) forum = forumBody(eq)
-                        }
-                    }
-                }
-            }
-            eq = html.indexOf('=', eq + 1)
+    fun readMarker(eq: Int) {
+        if (html[eq + 1].isQuote()) {
+            readClass(eq + 2)
+            return
         }
+        val prefixEnd = when {
+            html[eq - 4] == '&' -> eq - 4
+            html.matchesAt(eq - 8, "&amp;") -> eq - 8
+            else -> return
+        }
+        if (prefixEnd < start) return
+        when {
+            tid < 0 && html.matchesAt(eq - 3, "tid") && html.matchesAt(prefixEnd - 10, "viewthread") ->
+                tid = eq + 1
+            uid < 0 && html.matchesAt(eq - 3, "uid") && html.matchesAt(prefixEnd - 5, "space") ->
+                uid = eq + 1
+            html.matchesAt(eq - 3, "fid") && html.matchesAt(prefixEnd - 12, "forumdisplay") -> {
+                if (fid < 0) fid = eq + 1
+                if (forum < 0) forum = forumBody(eq)
+            }
+        }
+    }
 
+    fun parse(): YamiboSearchThread {
         val id = number(tid, "tid", positive = true)
         val userId = if (uid < 0) null else number(uid, "uid").takeIf { it > 0 }
         val authorName = body(author, "</a>") ?: userName() ?: missing("作者")
@@ -197,7 +212,11 @@ private class SearchItem(private val html: String, private val start: Int, priva
             readCount(value)
             return
         }
-        val open = html.lastIndexOf('<', value - 1)
+        val open = when {
+            value >= 10 && html.startsWith("<a class=", value - 10) -> value - 10
+            value >= 12 && html.startsWith("<div class=", value - 12) -> value - 12
+            else -> html.lastIndexOf('<', value - 1)
+        }
         if (open < start) return
         val close = html.indexOf('>', open)
         if (close !in value until end) return

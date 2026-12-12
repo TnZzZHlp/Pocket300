@@ -11,7 +11,7 @@ internal fun ThreadDownloadManifest.toManifestJson(): String {
     for (post in snapshot.posts) {
         capacity += 320L + post.html.length + post.attachments.size * 96L + post.comments.size * 96L
     }
-    return buildString(capacity.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) {
+    return ManifestBuffer(capacity.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()).apply {
         append("{\"version\":").append(version)
         append(",\"requestedAt\":").append(requestedAt)
         append(",\"completedAt\":").append(completedAt)
@@ -27,18 +27,18 @@ internal fun ThreadDownloadManifest.toManifestJson(): String {
         append(",\"sourceTotalPosts\":").append(snapshot.sourceTotalPosts)
         append("},\"images\":")
         writeArray(images) {
-            append("{\"remoteUrl\":").quoted(it.remoteUrl)
-            append(",\"relativePath\":").quoted(it.relativePath)
-            append(",\"byteCount\":").append(it.byteCount)
-            append(",\"sha256\":").quoted(it.sha256)
-            append(",\"contentType\":").quoted(it.contentType)
+            append("{\"remoteUrl\":\"").escaped(it.remoteUrl)
+            append("\",\"relativePath\":\"").escaped(it.relativePath)
+            append("\",\"byteCount\":").append(it.byteCount)
+            append(",\"sha256\":\"").append(it.sha256)
+            append("\",\"contentType\":").nullableString(it.contentType)
             append('}')
         }
         append('}')
-    }
+    }.toString()
 }
 
-private inline fun <T> StringBuilder.writeArray(values: List<T>, write: (T) -> Unit) {
+private inline fun <T> ManifestBuffer.writeArray(values: List<T>, write: (T) -> Unit) {
     append('[')
     var first = true
     for (value in values) {
@@ -49,7 +49,7 @@ private inline fun <T> StringBuilder.writeArray(values: List<T>, write: (T) -> U
     append(']')
 }
 
-internal fun StringBuilder.writeThread(thread: YamiboThreadDetails) {
+internal fun ManifestBuffer.writeThread(thread: YamiboThreadDetails) {
     append("{\"author\":")
     writeAuthor(thread.author)
     append(",\"forumId\":").append(thread.forumId)
@@ -57,21 +57,21 @@ internal fun StringBuilder.writeThread(thread: YamiboThreadDetails) {
     append(",\"hasAttachment\":").append(thread.hasAttachment)
     append(",\"id\":").append(thread.id)
     append(",\"isClosed\":").append(thread.isClosed)
-    append(",\"lastPostAtText\":").quoted(thread.lastPostAtText)
-    append(",\"price\":").append(thread.price)
+    append(",\"lastPostAtText\":\"").escaped(thread.lastPostAtText)
+    append("\",\"price\":").append(thread.price)
     append(",\"replyCount\":").append(thread.replyCount)
-    append(",\"subject\":").quoted(thread.subject)
-    append(",\"viewCount\":").append(thread.viewCount)
-    append(",\"webUrl\":").quoted(thread.webUrl)
-    append('}')
+    append(",\"subject\":\"").escaped(thread.subject)
+    append("\",\"viewCount\":").append(thread.viewCount)
+    append(",\"webUrl\":\"").escaped(thread.webUrl)
+    append("\"}")
 }
 
-private fun StringBuilder.writePost(post: YamiboPost) {
+private fun ManifestBuffer.writePost(post: YamiboPost) {
     append("{\"attachments\":")
     writeArray(post.attachments) {
         append("{\"isImage\":").append(it.isImage)
-        append(",\"url\":").quoted(it.url)
-        append('}')
+        append(",\"url\":\"").escaped(it.url)
+        append("\"}")
     }
     append(",\"author\":")
     writeAuthor(post.author)
@@ -79,12 +79,12 @@ private fun StringBuilder.writePost(post: YamiboPost) {
     writeArray(post.comments) {
         append("{\"author\":")
         writeAuthor(it.author)
-        append(",\"message\":").quoted(it.message)
-        append('}')
+        append(",\"message\":\"").escaped(it.message)
+        append("\"}")
     }
-    append(",\"createdAtText\":").quoted(post.createdAtText)
-    append(",\"html\":").quoted(post.html)
-    append(",\"hasAttachment\":").append(post.hasAttachment)
+    append(",\"createdAtText\":\"").escaped(post.createdAtText)
+    append("\",\"html\":\"").escaped(post.html)
+    append("\",\"hasAttachment\":").append(post.hasAttachment)
     append(",\"id\":").append(post.id)
     append(",\"isOriginalPost\":").append(post.isOriginalPost)
     append(",\"number\":").append(post.number)
@@ -94,16 +94,16 @@ private fun StringBuilder.writePost(post: YamiboPost) {
     append('}')
 }
 
-private fun StringBuilder.writeAuthor(author: YamiboPostAuthor) {
-    append("{\"avatarUrl\":").quoted(author.avatarUrl)
+private fun ManifestBuffer.writeAuthor(author: YamiboPostAuthor) {
+    append("{\"avatarUrl\":").nullableString(author.avatarUrl)
     append(",\"id\":")
     val id = author.id
     if (id == null) append("null") else append(id)
-    append(",\"name\":").quoted(author.name)
-    append('}')
+    append(",\"name\":\"").escaped(author.name)
+    append("\"}")
 }
 
-private fun StringBuilder.writePoll(poll: YamiboThreadPoll) {
+private fun ManifestBuffer.writePoll(poll: YamiboThreadPoll) {
     append("{\"canVote\":").append(poll.canVote)
     append(",\"expiresAt\":")
     val expiresAt = poll.expiresAt
@@ -112,58 +112,14 @@ private fun StringBuilder.writePoll(poll: YamiboThreadPoll) {
     append(",\"multiple\":").append(poll.multiple)
     append(",\"options\":")
     writeArray(poll.options) {
-        append("{\"color\":").quoted(it.color)
+        append("{\"color\":").nullableString(it.color)
         append(",\"id\":").append(it.id)
         append(",\"percentage\":").append(JSONObject.numberToString(it.percentage))
-        append(",\"text\":").quoted(it.text)
-        append(",\"voteCount\":").append(it.voteCount)
+        append(",\"text\":\"").escaped(it.text)
+        append("\",\"voteCount\":").append(it.voteCount)
         append('}')
     }
     append(",\"resultsHiddenUntilVote\":").append(poll.resultsHiddenUntilVote)
     append(",\"voterCount\":").append(poll.voterCount)
     append('}')
-}
-
-private val ESCAPES = arrayOfNulls<String>(160).apply {
-    for (code in indices) {
-        this[code] = when (code.toChar()) {
-            '"' -> "\\\""
-            '\\' -> "\\\\"
-            '/' -> "\\/"
-            '\b' -> "\\b"
-            '\u000c' -> "\\f"
-            '\n' -> "\\n"
-            '\r' -> "\\r"
-            '\t' -> "\\t"
-            in ' '..'\u007f' -> null
-            else -> "\\u" + code.toString(16).padStart(4, '0')
-        }
-    }
-}
-
-private fun StringBuilder.quoted(value: String?) {
-    if (value == null) {
-        append("null")
-        return
-    }
-    append('"')
-    var start = 0
-    for (i in value.indices) {
-        val c = value[i]
-        if (c.code < ESCAPES.size) {
-            val escape = ESCAPES[c.code] ?: continue
-            if (c == '/' && (i == 0 || value[i - 1] != '<')) continue
-            if (start < i) append(value, start, i)
-            append(escape)
-        } else {
-            if (c !in '\u2000'..'\u20ff') continue
-            if (start < i) append(value, start, i)
-            append("\\u20")
-            append("0123456789abcdef"[(c.code ushr 4) and 15])
-            append("0123456789abcdef"[c.code and 15])
-        }
-        start = i + 1
-    }
-    if (start == 0) append(value) else if (start < value.length) append(value, start, value.length)
-    append('"')
 }
