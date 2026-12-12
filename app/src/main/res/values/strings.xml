@@ -516,8 +516,6 @@
     <string name="thread_status_price">%1$d 积分</string>
     <string name="thread_status_attachment">附件</string>
     <string name="thread_author_badge_op">楼主</string>
-    <string name="thread_action_comment">点评</string>
-    <string name="thread_action_rate">评分</string>
     <string name="thread_comments_heading">点评（%1$d）</string>
     <string name="thread_page_indicator">%1$d/%2$d 页</string>
     <string name="thread_floor_indicator">%1$d/%2$d 楼</string>
@@ -841,7 +839,6 @@
     <string name="pm_chat_send_failed">发送失败：%1$s</string>
     <string name="pm_chat_load_older">加载更早消息</string>
     <string name="user_profile_send_pm">发私信</string>
-    <string name="thread_action_reply">回复</string>
     <string name="thread_reply_quote_post_action">引用回复第 %1$d 楼</string>
     <string name="thread_reply_quote_original_post_action">引用回复主楼</string>
     <string name="thread_reply_quote_banner">引用第 %1$d 楼 · %2$s</string>
@@ -855,7 +852,6 @@
     <string name="forum_new_thread_type_optional">主题分类（可选）</string>
     <string name="forum_new_thread_submitted">新主题已发布</string>
     <string name="forum_new_thread_pending_moderation">新主题已提交，等待审核</string>
-    <string name="thread_action_edit">编辑</string>
     <string name="thread_edit_post_action">编辑第 %1$d 楼</string>
     <string name="thread_edit_original_post_action">编辑主楼</string>
     <string name="thread_edit_title">编辑帖子</string>
@@ -863,8 +859,6 @@
     <string name="thread_edit_submitted">帖子已更新</string>
     <string name="action_share">分享</string>
     <string name="action_share_unavailable">未找到可用的分享应用</string>
-    <string name="action_text_copied">已复制到剪贴板</string>
-    <string name="thread_action_copy_post">复制全文</string>
     <string name="reader_save_image">保存图片到相册</string>
     <string name="reader_save_image_success">图片已保存到相册</string>
     <string name="reader_save_image_failed">保存图片失败：%1$s</string>

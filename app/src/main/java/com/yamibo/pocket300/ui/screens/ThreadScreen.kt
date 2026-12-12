@@ -97,6 +97,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -198,7 +199,6 @@ import com.yamibo.pocket300.ui.ReaderPreferences
 import com.yamibo.pocket300.ui.ReaderTone
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.ThreadExternalLinkMenuButton
-import com.yamibo.pocket300.ui.copyTextToClipboard
 import com.yamibo.pocket300.ui.threadWebUrl
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.components.AutoLoadNextPage
@@ -1119,6 +1119,10 @@ internal fun ThreadScreen(
                             postPage.coerceAtLeast(1),
                         )
                     }
+                    val canEditPost = authActionsEnabled &&
+                        currentSessionUid != null &&
+                        post.author.id == currentSessionUid &&
+                        !page.thread.isClosed
                     PostCard(
                         post = post,
                         threadAuthorId = page.thread.author.id,
@@ -1128,10 +1132,8 @@ internal fun ThreadScreen(
                         onAuthorClick = { author -> if ((author.id ?: 0) > 0) inspectedAuthor = author },
                         onRatings = { onRatings(post.threadId, post.id) },
                         networkActionsEnabled = authActionsEnabled,
-                        editEnabled = authActionsEnabled &&
-                            currentSessionUid != null &&
-                            post.author.id == currentSessionUid &&
-                            !page.thread.isClosed &&
+                        showEdit = canEditPost,
+                        editEnabled = canEditPost &&
                             !editPostLoading &&
                             !editPostSubmitting,
                         onEdit = {
@@ -2739,6 +2741,7 @@ private fun PostCard(
     onAuthorClick: (YamiboPostAuthor) -> Unit,
     onRatings: () -> Unit,
     networkActionsEnabled: Boolean,
+    showEdit: Boolean,
     editEnabled: Boolean,
     onEdit: () -> Unit,
     replyEnabled: Boolean,
@@ -2796,70 +2799,137 @@ private fun PostCard(
                     )
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            SelectionContainer(modifier = Modifier.weight(1f, fill = false)) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                SelectionContainer(modifier = Modifier.weight(1f, fill = false)) {
+                                    Text(
+                                        text = post.author.name,
+                                        style = typography.byline,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (shouldShowOriginalPosterBadge(post, threadAuthorId)) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.thread_author_badge_op),
+                                            style = typography.metadata,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = if (post.isOriginalPost) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                contentColor = if (post.isOriginalPost) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            ) {
                                 Text(
-                                    text = post.author.name,
-                                    style = typography.byline,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    text = if (post.isOriginalPost) {
+                                        stringResource(R.string.reader_original_post)
+                                    } else {
+                                        stringResource(R.string.reader_floor, post.number)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                 )
                             }
-                            if (shouldShowOriginalPosterBadge(post, threadAuthorId)) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            PostHeaderActionIconButton(
+                                icon = Icons.AutoMirrored.Rounded.MenuBook,
+                                contentDescription = stringResource(R.string.reader_open),
+                                onClick = onReader,
+                            )
+                        }
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = post.createdAtText,
+                                style = typography.metadata,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(end = 8.dp),
+                            )
+                            if (networkActionsEnabled) {
+                                val commentDescription = if (post.isOriginalPost) {
+                                    stringResource(R.string.thread_comment_original_post_action)
+                                } else {
+                                    stringResource(R.string.thread_comment_post_action, post.number)
+                                }
+                                val rateDescription = if (post.isOriginalPost) {
+                                    stringResource(R.string.thread_rating_original_post_action)
+                                } else {
+                                    stringResource(R.string.thread_rating_post_action, post.number)
+                                }
+                                val replyDescription = if (post.isOriginalPost) {
+                                    stringResource(R.string.thread_reply_quote_original_post_action)
+                                } else {
+                                    stringResource(R.string.thread_reply_quote_post_action, post.number)
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(0.dp),
                                 ) {
-                                    Text(
-                                        text = stringResource(R.string.thread_author_badge_op),
-                                        style = typography.metadata,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    if (showEdit) {
+                                        val editDescription = if (post.isOriginalPost) {
+                                            stringResource(R.string.thread_edit_original_post_action)
+                                        } else {
+                                            stringResource(R.string.thread_edit_post_action, post.number)
+                                        }
+                                        PostHeaderActionIconButton(
+                                            icon = Icons.Rounded.EditNote,
+                                            contentDescription = editDescription,
+                                            onClick = onEdit,
+                                            enabled = editEnabled,
+                                        )
+                                    }
+                                    PostHeaderActionIconButton(
+                                        icon = Icons.Rounded.FormatQuote,
+                                        contentDescription = replyDescription,
+                                        onClick = onQuoteReply,
+                                        enabled = replyEnabled,
+                                    )
+                                    PostHeaderActionIconButton(
+                                        icon = Icons.AutoMirrored.Rounded.Comment,
+                                        contentDescription = commentDescription,
+                                        onClick = onComment,
+                                        enabled = commentEnabled,
+                                    )
+                                    PostHeaderActionIconButton(
+                                        icon = Icons.Rounded.Star,
+                                        contentDescription = rateDescription,
+                                        onClick = onRate,
                                     )
                                 }
                             }
                         }
-                        Text(
-                            post.createdAtText,
-                            style = typography.metadata,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = if (post.isOriginalPost) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        contentColor = if (post.isOriginalPost) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    ) {
-                        Text(
-                            text = if (post.isOriginalPost) {
-                                stringResource(R.string.reader_original_post)
-                            } else {
-                                stringResource(R.string.reader_floor, post.number)
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
-                    IconButton(onClick = onReader, modifier = Modifier.size(36.dp)) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.MenuBook,
-                            contentDescription = stringResource(R.string.reader_open),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
                 PostRichContent(
@@ -3127,104 +3197,32 @@ private fun PostCard(
                         }
                     }
                 }
-                val copyableText = remember(post.html) { plainText(post.html).trim() }
-                if (networkActionsEnabled || copyableText.isNotEmpty()) {
-                    val context = LocalContext.current
-                    val commentDescription = if (post.isOriginalPost) {
-                        stringResource(R.string.thread_comment_original_post_action)
-                    } else {
-                        stringResource(R.string.thread_comment_post_action, post.number)
-                    }
-                    val rateDescription = if (post.isOriginalPost) {
-                        stringResource(R.string.thread_rating_original_post_action)
-                    } else {
-                        stringResource(R.string.thread_rating_post_action, post.number)
-                    }
-                    val replyDescription = if (post.isOriginalPost) {
-                        stringResource(R.string.thread_reply_quote_original_post_action)
-                    } else {
-                        stringResource(R.string.thread_reply_quote_post_action, post.number)
-                    }
-                    val editDescription = if (post.isOriginalPost) {
-                        stringResource(R.string.thread_edit_original_post_action)
-                    } else {
-                        stringResource(R.string.thread_edit_post_action, post.number)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (copyableText.isNotEmpty()) {
-                            TextButton(
-                                onClick = { copyTextToClipboard(context, copyableText) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            ) {
-                                Text(stringResource(R.string.thread_action_copy_post), style = typography.action)
-                            }
-                        }
-                        if (networkActionsEnabled && editEnabled) {
-                            TextButton(
-                                onClick = onEdit,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.semantics { contentDescription = editDescription },
-                            ) {
-                                Icon(
-                                    Icons.Rounded.EditNote,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.thread_action_edit), style = typography.action)
-                            }
-                        }
-                        if (networkActionsEnabled) {
-                            TextButton(
-                                onClick = onQuoteReply,
-                                enabled = replyEnabled,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.semantics { contentDescription = replyDescription },
-                            ) {
-                                Icon(
-                                    Icons.Rounded.FormatQuote,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.thread_action_reply), style = typography.action)
-                            }
-                            TextButton(
-                                onClick = onComment,
-                                enabled = commentEnabled,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.semantics { contentDescription = commentDescription },
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.Comment,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.thread_action_comment), style = typography.action)
-                            }
-                            TextButton(
-                                onClick = onRate,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.semantics { contentDescription = rateDescription },
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Star,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.thread_action_rate), style = typography.action)
-                            }
-                        }
-                    }
-                }
             }
         }
+    }
+}
+
+@Composable
+private fun PostHeaderActionIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(40.dp),
+        colors = IconButtonDefaults.iconButtonColors(
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+        ),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

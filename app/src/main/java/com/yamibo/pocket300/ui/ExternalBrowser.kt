@@ -80,18 +80,6 @@ internal fun copyLinkToClipboard(context: Context, url: String, label: String = 
     Toast.makeText(context, R.string.action_link_copied, Toast.LENGTH_SHORT).show()
 }
 
-internal fun copyTextToClipboard(
-    context: Context,
-    text: String,
-    label: String = "Text",
-    toastMessageRes: Int = R.string.action_text_copied,
-) {
-    if (text.isBlank()) return
-    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
-    Toast.makeText(context, toastMessageRes, Toast.LENGTH_SHORT).show()
-}
-
 internal fun formatSharePayload(title: String?, url: String): String {
     val trimmedTitle = title?.trim().orEmpty()
     val trimmedUrl = url.trim()
