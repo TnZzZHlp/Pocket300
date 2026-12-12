@@ -214,12 +214,11 @@ private fun parseThreadSubforum(value: JSONObject) = YamiboForumChild(
 )
 
 private fun parseThread(value: JSONObject, types: List<YamiboThreadType>): YamiboThread {
-    val typeId = threadTypeId(value.opt("typeid"))
+    val typeId = value.threadTypeId()
+    val author = value.threadString("author")
+    val authorId = optionalAuthorId(value.opt("authorid"))
     return YamiboThread(
-        author = YamiboThreadAuthor(
-            name = value.threadString("author"),
-            id = authorId(value.opt("authorid")),
-        ),
+        author = YamiboThreadAuthor(author, if (authorId > 0) authorId else null),
         createdAtText = value.threadString("dateline"),
         id = value.threadPositive("tid"),
         replyCount = value.threadNonNegative("replies"),
@@ -229,15 +228,12 @@ private fun parseThread(value: JSONObject, types: List<YamiboThreadType>): Yamib
     )
 }
 
-private fun authorId(raw: Any?): Int? {
-    val id = when (raw) {
-        is Int -> raw
-        is String -> raw.decimal { return null }
-        is Long -> if (raw in 1..Int.MAX_VALUE.toLong()) raw.toInt() else return null
-        null, JSONObject.NULL, is JSONArray, is JSONObject -> return null
-        else -> raw.toString().toIntOrNull() ?: return null
-    }
-    return if (id > 0) id else null
+private fun optionalAuthorId(raw: Any?): Int = when (raw) {
+    is String -> raw.decimal(null)
+    is Int -> raw
+    is Long -> if (raw in 1..Int.MAX_VALUE.toLong()) raw.toInt() else 0
+    null, JSONObject.NULL, is JSONArray, is JSONObject -> 0
+    else -> raw.toString().toIntOrNull() ?: 0
 }
 
 private fun parseThreadTypes(raw: Any?): List<YamiboThreadType> {
@@ -300,27 +296,31 @@ private fun JSONObject.threadPositive(key: String): Int {
 }
 
 private fun scalarInt(raw: Any?, field: String): Int = when (raw) {
-    is String -> raw.decimal { invalidInteger(field) }
+    is String -> raw.decimal(field)
     is Int -> raw
     is Long -> if (raw in Int.MIN_VALUE..Int.MAX_VALUE) raw.toInt() else invalidInteger(field)
     else -> invalidInteger(field)
 }
 
-private inline fun String.decimal(invalid: () -> Nothing): Int {
-    if (length !in 1..9) return toIntOrNull() ?: invalid()
+private fun String.decimal(requiredField: String?): Int {
+    if (length !in 1..9) return parseOtherInteger(requiredField)
     var value = 0
     for (i in indices) {
         val digit = this[i] - '0'
-        if (digit !in 0..9) return toIntOrNull() ?: invalid()
+        if (digit !in 0..9) return parseOtherInteger(requiredField)
         value = value * 10 + digit
     }
     return value
 }
 
+private fun String.parseOtherInteger(requiredField: String?): Int =
+    toIntOrNull() ?: if (requiredField == null) 0 else invalidInteger(requiredField)
+
 private fun invalidInteger(field: String): Nothing =
     invalidResponse("百合会帖子数据包含无效的 $field 字段")
 
-private fun threadTypeId(raw: Any?): Int {
+private fun JSONObject.threadTypeId(): Int {
+    val raw = opt("typeid")
     if (raw is String) {
         if (raw.isEmpty()) return 0
         if (raw.length == 1 && raw[0] in '0'..'9') return raw[0] - '0'

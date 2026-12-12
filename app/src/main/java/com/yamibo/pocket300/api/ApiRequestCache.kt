@@ -40,15 +40,12 @@ internal class ApiTtlLruCache<K : Any, V>(
         val now = clockMillis.asLong
         synchronized(monitor) {
             val recent = newest ?: return null
-            val entry = if (recent.key === key) recent else find(key, hash(key)) ?: return null
+            val entry = if (recent.key === key || key == recent.key) recent else find(key, hash(key)) ?: return null
             if (now - entry.recordedAt >= ttlMillis) {
                 remove(entry)
                 return null
             }
-            if (recent !== entry) {
-                unlink(entry)
-                append(entry)
-            }
+            if (recent !== entry) promote(entry)
             return entry.value
         }
     }
@@ -57,32 +54,33 @@ internal class ApiTtlLruCache<K : Any, V>(
         val now = clockMillis.asLong
         val hash = hash(key)
         synchronized(monitor) {
-            val existing = find(key, hash)
-            if (existing != null) {
-                existing.value = value
-                existing.recordedAt = now
-                if (existing !== newest) {
-                    unlink(existing)
-                    append(existing)
-                }
-                return
-            }
-            val entry = if (size == maxEntries) {
-                val evicted = oldest!!
-                remove(evicted)
-                evicted.key = key
-                evicted.value = value
-                evicted.recordedAt = now
-                evicted.hash = hash
-                evicted
+            val entry = find(key, hash)
+            if (entry == null) {
+                add(key, hash, value, now)
             } else {
-                if (size == buckets.size) grow()
-                Entry(key, value, now, hash)
+                entry.value = value
+                entry.recordedAt = now
+                if (entry !== newest) promote(entry)
             }
-            insert(entry)
-            append(entry)
-            size++
         }
+    }
+
+    private fun add(key: K, hash: Int, value: V, now: Long) {
+        val entry = if (size == maxEntries) {
+            val evicted = oldest!!
+            remove(evicted)
+            evicted.key = key
+            evicted.value = value
+            evicted.recordedAt = now
+            evicted.hash = hash
+            evicted
+        } else {
+            if (size == buckets.size) grow()
+            Entry(key, value, now, hash)
+        }
+        insert(entry)
+        append(entry)
+        size++
     }
 
     suspend fun getOrFetch(
@@ -183,6 +181,12 @@ internal class ApiTtlLruCache<K : Any, V>(
         next?.bucketPrevious = previous
         unlink(entry)
         size--
+        changes++
+    }
+
+    private fun promote(entry: Entry<K, V>) {
+        unlink(entry)
+        append(entry)
     }
 
     private fun unlink(entry: Entry<K, V>) {
@@ -190,7 +194,6 @@ internal class ApiTtlLruCache<K : Any, V>(
         val newer = entry.newer
         if (older == null) oldest = newer else older.newer = newer
         if (newer == null) newest = older else newer.older = older
-        changes++
     }
 
     private fun append(entry: Entry<K, V>) {
