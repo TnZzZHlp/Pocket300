@@ -280,7 +280,7 @@
     <string name="reader_scroll_progress">阅读进度 %1$d%%</string>
     <string name="reader_progress_percent">%1$d%%</string>
     <string name="reader_original_post">楼主</string>
-    <string name="reader_floor">第 %1$d 楼</string>
+    <string name="reader_floor">#%1$d</string>
     <string name="reader_text_compact_progress">第 %1$d 楼 · %2$d%%</string>
     <string name="reader_floor_contents">楼层目录</string>
     <string name="reader_original_poster_only">只看楼主</string>
