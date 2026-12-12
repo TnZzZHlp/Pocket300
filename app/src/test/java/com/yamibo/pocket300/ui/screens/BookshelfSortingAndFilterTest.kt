@@ -87,6 +87,19 @@ class BookshelfSortingAndFilterTest {
     }
 
     @Test
+    fun reordersFilteredBookshelvesWhenReadIdsChange() {
+        val shelves = List(80) { index ->
+            CustomListOverviewItem(unbound.copy(id = index.toLong()), setOf(index, index + 1))
+        }
+        val read = (0..40).toMutableSet()
+        sortCustomListOverviewItems(shelves, read, CustomListOverviewSort.UNREAD_DESC)
+        read.clear()
+        read.addAll(40..80)
+        val filtered = filterBookshelfItems(shelves.reversed(), read, emptySet(), BookshelfFilter.UNREAD)
+        assertEquals(shelves.take(40), sortCustomListOverviewItems(filtered, read, CustomListOverviewSort.UNREAD_DESC))
+    }
+
+    @Test
     fun sortsByUnreadCountRatherThanTotalThreadCount() {
         assertEquals(
             listOf(unread, partiallyRead, read),
