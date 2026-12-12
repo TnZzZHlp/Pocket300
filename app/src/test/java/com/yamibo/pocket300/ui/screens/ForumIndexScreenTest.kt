@@ -54,6 +54,13 @@ class ForumIndexScreenTest {
     }
 
     @Test
+    fun selectsByRulePriorityRatherThanKeywordPosition() {
+        assertEquals(Icons.Rounded.AutoStories, forumIconFor(forum(101, "汉化动画漫画")))
+        assertEquals(Icons.Rounded.SportsEsports, forumIconFor(forum(102, "音乐与GaL")))
+        assertEquals(Icons.Rounded.LiveTv, forumIconFor(forum(5, "公告")))
+    }
+
+    @Test
     fun fallsBackToDefaultForumIconForUnknownBoard() {
         assertEquals(Icons.Rounded.Forum, forumIconFor(forum(999, "神秘板块")))
     }

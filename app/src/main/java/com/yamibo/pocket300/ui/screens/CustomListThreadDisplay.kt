@@ -1,8 +1,7 @@
 package com.yamibo.pocket300.ui.screens
 
 import com.yamibo.pocket300.data.CustomListThread
-import com.yamibo.pocket300.ui.components.matchesLocalSearchTerms
-import com.yamibo.pocket300.ui.components.parseLocalSearchTerms
+import com.yamibo.pocket300.ui.components.LocalSearchMatcher
 import java.time.LocalDate
 import java.time.Year
 
@@ -25,19 +24,19 @@ internal fun buildCustomListThreadsDisplaySnapshot(
     today: LocalDate = LocalDate.now(),
     query: String = "",
 ): CustomListThreadsDisplaySnapshot {
-    val counts = customListFilterCounts(threads, readThreadIds)
-    val displayReadIds = if (readFilter == ThreadReadFilter.ALL) emptySet() else readThreadIds
-    val displayedThreads = filterAndSortCustomListThreads(
-        threads = threads,
-        readThreadIds = displayReadIds,
-        readFilter = readFilter,
-        publicationOrder = publicationOrder,
-        today = today,
-        query = query,
-    )
+    val matcher = LocalSearchMatcher(query)
+    val filtered = ArrayList<CustomListThread>(threads.size)
+    val counts = customListFilterCounts(threads, readThreadIds) { thread, read ->
+        val include = when (readFilter) {
+            ThreadReadFilter.ALL -> true
+            ThreadReadFilter.READ -> read
+            ThreadReadFilter.UNREAD -> !read
+        }
+        if (include && matcher.matches(thread.subject, thread.authorName, thread.forumName)) filtered.add(thread)
+    }
     return CustomListThreadsDisplaySnapshot(
         threads = threads,
-        displayedThreads = displayedThreads,
+        displayedThreads = sortByPublication(filtered, publicationOrder, today),
         counts = counts,
         loaded = true,
     )
@@ -68,41 +67,37 @@ internal fun filterAndSortCustomListThreads(
     query: String = "",
 ): List<CustomListThread> {
     if (threads.isEmpty()) return emptyList()
-    val terms = parseLocalSearchTerms(query)
-    val filtered = ArrayList<CustomListThread>(threads.size)
-    for (thread in threads) {
-        val matchesReadFilter = when (readFilter) {
-            ThreadReadFilter.ALL -> true
-            ThreadReadFilter.READ -> thread.threadId in readThreadIds
-            ThreadReadFilter.UNREAD -> thread.threadId !in readThreadIds
-        }
-        if (!matchesReadFilter) continue
-        if (terms.isEmpty() || matchesLocalSearchTerms(terms, thread.subject, thread.authorName, thread.forumName)) {
-            filtered.add(thread)
-        }
+    if (readFilter == ThreadReadFilter.ALL && query.isBlank()) {
+        if (threads.size == 1) return threads.toList()
+        val source = if (threads is RandomAccess) threads else threads.toList()
+        return sortByPublication(source, publicationOrder, today)
     }
+    return buildCustomListThreadsDisplaySnapshot(
+        threads,
+        if (readFilter == ThreadReadFilter.ALL) emptySet() else readThreadIds,
+        readFilter,
+        publicationOrder,
+        today,
+        query,
+    ).displayedThreads
+}
+
+private fun sortByPublication(
+    filtered: List<CustomListThread>,
+    publicationOrder: ThreadPublicationOrder,
+    today: LocalDate,
+): List<CustomListThread> {
     if (filtered.size < 2) return filtered
 
     val todayEpochDay = today.toEpochDay()
-    val dated = Array(filtered.size) { index ->
-        val thread = filtered[index]
-        DatedThread(thread, publicationEpochDay(thread.createdAtText, today, todayEpochDay))
+    val days = LongArray(filtered.size) { publicationEpochDay(filtered[it].createdAtText, today, todayEpochDay) }
+    val ascending = publicationOrder == ThreadPublicationOrder.OLDEST_FIRST
+    return filtered.sortedByIndex { left, right ->
+        val byDay = days[left].compareTo(days[right])
+        val order = if (byDay != 0) byDay else filtered[left].threadId.compareTo(filtered[right].threadId)
+        if (ascending) order < 0 else order > 0
     }
-    dated.sortWith(
-        if (publicationOrder == ThreadPublicationOrder.OLDEST_FIRST) oldestFirstComparator
-        else newestFirstComparator,
-    )
-    for (index in dated.indices) filtered[index] = dated[index].thread
-    return filtered
 }
-
-private class DatedThread(val thread: CustomListThread, val epochDay: Long)
-
-private val oldestFirstComparator = Comparator<DatedThread> { left, right ->
-    val dateOrder = left.epochDay.compareTo(right.epochDay)
-    if (dateOrder != 0) dateOrder else left.thread.threadId.compareTo(right.thread.threadId)
-}
-private val newestFirstComparator = oldestFirstComparator.reversed()
 
 private val unknownPublicationEpochDay = LocalDate.MIN.toEpochDay()
 private val datePatternUsesUnicodeDigits = Regex("\\d").matches("\u0660")
@@ -118,6 +113,15 @@ private fun publicationEpochDay(text: String, today: LocalDate, todayEpochDay: L
         text.startsWith("今天", cursor) -> return todayEpochDay
         text.startsWith("昨天", cursor) -> return today.relativeEpochDay(todayEpochDay, 1)
         text.startsWith("前天", cursor) -> return today.relativeEpochDay(todayEpochDay, 2)
+    }
+
+    if (text.lastOrNull() == '前') {
+        var end = cursor
+        while (end < text.length && text[end] in '0'..'9') end++
+        val unit = text.skipDateWhitespace(end)
+        if (text.length - unit == 2 && text.startsWith("天前", unit) ||
+            text.length - unit == 3 && text.startsWith("小时前", unit)
+        ) return unknownPublicationEpochDay
     }
 
     var firstMonthDayStart = -1
@@ -144,12 +148,12 @@ private fun publicationEpochDay(text: String, today: LocalDate, todayEpochDay: L
                 val dayEnd = text.datePartEnd(dayStart)
                 if (dayEnd == dayStart) continue
 
-                val date = safeDate(
+                val date = publicationDay(
                     text.datePartValue(start, cursor),
                     text.datePartValue(monthStart, monthEnd),
                     text.datePartValue(dayStart, dayEnd),
                 )
-                if (date != null) return date.toEpochDay()
+                if (date != unknownPublicationEpochDay) return date
                 if (firstMonthDayStart < 0) firstMonthDayStart = monthStart
                 break
             }
@@ -160,18 +164,17 @@ private fun publicationEpochDay(text: String, today: LocalDate, todayEpochDay: L
         val monthEnd = text.datePartEnd(firstMonthDayStart)
         val dayStart = text.nextDatePart(monthEnd, '月')
         val dayEnd = text.datePartEnd(dayStart)
-        val candidate = safeDate(
-            today.year,
-            text.datePartValue(firstMonthDayStart, monthEnd),
-            text.datePartValue(dayStart, dayEnd),
-        )
-        if (candidate != null) {
-            return (if (candidate.isAfter(today)) candidate.minusYears(1) else candidate).toEpochDay()
+        val month = text.datePartValue(firstMonthDayStart, monthEnd)
+        val day = text.datePartValue(dayStart, dayEnd)
+        val candidate = publicationDay(today.year, month, day)
+        if (candidate > todayEpochDay) {
+            if (today.year == Year.MIN_VALUE) return LocalDate.of(today.year, month, day).minusYears(1).toEpochDay()
+            val previousDay = if (month == 2 && day == 29) 28 else day
+            return publicationDay(today.year - 1, month, previousDay)
         }
+        return candidate
     }
 
-    // Discuz thread IDs are increasing; callers use the ID as a stable tie-breaker for
-    // relative or unrecognized date labels.
     return unknownPublicationEpochDay
 }
 
@@ -223,12 +226,18 @@ private fun String.datePartValue(start: Int, end: Int): Int {
     return value
 }
 
-private fun safeDate(year: Int, month: Int, day: Int): LocalDate? {
+private fun publicationDay(year: Int, month: Int, day: Int): Long {
     val maxDay = when (month) {
         2 -> if (Year.isLeap(year.toLong())) 29 else 28
         4, 6, 9, 11 -> 30
         1, 3, 5, 7, 8, 10, 12 -> 31
-        else -> return null
+        else -> return unknownPublicationEpochDay
     }
-    return if (day in 1..maxDay) LocalDate.of(year, month, day) else null
+    if (day !in 1..maxDay) return unknownPublicationEpochDay
+    val marchYear = if (month <= 2) year - 1 else year
+    val era = Math.floorDiv(marchYear, 400)
+    val yearOfEra = marchYear - era * 400
+    val marchMonth = if (month <= 2) month + 9 else month - 3
+    val dayOfYear = (153 * marchMonth + 2) / 5 + day - 1
+    return era * 146097L + yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear - 719468
 }

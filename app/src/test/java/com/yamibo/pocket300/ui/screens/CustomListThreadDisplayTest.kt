@@ -62,6 +62,21 @@ class CustomListThreadDisplayTest {
     }
 
     @Test
+    fun preservesPublicationTiesAndUnknownRelativeLabelsAcrossSortRuns() {
+        val dates = listOf("3 天前", "2 小时前", "2024-02-29", "前天", "昨天", "今天")
+        val rows = List(73) { index ->
+            thread(index % 5, dates[index % dates.size]).copy(subject = index.toString())
+        }
+        val expected = compareBy<CustomListThread> { dates.indexOf(it.createdAtText).coerceAtLeast(1) }
+            .thenBy { it.threadId }
+        for (order in ThreadPublicationOrder.entries) {
+            val actual = filterAndSortCustomListThreads(rows, emptySet(), ThreadReadFilter.ALL, order, today)
+            val comparator = if (order == ThreadPublicationOrder.OLDEST_FIRST) expected else expected.reversed()
+            assertEquals(rows.sortedWith(comparator), actual)
+        }
+    }
+
+    @Test
     fun countsUnreadReadAndAllThreadsIgnoringIdsOutsideList() {
         val counts = customListFilterCounts(threads, setOf(200, 999))
         assertEquals(CustomListFilterCounts(unread = 2, read = 1, all = 3), counts)

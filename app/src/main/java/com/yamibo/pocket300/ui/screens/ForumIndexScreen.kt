@@ -128,26 +128,55 @@ internal fun forumIconFor(forum: YamiboForum): ImageVector {
         370 -> return Icons.AutoMirrored.Rounded.MenuBook
         5 -> return Icons.Rounded.LiveTv
     }
-    val name = forum.name.lowercase()
-    return when {
-        name.containsAny("管理", "站务", "站務", "公告", "事务", "事務") -> Icons.Rounded.AdminPanelSettings
-        name.containsAny("指南", "帮助", "幫助", "新手", "指引", "教程") -> Icons.AutoMirrored.Rounded.MenuBook
-        name.containsAny("漫画", "漫畫", "连环画", "連環畫") -> Icons.Rounded.AutoStories
-        name.containsAny("动漫", "動漫", "动画", "動畫", "番剧", "番劇") -> Icons.Rounded.LiveTv
-        name.containsAny("文学", "文學", "小说", "小說", "同人", "文章", "原创", "原創") -> Icons.Rounded.EditNote
-        name.containsAny("游戏", "遊戲", "gal", "手游", "手遊") -> Icons.Rounded.SportsEsports
-        name.containsAny("图区", "圖區", "画廊", "畫廊", "美图", "美圖", "插画", "插畫", "绘图", "繪圖", "图片", "圖片") -> Icons.Rounded.Palette
-        name.containsAny("影视", "影視", "电影", "電影", "剧集", "劇集", "视频", "視頻") -> Icons.Rounded.Theaters
-        name.containsAny("音乐", "音樂", "音声", "音聲", "广播剧", "廣播劇", "歌曲") -> Icons.Rounded.Headphones
-        name.containsAny("翻译", "翻譯", "汉化", "漢化", "译作", "譯作", "资源", "資源") -> Icons.Rounded.Translate
-        name.containsAny("交易", "周边", "周邊", "二手", "代购", "代購", "市集") -> Icons.Rounded.ShoppingBag
-        name.containsAny("活动", "活動", "投票", "祭", "庆典", "慶典") -> Icons.Rounded.Celebration
-        name.containsAny("水区", "水區", "闲聊", "閒聊", "茶馆", "茶館", "海域", "杂谈", "雜談", "灌水") -> Icons.Rounded.LocalCafe
-        else -> Icons.Rounded.Forum
+    val name = forum.name
+    var best = forumIconRules.size
+    for (offset in name.indices) {
+        val candidates = forumKeywordBuckets[forumKeywordBucket(name[offset])] ?: continue
+        for (candidate in candidates) {
+            if (candidate.priority >= best) break
+            val word = candidate.word
+            val matches = if (word == "gal") name.regionMatches(offset, word, 0, 3, ignoreCase = true)
+            else name.startsWith(word, offset)
+            if (matches) {
+                best = candidate.priority
+                if (best == 0) return Icons.Rounded.AdminPanelSettings
+                break
+            }
+        }
     }
+    return if (best == forumIconRules.size) Icons.Rounded.Forum else forumIconRules[best].icon()
 }
 
-private fun String.containsAny(vararg keywords: String): Boolean = keywords.any(::contains)
+private class ForumIconRule(vararg val words: String, val icon: () -> ImageVector)
+private class ForumKeyword(val priority: Int, val word: String)
+
+private val forumIconRules = arrayOf(
+    ForumIconRule("管理", "站务", "站務", "公告", "事务", "事務") { Icons.Rounded.AdminPanelSettings },
+    ForumIconRule("指南", "帮助", "幫助", "新手", "指引", "教程") { Icons.AutoMirrored.Rounded.MenuBook },
+    ForumIconRule("漫画", "漫畫", "连环画", "連環畫") { Icons.Rounded.AutoStories },
+    ForumIconRule("动漫", "動漫", "动画", "動畫", "番剧", "番劇") { Icons.Rounded.LiveTv },
+    ForumIconRule("文学", "文學", "小说", "小說", "同人", "文章", "原创", "原創") { Icons.Rounded.EditNote },
+    ForumIconRule("游戏", "遊戲", "gal", "手游", "手遊") { Icons.Rounded.SportsEsports },
+    ForumIconRule("图区", "圖區", "画廊", "畫廊", "美图", "美圖", "插画", "插畫", "绘图", "繪圖", "图片", "圖片") { Icons.Rounded.Palette },
+    ForumIconRule("影视", "影視", "电影", "電影", "剧集", "劇集", "视频", "視頻") { Icons.Rounded.Theaters },
+    ForumIconRule("音乐", "音樂", "音声", "音聲", "广播剧", "廣播劇", "歌曲") { Icons.Rounded.Headphones },
+    ForumIconRule("翻译", "翻譯", "汉化", "漢化", "译作", "譯作", "资源", "資源") { Icons.Rounded.Translate },
+    ForumIconRule("交易", "周边", "周邊", "二手", "代购", "代購", "市集") { Icons.Rounded.ShoppingBag },
+    ForumIconRule("活动", "活動", "投票", "祭", "庆典", "慶典") { Icons.Rounded.Celebration },
+    ForumIconRule("水区", "水區", "闲聊", "閒聊", "茶馆", "茶館", "海域", "杂谈", "雜談", "灌水") { Icons.Rounded.LocalCafe },
+)
+
+private fun forumKeywordBucket(first: Char): Int = if (first == 'G') 'g'.code else first.code and 255
+
+private val forumKeywordBuckets = arrayOfNulls<Array<ForumKeyword>>(256).apply {
+    forumIconRules.forEachIndexed { priority, rule ->
+        for (word in rule.words) {
+            val bucket = forumKeywordBucket(word[0])
+            val keyword = ForumKeyword(priority, word)
+            this[bucket] = this[bucket]?.plus(keyword) ?: arrayOf(keyword)
+        }
+    }
+}
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable

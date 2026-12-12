@@ -56,7 +56,7 @@ import com.yamibo.pocket300.ui.components.ThreadCardContent
 import com.yamibo.pocket300.ui.components.ThreadCardSurface
 import com.yamibo.pocket300.ui.threadWebUrl
 import com.yamibo.pocket300.ui.components.ThreadListLoadingSkeleton
-import com.yamibo.pocket300.ui.components.parseLocalSearchTerms
+import com.yamibo.pocket300.ui.components.LocalSearchMatcher
 import com.yamibo.pocket300.ui.load
 import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.rememberReducedMotion
@@ -289,15 +289,7 @@ internal fun filterFavoriteThreads(
     favorites: List<YamiboFavoriteThread>,
     query: String,
 ): List<YamiboFavoriteThread> {
-    val terms = parseLocalSearchTerms(query)
-    if (terms.all(String::isEmpty)) return favorites
-    return favorites.filter { favorite ->
-        for (index in terms.indices) {
-            val term = terms[index]
-            if (!favorite.title.contains(term, ignoreCase = true) &&
-                !favorite.description.contains(term, ignoreCase = true)
-            ) return@filter false
-        }
-        true
-    }
+    val matcher = LocalSearchMatcher(query)
+    if (matcher.size == 0) return favorites
+    return favorites.filter { matcher.matches(it.title, it.description) }
 }

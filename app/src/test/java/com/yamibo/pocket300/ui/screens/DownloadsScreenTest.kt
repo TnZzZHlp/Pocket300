@@ -5,7 +5,9 @@ import com.yamibo.pocket300.data.download.ThreadDownloadPhase
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 class DownloadsScreenTest {
     private val downloads = listOf(
@@ -115,6 +117,19 @@ class DownloadsScreenTest {
             "2026-07-27 11:04",
             formatDownloadTime(timestamp, ZoneOffset.ofHours(8)),
         )
+    }
+
+    @Test
+    fun savedTimeMatchesCivilMinutesAcrossCalendarAndOffsetBoundaries() {
+        val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+        val transition = Instant.parse("2024-03-10T07:00:00Z").toEpochMilli()
+        val leapDay = Instant.parse("2000-02-29T12:00:00Z").toEpochMilli()
+        for (zone in listOf(ZoneOffset.UTC, ZoneOffset.ofHoursMinutes(-3, -30), ZoneId.of("America/New_York"))) {
+            for (millis in listOf(Long.MIN_VALUE, -1L, leapDay, transition - 1, transition, Long.MAX_VALUE)) {
+                val expected = Instant.ofEpochMilli(millis).atZone(zone).format(formatter)
+                assertEquals(expected, formatDownloadTime(millis, zone))
+            }
+        }
     }
 
     @Test
