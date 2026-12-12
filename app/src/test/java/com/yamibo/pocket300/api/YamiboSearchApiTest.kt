@@ -123,6 +123,14 @@ class YamiboSearchApiTest {
         assertEquals(listOf("$YAMIBO_ORIGIN/a.jpg"), thread.imageUrls)
     }
 
+    @Test
+    fun doesNotBorrowMissingFieldsFromTheNextResult() {
+        val html = HTML.replace("<li class=\"list\">", "<LI CLASS='LIST'>viewthread&tid=99<li class=\"list\">")
+        val context = ParseSearchPageContext(null, 1, YAMIBO_ORIGIN, YamiboSearchScope.SITE)
+        val error = runCatching { parseSearchPage(html, context) }.exceptionOrNull()
+        assertEquals(YamiboSearchErrorCode.INVALID_RESPONSE, (error as YamiboSearchException).code)
+    }
+
     @Test(expected = YamiboSearchException::class)
     fun detectsRateLimitTip() {
         parseSearchPage("<div class='jump_c'><p>10 秒内只能进行一次搜索</p></div>", ParseSearchPageContext(null, 1, YAMIBO_ORIGIN, YamiboSearchScope.SITE))

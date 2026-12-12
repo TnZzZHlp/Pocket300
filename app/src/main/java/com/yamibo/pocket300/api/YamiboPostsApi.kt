@@ -1572,11 +1572,11 @@ fun parseThreadPosts(
     val pageSize = postScalarInt(variables.opt("ppp"), "ppp").takeIf { it > 0 }
         ?: invalidResponse("百合会返回了无效的主题分页数据")
     val comments = parseComments(variables.opt("comments"))
-    val rawPostObjects = rawPosts.postObjects("百合会返回了无效的楼层数据")
-    val posts = ArrayList<YamiboPost>(rawPostObjects.size)
+    rawPosts.requireObjects("百合会返回了无效的楼层数据")
+    val posts = ArrayList<YamiboPost>(rawPosts.length())
     var hasThreadMismatch = false
-    for (rawPost in rawPostObjects) {
-        val post = parsePost(rawPost, comments)
+    for (index in 0 until rawPosts.length()) {
+        val post = parsePost(rawPosts.getJSONObject(index), comments)
         if (authorId == null || post.author.id == authorId) {
             if (post.threadId != thread.id) hasThreadMismatch = true
             posts.add(post)
@@ -1712,30 +1712,6 @@ private fun ratingHtmlText(value: String): String =
         .replace(Regex("""\s+"""), " ")
         .trim()
 
-private val hiddenPostSpan = Regex(
-    """<span\b(?=[^>]*\bstyle\s*=\s*([\"'])[^\"']*\bdisplay\s*:\s*none\b[^\"']*+\1)[^>]*+>[\s\S]*?</span\s*>""",
-    RegexOption.IGNORE_CASE,
-)
-private val postJammerElement = Regex(
-    """<([a-z][\w:-]*)\b(?=[^>]*\bclass\s*=\s*([\"'])[^\"']*\bjammer\b[^\"']*+\2)[^>]*+>[\s\S]*?</\1\s*>""",
-    RegexOption.IGNORE_CASE,
-)
-
-internal fun sanitizePostHtml(html: String): String {
-    if ('<' !in html) return html
-    var sanitized = html
-    do {
-        val previousLength = sanitized.length
-        if (sanitized.contains("<span", ignoreCase = true) && sanitized.contains("display", ignoreCase = true)) {
-            sanitized = hiddenPostSpan.replace(sanitized, "")
-        }
-        if (sanitized.contains("jammer", ignoreCase = true)) {
-            sanitized = postJammerElement.replace(sanitized, "")
-        }
-    } while (sanitized.length != previousLength)
-    return sanitized
-}
-
 private fun postDisplayNumber(raw: Any?, position: Int): Int = when (raw) {
     is Int -> raw
     is Long -> raw.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
@@ -1745,40 +1721,49 @@ private fun postDisplayNumber(raw: Any?, position: Int): Int = when (raw) {
 
 private fun parsePostAttachments(raw: Any?): List<YamiboPostAttachment> {
     if (raw == null || raw == JSONObject.NULL || (raw is JSONArray && raw.length() == 0)) return emptyList()
-    val values = when (raw) {
-        is JSONObject -> raw.keys().asSequence().map { raw.opt(it) }.toList()
-        is JSONArray -> (0 until raw.length()).map(raw::opt)
+    return when (raw) {
+        is JSONObject -> {
+            val result = ArrayList<YamiboPostAttachment>(raw.length())
+            for (key in raw.keys()) result.add(parseAttachment(raw.opt(key)))
+            result
+        }
+        is JSONArray -> List(raw.length()) { parseAttachment(raw.opt(it)) }
         else -> invalidResponse("百合会返回了无效的附件数据")
-    }
-    return values.map { item ->
-        val value = item as? JSONObject ?: invalidResponse("百合会返回了无效的附件数据")
-        val id = value.postPositive("aid")
-        val attachment = value.postString("attachment", "").trim()
-        val baseUrl = value.postString("url", "").trim()
-        val directUrl = when {
-            attachment.startsWith("http://") || attachment.startsWith("https://") || attachment.startsWith("//") -> attachment
-            baseUrl.isNotEmpty() && attachment.isNotEmpty() -> "${baseUrl.trimEnd('/')}/${attachment.trimStart('/')}"
-            baseUrl.isNotEmpty() -> baseUrl
-            attachment.isNotEmpty() -> "/data/attachment/forum/${attachment.trimStart('/')}"
-            else -> "$YAMIBO_ORIGIN/forum.php?mod=attachment&aid=$id"
-        }
-        val filename = value.postString("filename", attachment.substringAfterLast('/')).trim()
-        val sizeText = value.postString("attachsize", "").trim().ifEmpty {
-            val rawBytes = value.opt("filesize")?.toString()?.trim()?.toLongOrNull()
-            if (rawBytes != null && rawBytes > 0L) formatAttachmentSizeBytes(rawBytes) else ""
-        }
-        val downloads = value.opt("downloads")?.toString()?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: 0
-        YamiboPostAttachment(
-            isImage = attachmentIsImage(value.opt("isimage"), attachment, baseUrl),
-            url = normalizePostUrl(directUrl) ?: invalidResponse("百合会返回了无效的附件地址"),
-            filename = filename,
-            sizeText = sizeText,
-            downloads = downloads,
-        )
     }
 }
 
-private val postImageExtensions = setOf("avif", "bmp", "gif", "jpeg", "jpg", "png", "webp")
+private fun parseAttachment(item: Any?): YamiboPostAttachment {
+    val value = item as? JSONObject ?: invalidResponse("百合会返回了无效的附件数据")
+    val id = value.postPositive("aid")
+    val attachment = value.postString("attachment", "").trim()
+    val baseUrl = value.postString("url", "").trim()
+    val directUrl = when {
+        attachment.startsWith("http://") || attachment.startsWith("https://") || attachment.startsWith("//") -> attachment
+        baseUrl.isNotEmpty() && attachment.isNotEmpty() -> "${baseUrl.trimEnd('/')}/${attachment.trimStart('/')}"
+        baseUrl.isNotEmpty() -> baseUrl
+        attachment.isNotEmpty() -> "/data/attachment/forum/${attachment.trimStart('/')}"
+        else -> "$YAMIBO_ORIGIN/forum.php?mod=attachment&aid=$id"
+    }
+    val filename = when (val name = value.opt("filename")) {
+        null, JSONObject.NULL -> attachment.substringAfterLast('/')
+        is String -> name
+        else -> invalidResponse("百合会主题数据缺少有效的 filename 字段")
+    }.trim()
+    val sizeText = value.postString("attachsize", "").trim().ifEmpty {
+        val rawBytes = value.opt("filesize")?.toString()?.trim()?.toLongOrNull()
+        if (rawBytes != null && rawBytes > 0L) formatAttachmentSizeBytes(rawBytes) else ""
+    }
+    val downloads = value.opt("downloads")?.toString()?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+    return YamiboPostAttachment(
+        isImage = attachmentIsImage(value.opt("isimage"), attachment, baseUrl),
+        url = normalizePostUrl(directUrl) ?: invalidResponse("百合会返回了无效的附件地址"),
+        filename = filename,
+        sizeText = sizeText,
+        downloads = downloads,
+    )
+}
+
+private val postImageExtensions = arrayOf("avif", "bmp", "gif", "jpeg", "jpg", "png", "webp")
 
 private fun formatAttachmentSizeBytes(bytes: Long): String {
     if (bytes < 1024L) return "$bytes B"
@@ -1788,29 +1773,40 @@ private fun formatAttachmentSizeBytes(bytes: Long): String {
     return String.format(Locale.US, "%.1f MB", mb)
 }
 
-private fun attachmentIsImage(raw: Any?, vararg paths: String): Boolean {
+private fun attachmentIsImage(raw: Any?, attachment: String, baseUrl: String): Boolean {
     val declared = when (raw) {
         is Number -> raw.toInt().takeIf { it >= 0 }?.let { it > 0 }
         is String -> raw.toIntOrNull()?.takeIf { it >= 0 }?.let { it > 0 }
             ?: raw.lowercase().takeIf { it.startsWith("image/") }?.let { true }
         else -> null
     }
-    return declared ?: paths.any { path ->
-        path.substringBefore('?').substringAfterLast('.', "").lowercase() in postImageExtensions
+    return declared ?: (attachment.hasImageExtension() || baseUrl.hasImageExtension())
+}
+
+private fun String.hasImageExtension(): Boolean {
+    val end = indexOf('?').let { if (it < 0) length else it }
+    val dot = lastIndexOf('.', end - 1)
+    if (dot < 0) return false
+    for (i in dot + 1 until end) {
+        if (this[i] > '\u007f') return substring(dot + 1, end).lowercase() in postImageExtensions
+    }
+    return postImageExtensions.any { ext ->
+        end - dot - 1 == ext.length && regionMatches(dot + 1, ext, 0, ext.length, ignoreCase = true)
     }
 }
 
 private fun parseComments(raw: Any?): Map<Int, List<YamiboPostComment>> {
     if (raw == null || raw == JSONObject.NULL || (raw is JSONArray && raw.length() == 0)) return emptyMap()
     val value = raw as? JSONObject ?: invalidResponse("百合会返回了无效的楼中点评数据")
-    return value.keys().asSequence().associate { rawPostId ->
+    val comments = HashMap<Int, List<YamiboPostComment>>(value.length() * 4 / 3 + 1)
+    for (rawPostId in value.keys()) {
         val postId = rawPostId.toIntOrNull()?.takeIf { it > 0 }
             ?: invalidResponse("百合会返回了无效的楼中点评数据")
         val list = value.opt(rawPostId) as? JSONArray ?: invalidResponse("百合会返回了无效的楼中点评数据")
-        postId to list.postObjects("百合会返回了无效的楼中点评").map {
-            parseComment(it, postId)
-        }
+        list.requireObjects("百合会返回了无效的楼中点评")
+        comments[postId] = List(list.length()) { parseComment(list.getJSONObject(it), postId) }
     }
+    return comments
 }
 
 private fun parseComment(value: JSONObject, expectedPostId: Int): YamiboPostComment {
@@ -1863,18 +1859,20 @@ private fun parsePoll(raw: Any?): YamiboThreadPoll? {
         expiresAt = expiration.takeIf { it > 0 }?.times(1_000),
         maxChoices = value.postPositive("maxchoices"),
         multiple = value.postFlag("multiple"),
-        options = options.keys().asSequence().map { key ->
-            val option = options.opt(key) as? JSONObject ?: invalidResponse("百合会返回了无效的投票选项")
-            YamiboPollOption(
-                color = parsePollColor(option.opt("color")),
-                id = option.postPositive("polloptionid"),
-                percentage = postDouble(option.opt("percent"), "percent").also {
-                    if (it !in 0.0..100.0) invalidResponse("百合会投票数据包含无效的 percent 字段")
-                },
-                text = option.postString("polloption"),
-                voteCount = option.postNonNegative("votes"),
-            )
-        }.toList(),
+        options = buildList(options.length()) {
+            for (key in options.keys()) {
+                val option = options.opt(key) as? JSONObject ?: invalidResponse("百合会返回了无效的投票选项")
+                add(YamiboPollOption(
+                    color = parsePollColor(option.opt("color")),
+                    id = option.postPositive("polloptionid"),
+                    percentage = postDouble(option.opt("percent"), "percent").also {
+                        if (it !in 0.0..100.0) invalidResponse("百合会投票数据包含无效的 percent 字段")
+                    },
+                    text = option.postString("polloption"),
+                    voteCount = option.postNonNegative("votes"),
+                ))
+            }
+        },
         resultsHiddenUntilVote = value.postFlag("visiblepoll"),
         voterCount = value.postNonNegative("voterscount"),
     )
@@ -1883,7 +1881,7 @@ private fun parsePoll(raw: Any?): YamiboThreadPoll? {
 private fun parsePollColor(raw: Any?): String? {
     if (raw == null || raw == JSONObject.NULL || raw == "") return null
     val value = raw as? String ?: invalidResponse("百合会投票数据包含无效的颜色字段")
-    if (!Regex("""^[0-9a-f]{6}$""", RegexOption.IGNORE_CASE).matches(value)) {
+    if (value.length != 6 || value.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' }) {
         invalidResponse("百合会投票数据包含无效的颜色字段")
     }
     return "#$value"
@@ -1951,5 +1949,6 @@ private fun postOptionalPositive(raw: Any?, field: String): Int? {
     return value
 }
 
-private fun JSONArray.postObjects(error: String): List<JSONObject> =
-    (0 until length()).map { opt(it) as? JSONObject ?: invalidResponse(error) }
+private fun JSONArray.requireObjects(error: String) {
+    for (i in 0 until length()) if (opt(i) !is JSONObject) invalidResponse(error)
+}
