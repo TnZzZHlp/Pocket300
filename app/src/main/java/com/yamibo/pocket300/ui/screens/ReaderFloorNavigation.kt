@@ -2,6 +2,7 @@ package com.yamibo.pocket300.ui.screens
 
 import com.yamibo.pocket300.api.YamiboPost
 import com.yamibo.pocket300.api.YamiboThreadPostsPage
+import com.yamibo.pocket300.ui.firstPostIndex
 
 internal sealed interface AdjacentFloorTarget {
     data class PostInMemory(val post: YamiboPost, val page: Int) : AdjacentFloorTarget
@@ -15,16 +16,14 @@ internal fun resolveAdjacentReaderFloor(
     hasNextPage: Boolean,
     forward: Boolean,
     originalPosterId: Int? = null,
+    currentIndex: Int = posts.firstPostIndex(currentPostId),
 ): AdjacentFloorTarget? {
+    if (currentIndex !in posts.indices) return null
     if (posts is RandomAccess) {
         val size = posts.size
-        var index = 0
-        while (index < size && posts[index].id != currentPostId) index++
-        if (index == size) return null
-
         val step = if (forward) 1 else -1
         val endIndex = if (forward) size else -1
-        index += step
+        var index = currentIndex + step
         if (originalPosterId == null) {
             if (index != endIndex) return AdjacentFloorTarget.PostInMemory(posts[index], currentPage)
         } else {
@@ -35,18 +34,13 @@ internal fun resolveAdjacentReaderFloor(
             }
         }
     } else {
-        val iterator = posts.listIterator()
-        while (true) {
-            if (!iterator.hasNext()) return null
-            if (iterator.next().id == currentPostId) break
-        }
+        val iterator = posts.listIterator(if (forward) currentIndex + 1 else currentIndex)
         if (forward) {
             while (iterator.hasNext()) {
                 val post = iterator.next()
                 if (post.matchesReaderAuthor(originalPosterId)) return AdjacentFloorTarget.PostInMemory(post, currentPage)
             }
         } else {
-            iterator.previous()
             while (iterator.hasPrevious()) {
                 val post = iterator.previous()
                 if (post.matchesReaderAuthor(originalPosterId)) return AdjacentFloorTarget.PostInMemory(post, currentPage)

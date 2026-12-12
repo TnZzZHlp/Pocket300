@@ -176,6 +176,7 @@ import com.yamibo.pocket300.data.download.ThreadDownloadKey
 import com.yamibo.pocket300.data.download.ThreadDownloadPhase
 import com.yamibo.pocket300.data.download.ThreadDownloadManager
 import com.yamibo.pocket300.data.download.ThreadDownloadRequest
+import com.yamibo.pocket300.ui.hasIncreasingPostIds
 import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.ListScrollPosition
@@ -3333,22 +3334,43 @@ internal fun mergeLocalFirstThreadContent(
     local: ThreadContent,
     network: ThreadContent,
 ): ThreadContent {
-    val networkByLocalId = MutableIntObjectMap<YamiboPost?>(local.posts.size)
-    val mergedPosts = ArrayList<YamiboPost>(local.posts.size + network.posts.size)
-    for (post in local.posts) {
-        networkByLocalId[post.id] = null
-        mergedPosts.add(post)
-    }
-    for (post in network.posts) {
-        if (networkByLocalId.containsKey(post.id)) {
-            networkByLocalId[post.id] = post
-        } else {
+    val cached = local.posts
+    val incoming = network.posts
+    val mergedPosts = ArrayList<YamiboPost>(cached.size + incoming.size)
+    if (cached.hasIncreasingPostIds() && incoming.hasIncreasingPostIds()) {
+        var i = 0
+        var j = 0
+        while (i < cached.size && j < incoming.size) {
+            val old = cached[i]
+            val fresh = incoming[j]
+            if (old.id < fresh.id) {
+                mergedPosts.add(old)
+                i++
+            } else {
+                mergedPosts.add(fresh)
+                j++
+                if (old.id == fresh.id) i++
+            }
+        }
+        while (i < cached.size) mergedPosts.add(cached[i++])
+        while (j < incoming.size) mergedPosts.add(incoming[j++])
+    } else {
+        val networkByLocalId = MutableIntObjectMap<YamiboPost?>(cached.size)
+        for (post in cached) {
+            networkByLocalId[post.id] = null
             mergedPosts.add(post)
         }
-    }
-    for (index in local.posts.indices) {
-        val replacement = networkByLocalId[mergedPosts[index].id]
-        if (replacement != null) mergedPosts[index] = replacement
+        for (post in incoming) {
+            if (networkByLocalId.containsKey(post.id)) {
+                networkByLocalId[post.id] = post
+            } else {
+                mergedPosts.add(post)
+            }
+        }
+        for (index in cached.indices) {
+            val replacement = networkByLocalId[mergedPosts[index].id]
+            if (replacement != null) mergedPosts[index] = replacement
+        }
     }
     for (index in 1 until mergedPosts.size) {
         if (threadPostOrder.compare(mergedPosts[index - 1], mergedPosts[index]) > 0) {

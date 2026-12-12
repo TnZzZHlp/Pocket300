@@ -45,25 +45,29 @@ private val NEXT_FLOOR_PULL_THRESHOLD = 64.dp
 private val NEXT_FLOOR_MAX_PULL = 112.dp
 private const val NEXT_FLOOR_PULL_RESISTANCE = 0.5f
 
-internal data class ReaderNextFloorPullState(
-    val pullDistancePx: Float = 0f,
-    val readyToTrigger: Boolean = false,
-)
+@JvmInline
+internal value class ReaderNextFloorPullState private constructor(private val bits: Long) {
+    constructor(pullDistancePx: Float = 0f, readyToTrigger: Boolean = false) : this(
+        (pullDistancePx.toRawBits().toLong() shl 1) or (if (readyToTrigger) 1L else 0L),
+    )
+
+    val pullDistancePx: Float get() = Float.fromBits((bits shr 1).toInt())
+    val readyToTrigger: Boolean get() = bits and 1L != 0L
+}
+
+internal data class ReaderPullUpdate(val first: ReaderNextFloorPullState, val second: Float)
 
 internal fun updateReaderNextFloorPullOnPreScroll(
     state: ReaderNextFloorPullState,
     availableDeltaY: Float,
     thresholdPx: Float,
-): Pair<ReaderNextFloorPullState, Float> {
+): ReaderPullUpdate {
     if (state.pullDistancePx <= 0f || availableDeltaY <= 0f) {
-        return state to 0f
+        return ReaderPullUpdate(state, 0f)
     }
     val consumed = minOf(availableDeltaY, state.pullDistancePx)
     val nextDistance = (state.pullDistancePx - consumed).coerceAtLeast(0f)
-    return ReaderNextFloorPullState(
-        pullDistancePx = nextDistance,
-        readyToTrigger = nextDistance >= thresholdPx,
-    ) to consumed
+    return ReaderPullUpdate(ReaderNextFloorPullState(nextDistance, nextDistance >= thresholdPx), consumed)
 }
 
 internal fun accumulatePullWithRisingFriction(
@@ -85,10 +89,11 @@ internal fun accumulatePullWithRisingFriction(
         val overflow = linearStep - toThreshold
         return thresholdPx + headroom * (1f - 1f / (1f + overflow / headroom))
     }
-    val currentOvershoot = (currentPx - thresholdPx).coerceIn(0f, headroom - 0.001f)
-    val virtualOverflow = headroom * currentOvershoot / (headroom - currentOvershoot)
-    val nextOverflow = virtualOverflow + linearStep
-    return (thresholdPx + headroom * (1f - 1f / (1f + nextOverflow / headroom))).coerceAtMost(maxPullPx)
+    val overshoot = currentPx - thresholdPx
+    val limit = headroom - 0.001f
+    val clamped = if (overshoot <= limit) overshoot else overshoot.coerceIn(0f, limit)
+    val overflow = headroom * clamped / (headroom - clamped) + linearStep
+    return (thresholdPx + headroom * (1f - 1f / (1f + overflow / headroom))).coerceAtMost(maxPullPx)
 }
 
 internal fun updateReaderNextFloorPullOnPostScroll(
@@ -99,17 +104,14 @@ internal fun updateReaderNextFloorPullOnPostScroll(
     thresholdPx: Float,
     maxPullPx: Float,
     resistance: Float = NEXT_FLOOR_PULL_RESISTANCE,
-): Pair<ReaderNextFloorPullState, Float> {
+): ReaderPullUpdate {
     if (!enabled || !isUserInput || availableDeltaY >= 0f) {
-        return state to 0f
+        return ReaderPullUpdate(state, 0f)
     }
     val nextDistance = accumulatePullWithRisingFriction(
         state.pullDistancePx, -availableDeltaY, thresholdPx, maxPullPx, resistance,
     )
-    return ReaderNextFloorPullState(
-        pullDistancePx = nextDistance,
-        readyToTrigger = nextDistance >= thresholdPx,
-    ) to availableDeltaY
+    return ReaderPullUpdate(ReaderNextFloorPullState(nextDistance, nextDistance >= thresholdPx), availableDeltaY)
 }
 
 internal fun shouldTriggerReaderNextFloorOnRelease(

@@ -16,6 +16,9 @@ import com.yamibo.pocket300.api.YamiboThreadPostsPage
 import com.yamibo.pocket300.api.postRatingReasonLength
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.api
+import com.yamibo.pocket300.ui.firstPostIndex
+import com.yamibo.pocket300.ui.hasIncreasingPostIds
+import com.yamibo.pocket300.ui.lowerBoundPostId
 import com.yamibo.pocket300.ui.load
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -466,6 +469,23 @@ internal fun mergeThreadPosts(
     if (page == 1 || replaceExisting) return loaded
     if (loaded.isEmpty() && existing.size <= 1) return existing
 
+    if (loaded.hasIncreasingPostIds() && existing.hasIncreasingPostIds()) {
+        if (loaded.isEmpty()) return existing
+        var index = existing.lowerBoundPostId(loaded[0].id)
+        var result: ArrayList<YamiboPost>? = null
+        for (i in loaded.indices) {
+            val post = loaded[i]
+            while (index < existing.size && existing[index].id < post.id) index++
+            if (index < existing.size && existing[index].id == post.id) continue
+            if (result == null) {
+                result = ArrayList(existing.size + loaded.size - i)
+                result.addAll(existing)
+            }
+            result.add(post)
+        }
+        return result ?: existing
+    }
+
     val capacity = existing.size + loaded.size
     val seenIds = MutableIntSet(capacity)
     fun copyExistingPrefix(count: Int): ArrayList<YamiboPost> {
@@ -535,15 +555,8 @@ internal fun replacePostComments(
     comments: List<YamiboPostComment>,
 ): List<YamiboPost> {
     require(postId > 0) { "postId must be a positive integer" }
-    val targetIndex = if (posts is RandomAccess) {
-        val size = posts.size
-        var index = 0
-        while (index < size && posts[index].id != postId) index++
-        if (index == size) return posts
-        index
-    } else {
-        posts.indexOfFirst { it.id == postId }.takeIf { it >= 0 } ?: return posts
-    }
+    val targetIndex = posts.firstPostIndex(postId)
+    if (targetIndex < 0) return posts
     return ArrayList(posts).apply {
         this[targetIndex] = this[targetIndex].copy(comments = comments)
     }
