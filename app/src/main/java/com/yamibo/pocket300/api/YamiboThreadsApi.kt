@@ -203,28 +203,36 @@ private fun parseThreadForum(raw: Any?): YamiboForumDetails {
     }
     return YamiboForumDetails(
         name = value.threadString("name"),
-        threadCount = value.threadNonNegative("threadcount"),
+        threadCount = nonNegative(value.opt("threadcount"), "threadcount"),
     )
 }
 
 private fun parseThreadSubforum(value: JSONObject) = YamiboForumChild(
-    id = value.threadPositive("fid"),
+    id = positive(value.opt("fid"), "fid"),
     name = value.threadString("name"),
-    threadCount = value.threadNonNegative("threads"),
+    threadCount = nonNegative(value.opt("threads"), "threads"),
 )
 
 private fun parseThread(value: JSONObject, types: List<YamiboThreadType>): YamiboThread {
-    val typeId = value.threadTypeId()
-    val author = value.threadString("author")
-    val authorId = optionalAuthorId(value.opt("authorid"))
+    val typeId = value.opt("typeid")
+    val author = value.opt("author")
+    val authorId = value.opt("authorid")
+    val date = value.opt("dateline")
+    val tid = value.opt("tid")
+    val replies = value.opt("replies")
+    val order = value.opt("displayorder")
+    val subject = value.opt("subject")
+    val typeName = types.nameFor(threadTypeId(typeId))
+    val name = author as? String ?: missingString("author")
+    val id = optionalAuthorId(authorId)
     return YamiboThread(
-        author = YamiboThreadAuthor(author, if (authorId > 0) authorId else null),
-        createdAtText = value.threadString("dateline"),
-        id = value.threadPositive("tid"),
-        replyCount = value.threadNonNegative("replies"),
-        stickyLevel = value.threadNonNegative("displayorder"),
-        subject = value.threadString("subject"),
-        typeName = types.nameFor(typeId),
+        author = YamiboThreadAuthor(name, if (id > 0) id else null),
+        createdAtText = date as? String ?: missingString("dateline"),
+        id = positive(tid, "tid"),
+        replyCount = nonNegative(replies, "replies"),
+        stickyLevel = nonNegative(order, "displayorder"),
+        subject = subject as? String ?: missingString("subject"),
+        typeName = typeName,
     )
 }
 
@@ -273,7 +281,9 @@ private fun List<YamiboThreadType>.nameFor(id: Int): String? {
 }
 
 private fun JSONObject.threadString(key: String): String =
-    opt(key) as? String ?: invalidResponse("百合会帖子数据缺少有效的 $key 字段")
+    opt(key) as? String ?: missingString(key)
+
+private fun missingString(key: String): Nothing = invalidResponse("百合会帖子数据缺少有效的 $key 字段")
 
 private fun JSONObject.paginationInt(key: String): Int {
     val value = scalarInt(opt(key), key)
@@ -281,16 +291,15 @@ private fun JSONObject.paginationInt(key: String): Int {
     return value
 }
 
-private fun JSONObject.threadNonNegative(key: String): Int {
-    val raw = opt(key)
+private fun nonNegative(raw: Any?, key: String): Int {
     if (raw == null || raw === JSONObject.NULL || (raw is String && raw.isEmpty())) return 0
     val value = scalarInt(raw, key)
     if (value < 0) invalidInteger(key)
     return value
 }
 
-private fun JSONObject.threadPositive(key: String): Int {
-    val value = scalarInt(opt(key), key)
+private fun positive(raw: Any?, key: String): Int {
+    val value = scalarInt(raw, key)
     if (value <= 0) invalidInteger(key)
     return value
 }
@@ -319,8 +328,7 @@ private fun String.parseOtherInteger(requiredField: String?): Int =
 private fun invalidInteger(field: String): Nothing =
     invalidResponse("百合会帖子数据包含无效的 $field 字段")
 
-private fun JSONObject.threadTypeId(): Int {
-    val raw = opt("typeid")
+private fun threadTypeId(raw: Any?): Int {
     if (raw is String) {
         if (raw.isEmpty()) return 0
         if (raw.length == 1 && raw[0] in '0'..'9') return raw[0] - '0'
