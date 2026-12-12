@@ -74,6 +74,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import com.yamibo.pocket300.ui.icons.Forum
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
 import com.yamibo.pocket300.ui.icons.MonetizationOn
 import com.yamibo.pocket300.ui.icons.OfflinePin
 import com.yamibo.pocket300.ui.icons.PersonOutline
@@ -2730,7 +2731,6 @@ internal fun ReaderTheme(tone: ReaderTone, content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = colors, typography = MaterialTheme.typography, content = content)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PostCard(
     post: YamiboPost,
@@ -2799,12 +2799,12 @@ private fun PostCard(
                     )
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Row(
                                 modifier = Modifier.weight(1f),
@@ -2862,22 +2862,13 @@ private fun PostCard(
                                 contentDescription = stringResource(R.string.reader_open),
                                 onClick = onReader,
                             )
-                        }
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = post.createdAtText,
-                                style = typography.metadata,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(end = 8.dp),
-                            )
                             if (networkActionsEnabled) {
+                                var actionsMenuExpanded by remember(post.id) { mutableStateOf(false) }
+                                val moreActionsDescription = if (post.isOriginalPost) {
+                                    stringResource(R.string.thread_original_post_more_actions)
+                                } else {
+                                    stringResource(R.string.thread_post_more_actions, post.number)
+                                }
                                 val commentDescription = if (post.isOriginalPost) {
                                     stringResource(R.string.thread_comment_original_post_action)
                                 } else {
@@ -2893,43 +2884,101 @@ private fun PostCard(
                                 } else {
                                     stringResource(R.string.thread_reply_quote_post_action, post.number)
                                 }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(0.dp),
-                                ) {
-                                    if (showEdit) {
-                                        val editDescription = if (post.isOriginalPost) {
-                                            stringResource(R.string.thread_edit_original_post_action)
-                                        } else {
-                                            stringResource(R.string.thread_edit_post_action, post.number)
+                                Box {
+                                    PostHeaderActionIconButton(
+                                        icon = Icons.Rounded.MoreVert,
+                                        contentDescription = moreActionsDescription,
+                                        onClick = { actionsMenuExpanded = true },
+                                    )
+                                    DropdownMenu(
+                                        expanded = actionsMenuExpanded,
+                                        onDismissRequest = { actionsMenuExpanded = false },
+                                    ) {
+                                        if (showEdit) {
+                                            val editDescription = if (post.isOriginalPost) {
+                                                stringResource(R.string.thread_edit_original_post_action)
+                                            } else {
+                                                stringResource(R.string.thread_edit_post_action, post.number)
+                                            }
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.thread_action_edit)) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.Rounded.EditNote,
+                                                        contentDescription = null,
+                                                    )
+                                                },
+                                                enabled = editEnabled,
+                                                modifier = Modifier.semantics {
+                                                    contentDescription = editDescription
+                                                },
+                                                onClick = {
+                                                    actionsMenuExpanded = false
+                                                    onEdit()
+                                                },
+                                            )
                                         }
-                                        PostHeaderActionIconButton(
-                                            icon = Icons.Rounded.EditNote,
-                                            contentDescription = editDescription,
-                                            onClick = onEdit,
-                                            enabled = editEnabled,
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.thread_action_reply)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Rounded.FormatQuote,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            enabled = replyEnabled,
+                                            modifier = Modifier.semantics {
+                                                contentDescription = replyDescription
+                                            },
+                                            onClick = {
+                                                actionsMenuExpanded = false
+                                                onQuoteReply()
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.thread_action_comment)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.AutoMirrored.Rounded.Comment,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            enabled = commentEnabled,
+                                            modifier = Modifier.semantics {
+                                                contentDescription = commentDescription
+                                            },
+                                            onClick = {
+                                                actionsMenuExpanded = false
+                                                onComment()
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.thread_action_rate)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Rounded.Star,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            modifier = Modifier.semantics {
+                                                contentDescription = rateDescription
+                                            },
+                                            onClick = {
+                                                actionsMenuExpanded = false
+                                                onRate()
+                                            },
                                         )
                                     }
-                                    PostHeaderActionIconButton(
-                                        icon = Icons.Rounded.FormatQuote,
-                                        contentDescription = replyDescription,
-                                        onClick = onQuoteReply,
-                                        enabled = replyEnabled,
-                                    )
-                                    PostHeaderActionIconButton(
-                                        icon = Icons.AutoMirrored.Rounded.Comment,
-                                        contentDescription = commentDescription,
-                                        onClick = onComment,
-                                        enabled = commentEnabled,
-                                    )
-                                    PostHeaderActionIconButton(
-                                        icon = Icons.Rounded.Star,
-                                        contentDescription = rateDescription,
-                                        onClick = onRate,
-                                    )
                                 }
                             }
                         }
+                        Text(
+                            text = post.createdAtText,
+                            style = typography.metadata,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
                 PostRichContent(
@@ -3212,7 +3261,7 @@ private fun PostHeaderActionIconButton(
     IconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.size(40.dp),
+        modifier = Modifier.size(36.dp),
         colors = IconButtonDefaults.iconButtonColors(
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),

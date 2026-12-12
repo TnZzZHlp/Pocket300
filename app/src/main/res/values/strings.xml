@@ -516,6 +516,10 @@
     <string name="thread_status_price">%1$d 积分</string>
     <string name="thread_status_attachment">附件</string>
     <string name="thread_author_badge_op">楼主</string>
+    <string name="thread_action_comment">点评</string>
+    <string name="thread_action_rate">评分</string>
+    <string name="thread_post_more_actions">第 %1$d 楼更多操作</string>
+    <string name="thread_original_post_more_actions">主楼更多操作</string>
     <string name="thread_comments_heading">点评（%1$d）</string>
     <string name="thread_page_indicator">%1$d/%2$d 页</string>
     <string name="thread_floor_indicator">%1$d/%2$d 楼</string>
@@ -839,6 +843,7 @@
     <string name="pm_chat_send_failed">发送失败：%1$s</string>
     <string name="pm_chat_load_older">加载更早消息</string>
     <string name="user_profile_send_pm">发私信</string>
+    <string name="thread_action_reply">回复</string>
     <string name="thread_reply_quote_post_action">引用回复第 %1$d 楼</string>
     <string name="thread_reply_quote_original_post_action">引用回复主楼</string>
     <string name="thread_reply_quote_banner">引用第 %1$d 楼 · %2$s</string>
@@ -852,6 +857,7 @@
     <string name="forum_new_thread_type_optional">主题分类（可选）</string>
     <string name="forum_new_thread_submitted">新主题已发布</string>
     <string name="forum_new_thread_pending_moderation">新主题已提交，等待审核</string>
+    <string name="thread_action_edit">编辑</string>
     <string name="thread_edit_post_action">编辑第 %1$d 楼</string>
     <string name="thread_edit_original_post_action">编辑主楼</string>
     <string name="thread_edit_title">编辑帖子</string>
