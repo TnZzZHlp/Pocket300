@@ -27,65 +27,83 @@ private inline fun String.forEachSearchTerm(visit: (Int, Int) -> Unit) {
     }
 }
 
+@Volatile
+private var lastSearch: LocalSearchMatcher? = null
+
+private fun prepareSearch(query: String): LocalSearchMatcher {
+    val current = lastSearch
+    if (current != null && current.query == query) return current
+    val matcher = LocalSearchMatcher(query)
+    if (query.length <= 256) lastSearch = matcher
+    return matcher
+}
+
+internal fun matchesLocalSearch(query: String, first: String, second: String, third: String): Boolean =
+    prepareSearch(query).matches(first, second, third)
+
 internal fun matchesLocalSearch(query: String, vararg values: String): Boolean {
     if (values.isEmpty()) return query.isBlank()
-    query.forEachSearchTerm { start, length ->
-        if (values.none { it.containsSearchTerm(query, start, length) }) return false
+    val matcher = prepareSearch(query)
+    for (index in 0 until matcher.size) {
+        if (values.none { matcher.contains(it, index) }) return false
     }
     return true
 }
 
-internal class LocalSearchMatcher(private val query: String) {
-    private var ranges = IntArray(6)
-    var size = 0
-        private set
+internal class LocalSearchMatcher(val query: String) {
+    private val terms = ArrayList<SearchTerm>(3)
+    val size: Int get() = terms.size
 
     init {
         query.forEachSearchTerm { start, length ->
-            if (size * 2 == ranges.size) ranges = ranges.copyOf(ranges.size * 2)
-            ranges[size * 2] = start
-            ranges[size * 2 + 1] = length
-            size++
+            terms.add(SearchTerm(query.substring(start, start + length)))
         }
     }
 
-    fun contains(value: String, index: Int): Boolean =
-        value.containsSearchTerm(query, ranges[index * 2], ranges[index * 2 + 1])
+    fun term(index: Int): String = terms[index].text
+
+    fun contains(value: String, index: Int): Boolean = terms[index].matches(value)
 
     fun matches(first: String, second: String, third: String? = null): Boolean {
-        for (index in 0 until size) {
-            if (!contains(first, index) && !contains(second, index) &&
-                (third == null || !contains(third, index))
-            ) return false
+        for (index in terms.indices) {
+            val term = terms[index]
+            if (!term.matches(first) && !term.matches(second) && (third == null || !term.matches(third))) return false
         }
         return true
     }
 }
 
-private fun String.containsSearchTerm(query: String, start: Int, termLength: Int): Boolean {
-    val last = length - termLength
-    if (last < 0) return false
-    val first = query[start]
-    val folded = first.code or 32
-    if (first in '\u3400'..'\u9fff' || first.code < 128 && folded !in 'a'.code..'z'.code) {
-        var offset = indexOf(first)
-        while (offset in 0..last) {
-            var index = 1
-            while (index < termLength && this[offset + index] == query[start + index]) index++
-            if (index == termLength || regionMatches(offset, query, start, termLength, ignoreCase = true)) return true
-            offset = indexOf(first, offset + 1)
+private class SearchTerm(val text: String) {
+    private val exact = text.all { it.isUncased() }
+    private val anchor = if (exact) 0 else text.indexOfLast { it.isUncased() }.coerceAtLeast(0)
+    private val initial = text[anchor]
+    private val folded = initial.code or 32
+    private val ascii = initial.code < 128 && folded in 'a'.code..'z'.code &&
+        folded != 'i'.code && folded != 's'.code && folded != 'k'.code
+
+    fun matches(value: String): Boolean {
+        if (value.length < text.length) return false
+        if (exact) {
+            if (text.length != 2) return value.indexOf(text, 0, false) >= 0
+            val start = value.indexOf(initial, 0, false)
+            if (start < 0 || start + 1 == value.length) return false
+            return value[start + 1] == text[1] || value.indexOf(text, start + 1, false) >= 0
         }
-    } else if (first.code < 128) {
-        val special = folded == 'i'.code || folded == 's'.code || folded == 'k'.code
-        for (offset in 0..last) {
-            val c = this[offset].code
-            if ((c or 32) != folded && !(special && c >= 128)) continue
-            if (regionMatches(offset, query, start, termLength, ignoreCase = true)) return true
-        }
-    } else {
-        for (offset in 0..last) {
-            if (regionMatches(offset, query, start, termLength, ignoreCase = true)) return true
-        }
+        if (ascii) return matchesFrom(value, initial) || matchesFrom(value, (initial.code xor 32).toChar())
+        if (initial.isUncased()) return matchesFrom(value, initial)
+        return value.contains(text, ignoreCase = true)
     }
-    return false
+
+    private fun matchesFrom(value: String, letter: Char): Boolean {
+        val last = value.length - text.length
+        var start = value.indexOf(letter, anchor) - anchor
+        while (start in 0..last) {
+            if (value.regionMatches(start, text, 0, text.length, ignoreCase = true)) return true
+            start = value.indexOf(letter, start + anchor + 1) - anchor
+        }
+        return false
+    }
 }
+
+private fun Char.isUncased(): Boolean =
+    this in '\u3400'..'\u9fff' || code < 128 && (code or 32) !in 'a'.code..'z'.code

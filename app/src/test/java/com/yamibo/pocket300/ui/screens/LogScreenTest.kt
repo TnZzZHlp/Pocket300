@@ -56,6 +56,12 @@ class LogScreenTest {
     }
 
     @Test
+    fun matchesUnicodeCaseVariantsAcrossLogFields() {
+        val entry = AppLogEntry(1, 100L, LogLevel.INFO, "Kelvin", "İstanbul", null)
+        assertEquals(listOf(entry), filterLogEntries(listOf(entry), null, "kelvin istanbul"))
+    }
+
+    @Test
     fun filtersLogEntriesByLevelAndQueryInReverseChronologicalOrder() {
         val entries = listOf(
             AppLogEntry(1, 100L, LogLevel.INFO, "Network", "Request succeeded", null),

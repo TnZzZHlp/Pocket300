@@ -57,6 +57,7 @@ import com.yamibo.pocket300.logging.APP_LOG_CAPACITY
 import com.yamibo.pocket300.logging.AppLogEntry
 import com.yamibo.pocket300.logging.AppLogger
 import com.yamibo.pocket300.logging.LogLevel
+import com.yamibo.pocket300.logging.logSearchMask
 import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.components.LocalSearchField
@@ -258,15 +259,21 @@ internal fun filterLogEntries(
         else entries.asReversed().filter { it.level == selectedLevel }
     }
 
+    val masks = LongArray(matcher.size) { matcher.term(it).logSearchMask() }
+    val required = masks.fold(0L) { a, b -> a or b }
     val lastStackTraces = arrayOfNulls<String>(matcher.size)
     val lastStackMatches = BooleanArray(matcher.size)
-    val filtered = ArrayList<AppLogEntry>()
+    val filtered = ArrayList<AppLogEntry>(minOf(entries.size, 128))
     val iterator = entries.listIterator(entries.size)
     entryLoop@ while (iterator.hasPrevious()) {
         val entry = iterator.previous()
         if (selectedLevel != null && entry.level != selectedLevel) continue
-        for (index in 0 until matcher.size) {
-            if (matcher.contains(entry.component, index) || matcher.contains(entry.message, index)) continue
+        val available = entry.searchMask()
+        if (entry.stackTrace == null && available and required != required) continue
+        for (index in matcher.size - 1 downTo 0) {
+            if (available and masks[index] == masks[index] &&
+                (matcher.contains(entry.message, index) || matcher.contains(entry.component, index))
+            ) continue
 
             val stackTrace = entry.stackTrace ?: continue@entryLoop
             if (stackTrace != lastStackTraces[index]) {
