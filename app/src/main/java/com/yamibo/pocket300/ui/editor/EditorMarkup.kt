@@ -1,6 +1,7 @@
 package com.yamibo.pocket300.ui.editor
 
 import androidx.collection.MutableIntSet
+import java.lang.ref.WeakReference
 
 internal const val MAX_NESTING = 64
 
@@ -28,6 +29,9 @@ internal class BbcodeTokens(private val source: String) {
     private var tagStart = 0
     private var tagEnd = 0
     private var argumentEnd = -1
+    private var bracket = -1
+    private var newline = -1
+    private var carriageReturn = -1
     private var missingRawEnds = 0
 
     val closing: Boolean get() = tagStart != start + 1
@@ -61,12 +65,10 @@ internal class BbcodeTokens(private val source: String) {
                 '=' -> {
                     val argument = afterName + 1
                     if (argument > argumentEnd) {
-                        argumentEnd = argument
-                        while (argumentEnd < source.length) {
-                            val ch = source[argumentEnd]
-                            if (ch == ']' || ch == '\r' || ch == '\n') break
-                            argumentEnd++
-                        }
+                        if (bracket < argument) bracket = source.nextOrEnd(']', argument)
+                        if (newline < argument) newline = source.nextOrEnd('\n', argument)
+                        if (carriageReturn < argument) carriageReturn = source.nextOrEnd('\r', argument)
+                        argumentEnd = minOf(bracket, newline, carriageReturn)
                     }
                     if (argumentEnd == source.length || source[argumentEnd] != ']') continue
                     argumentEnd + 1
@@ -105,8 +107,20 @@ internal class BbcodeTokens(private val source: String) {
 
     fun argument(): String = if (hasArg) source.substring(tagEnd + 1, end - 1) else ""
 
+    fun consumeInline(tag: Char): Int {
+        val next = source.indexOf('[', end)
+        if (next < 0 || next + 3 >= source.length || source[next + 1] != '/' ||
+            (source[next + 2].code or 32) != tag.code || source[next + 3] != ']'
+        ) return -1
+        end = next + 4
+        return next
+    }
+
+    fun closes(tag: String): Boolean = !hasArg && tag != "literal" &&
+        tagEnd - tagStart == tag.length && source.asciiMatches(tagStart, tag)
+
     fun rawTag(): BbRawTag? {
-        if (closing || hasArg) return null
+        if (hasArg) return null
         val raw = when (tagEnd - tagStart) {
             3 -> BbRawTag.IMG
             4 -> BbRawTag.CODE
@@ -117,19 +131,21 @@ internal class BbcodeTokens(private val source: String) {
     }
 
     fun nextRaw(): BbRawTag? {
-        var opening = source.indexOf('[', end)
-        while (opening >= 0 && opening + 4 < source.length) {
-            val from = opening + 1
-            if (source[from] != '/' && source[from + 1] != ']') {
-                val raw = source.rawName(from)
-                if (raw != null && !source.insideArgument(opening)) {
+        var from = end
+        while (true) {
+            val opening = source.indexOf('[', from, false)
+            if (opening < 0 || opening + 4 >= source.length) return null
+            from = opening + 1
+            when (source[from].code or 32) {
+                'a'.code, 'c'.code, 'i'.code -> {
+                    if (source[from + 1] == ']') continue
+                    val raw = source.rawName(from) ?: continue
+                    if (source.insideArgument(opening)) continue
                     end = from + raw.tag.length + 1
                     return raw
                 }
             }
-            opening = source.indexOf('[', from)
         }
-        return null
     }
 
     fun consumeRaw(raw: BbRawTag): Int {
@@ -153,6 +169,8 @@ internal class BbcodeTokens(private val source: String) {
 }
 
 private fun Char.isBbTagLetter(): Boolean = this in 'a'..'z' || this in 'A'..'Z'
+
+private fun String.nextOrEnd(ch: Char, start: Int): Int = indexOf(ch, start).let { if (it < 0) length else it }
 
 private fun String.rawName(start: Int): BbRawTag? {
     val raw = when (this[start]) {
@@ -188,19 +206,47 @@ private fun String.insideArgument(opening: Int): Boolean {
 
 private val emptyIds = IntArray(0)
 
-internal fun scanAttachmentIds(bbcode: String): List<Int> {
+private class AttachmentSpans(source: String, val bounds: IntArray) : WeakReference<String>(source)
+
+@Volatile
+private var lastAttachmentSpans: AttachmentSpans? = null
+
+private fun attachmentBounds(bbcode: String): IntArray {
+    val previous = lastAttachmentSpans
+    if (previous != null && previous.get() === bbcode) return previous.bounds
     val tokens = BbcodeTokens(bbcode)
-    var ids = emptyIds
+    var bounds = emptyIds
     var size = 0
-    var seen: MutableIntSet? = null
     while (true) {
         val raw = tokens.nextRaw() ?: break
         val start = tokens.end
         val end = tokens.consumeRaw(raw)
         if (end < 0 || raw == BbRawTag.CODE || raw == BbRawTag.IMG) continue
-        val id = bbcode.attachmentId(start, end)
+        if (size == bounds.size) bounds = bounds.copyOf(maxOf(8, size * 2))
+        bounds[size++] = start
+        bounds[size++] = end
+    }
+    if (size != bounds.size) bounds = bounds.copyOf(size)
+    if (size in 1..4096) lastAttachmentSpans = AttachmentSpans(bbcode, bounds)
+    return bounds
+}
+
+internal fun scanAttachmentIds(bbcode: String): List<Int> {
+    val bounds = attachmentBounds(bbcode)
+    if (bounds.isEmpty()) return emptyList()
+    val ids = IntArray(bounds.size / 2)
+    var size = 0
+    var largest = 0
+    var seen: MutableIntSet? = null
+    for (index in bounds.indices step 2) {
+        val id = bbcode.attachmentId(bounds[index], bounds[index + 1])
         if (id <= 0) continue
         if (size < 16) {
+            if (size == 0 || id > largest) {
+                largest = id
+                ids[size++] = id
+                continue
+            }
             var i = 0
             while (i < size && ids[i] != id) i++
             if (i < size) continue
@@ -211,7 +257,6 @@ internal fun scanAttachmentIds(bbcode: String): List<Int> {
             }
             if (!unique.add(id)) continue
         }
-        if (size == ids.size) ids = ids.copyOf(maxOf(8, size * 2))
         ids[size++] = id
     }
     if (size == 0) return emptyList()
@@ -221,8 +266,12 @@ internal fun scanAttachmentIds(bbcode: String): List<Int> {
 internal fun String.attachmentId(start: Int, end: Int): Int {
     var from = start
     var to = end
-    while (from < to && this[from].isWhitespace()) from++
-    while (to > from && this[to - 1].isWhitespace()) to--
+    if (from < to && this[from] !in '0'..'9') {
+        while (from < to && this[from].isWhitespace()) from++
+    }
+    if (from < to && this[to - 1] !in '0'..'9') {
+        while (to > from && this[to - 1].isWhitespace()) to--
+    }
     if (from < to && this[from] == '+') from++
     var id = 0
     while (from < to) {
