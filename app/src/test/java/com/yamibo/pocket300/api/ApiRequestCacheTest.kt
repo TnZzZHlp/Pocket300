@@ -45,6 +45,25 @@ class ApiRequestCacheTest {
     }
 
     @Test
+    fun preservesCollidingKeysAcrossReplacementEvictionAndExpiry() {
+        var now = 0L
+        val cache = ApiTtlLruCache<String, Int>(maxEntries = 3, ttlMillis = 10, clockMillis = { now })
+        cache.put("AaAa", 1)
+        cache.put("BBBB", 2)
+        cache.put("AaBB", 3)
+        now = 5L
+        cache.put("AaAa", 4)
+        cache.put("BBAa", 5)
+        assertNull(cache.peek("BBBB"))
+        now = 10L
+        assertNull(cache.peek("AaBB"))
+        assertEquals(4, cache.peek("AaAa"))
+        cache.invalidateWhere { it.startsWith("Aa") }
+        assertNull(cache.peek("AaAa"))
+        assertEquals(5, cache.peek("BBAa"))
+    }
+
+    @Test
     fun coalescesConcurrentRequestsForSameKey() = runBlocking {
         val cache = ApiTtlLruCache<String, String>(maxEntries = 4, ttlMillis = 60_000L)
         val started = CompletableDeferred<Unit>()

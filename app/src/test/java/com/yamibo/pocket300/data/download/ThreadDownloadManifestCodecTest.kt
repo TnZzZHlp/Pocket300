@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.data.download
 
+import org.json.JSONException
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -67,6 +68,32 @@ class ThreadDownloadManifestCodecTest {
         )
 
         assertEquals(manifest, codec.decodeManifest(codec.encodeManifest(manifest)))
+    }
+
+    @Test
+    fun readsReorderedLegacyFieldsAndEscapedPostText() {
+        val html = "</p>\"\\\b\u000c\n\r\t\u0000\u0080\u2028中文"
+        val post = testPost(html = html)
+        val manifest = ThreadDownloadManifest(testSnapshot(posts = listOf(post)), emptyList(), 0L, Long.MAX_VALUE)
+        val encoded = codec.encodeManifest(manifest)
+        val root = JSONObject(encoded)
+        val snapshot = root.getJSONObject("snapshot")
+        assertEquals(html, snapshot.getJSONArray("posts").getJSONObject(0).getString("html"))
+        snapshot.remove("poll")
+        root.put("future", JSONObject("""{"nested":[{},null,{"id":2}]}"""))
+        assertEquals(manifest, codec.decodeManifest(root.toString().replace("\"version\"", "\"\\u0076ersion\"")))
+    }
+
+    @Test
+    fun rejectsMissingRequiredFieldsAndInvalidEscapesEvenInUnknownValues() {
+        val manifest = ThreadDownloadManifest(testSnapshot(), emptyList(), 0L, 1L)
+        val encoded = codec.encodeManifest(manifest)
+        val root = JSONObject(encoded)
+        root.getJSONObject("snapshot").getJSONArray("posts").getJSONObject(0).remove("isOriginalPost")
+        assertThrows(JSONException::class.java) { codec.decodeManifest(root.toString()) }
+        assertThrows(JSONException::class.java) {
+            codec.decodeManifest(encoded.dropLast(1) + ""","extra":["\u12xz"]}""")
+        }
     }
 
     @Test

@@ -3,7 +3,6 @@ package com.yamibo.pocket300.api
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
-import kotlin.math.ceil
 
 data class GetUserThreadsInput(
     val uid: Int,
@@ -156,7 +155,7 @@ internal fun buildForumThreadsParameters(input: GetForumThreadsInput): Map<Strin
     require(input.pageSize <= 100) { "pageSize must not exceed 100" }
     input.typeId?.let { require(it > 0) { "typeId must be a positive integer" } }
 
-    return buildMap {
+    return buildMap(8) {
         put("fid", input.forumId.toString())
         put("module", "forumdisplay")
         put("page", input.page.toString())
@@ -177,23 +176,21 @@ fun parseForumThreads(
     val rawSubforums = variables.opt("sublist") as? JSONArray
         ?: invalidResponse("百合会未返回帖子列表数据")
     val forum = parseThreadForum(variables.opt("forum"))
-    val page = scalarInt(variables.opt("page"), "page").takeIf { it > 0 }
-        ?: invalidResponse("百合会返回了无效的分页数据")
-    val pageSize = scalarInt(variables.opt("tpp"), "tpp").takeIf { it > 0 }
-        ?: invalidResponse("百合会返回了无效的分页数据")
+    val page = variables.paginationInt("page")
+    val pageSize = variables.paginationInt("tpp")
     val threadTypes = parseThreadTypes(variables.opt("threadtypes"))
-    val typeNames = threadTypes.associate { it.id to it.name }
-    val totalPages = ceil(forum.threadCount.toDouble() / pageSize).toInt()
-    val threads = rawThreads.strictObjects("百合会返回了无效的帖子数据").map {
-        parseThread(it, typeNames)
-    }
+    val threads = rawThreads.mapObjects("百合会返回了无效的帖子数据") { parseThread(it, threadTypes) }
     return YamiboForumThreadsPage(
         forum = forum,
         pagination = YamiboForumPagination(
-            hasNextPage = if (hasUnknownTotal) threads.size >= pageSize else page < totalPages,
+            hasNextPage = if (hasUnknownTotal) {
+                threads.size >= pageSize
+            } else {
+                page.toLong() * pageSize < forum.threadCount
+            },
             page = page,
         ),
-        subforums = rawSubforums.strictObjects("百合会返回了无效的子板块数据").map(::parseThreadSubforum),
+        subforums = rawSubforums.mapObjects("百合会返回了无效的子板块数据", ::parseThreadSubforum),
         threadTypes = threadTypes,
         threads = threads,
     )
@@ -201,84 +198,155 @@ fun parseForumThreads(
 
 private fun parseThreadForum(raw: Any?): YamiboForumDetails {
     val value = raw as? JSONObject ?: invalidResponse("百合会返回了无效的板块详情")
-    if (!value.stringOrNull("redirect").isNullOrEmpty()) {
+    if (!(value.opt("redirect") as? String).isNullOrEmpty()) {
         throw YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "该板块是外部链接", "forum_redirect")
     }
     return YamiboForumDetails(
         name = value.threadString("name"),
-        threadCount = value.threadNonNegative("threadcount"),
+        threadCount = nonNegative(value.opt("threadcount"), "threadcount"),
     )
 }
 
 private fun parseThreadSubforum(value: JSONObject) = YamiboForumChild(
-    id = value.threadPositive("fid"),
+    id = positive(value.opt("fid"), "fid"),
     name = value.threadString("name"),
-    threadCount = value.threadNonNegative("threads"),
+    threadCount = nonNegative(value.opt("threads"), "threads"),
 )
 
-private fun parseThread(value: JSONObject, typeNames: Map<Int, String>): YamiboThread {
-    val typeId = optionalPositive(value.opt("typeid"), "typeid")
+private fun parseThread(value: JSONObject, types: List<YamiboThreadType>): YamiboThread {
+    val typeId = value.opt("typeid")
+    val author = value.opt("author")
+    val authorId = value.opt("authorid")
+    val date = value.opt("dateline")
+    val tid = value.opt("tid")
+    val replies = value.opt("replies")
+    val order = value.opt("displayorder")
+    val subject = value.opt("subject")
+    val typeName = types.nameFor(threadTypeId(typeId))
+    val name = author as? String ?: missingString("author")
+    val id = optionalAuthorId(authorId)
     return YamiboThread(
-        author = YamiboThreadAuthor(
-            name = value.threadString("author"),
-            id = value.opt("authorid")?.toString()?.toIntOrNull()?.takeIf { it > 0 },
-        ),
-        createdAtText = value.threadString("dateline"),
-        id = value.threadPositive("tid"),
-        replyCount = value.threadNonNegative("replies"),
-        stickyLevel = value.threadNonNegative("displayorder"),
-        subject = value.threadString("subject"),
-        typeName = typeId?.let(typeNames::get),
+        author = YamiboThreadAuthor(name, if (id > 0) id else null),
+        createdAtText = date as? String ?: missingString("dateline"),
+        id = positive(tid, "tid"),
+        replyCount = nonNegative(replies, "replies"),
+        stickyLevel = nonNegative(order, "displayorder"),
+        subject = subject as? String ?: missingString("subject"),
+        typeName = typeName,
     )
+}
+
+private fun optionalAuthorId(raw: Any?): Int = when (raw) {
+    is String -> raw.decimal(null)
+    is Int -> raw
+    is Long -> if (raw in 1..Int.MAX_VALUE.toLong()) raw.toInt() else 0
+    null, JSONObject.NULL, is JSONArray, is JSONObject -> 0
+    else -> raw.toString().toIntOrNull() ?: 0
 }
 
 private fun parseThreadTypes(raw: Any?): List<YamiboThreadType> {
     if (raw == null || raw == JSONObject.NULL) return emptyList()
     val value = raw as? JSONObject ?: invalidResponse("百合会返回了无效的主题分类数据")
     val types = value.opt("types") as? JSONObject ?: invalidResponse("百合会返回了无效的主题分类数据")
-    return types.keys().asSequence().map { rawId ->
+    val result = ArrayList<YamiboThreadType>(types.length())
+    val keys = types.keys()
+    var sorted = true
+    var previous = 0
+    while (keys.hasNext()) {
+        val rawId = keys.next()
         val id = rawId.toIntOrNull()?.takeIf { it > 0 }
             ?: invalidResponse("百合会返回了无效的主题分类数据")
         val name = types.opt(rawId) as? String ?: invalidResponse("百合会返回了无效的主题分类数据")
-        YamiboThreadType(id, name)
-    }.sortedBy(YamiboThreadType::id).toList()
+        if (id < previous) sorted = false
+        previous = id
+        result.add(YamiboThreadType(id, name))
+    }
+    if (!sorted) result.sortWith { a, b -> a.id.compareTo(b.id) }
+    return result
 }
 
-private fun JSONObject.threadString(key: String, fallback: String? = null): String {
-    val raw = opt(key)
-    if ((raw == null || raw == JSONObject.NULL) && fallback != null) return fallback
-    return raw as? String ?: invalidResponse("百合会帖子数据缺少有效的 $key 字段")
+private fun List<YamiboThreadType>.nameFor(id: Int): String? {
+    if (id == 0) return null
+    if (id <= size) {
+        val candidate = this[id - 1]
+        if (candidate.id == id && (id == size || this[id].id != id)) return candidate.name
+    }
+    var low = 0
+    var high = size
+    while (low < high) {
+        val mid = (low + high) ushr 1
+        if (this[mid].id <= id) low = mid + 1 else high = mid
+    }
+    return if (low > 0) this[low - 1].takeIf { it.id == id }?.name else null
 }
 
-private fun JSONObject.threadNonNegative(key: String, fallback: Int = 0): Int {
-    val raw = opt(key)
-    val value = if (raw == null || raw == JSONObject.NULL || raw == "") fallback else scalarInt(raw, key)
-    if (value < 0) invalidResponse("百合会帖子数据包含无效的 $key 字段")
+private fun JSONObject.threadString(key: String): String =
+    opt(key) as? String ?: missingString(key)
+
+private fun missingString(key: String): Nothing = invalidResponse("百合会帖子数据缺少有效的 $key 字段")
+
+private fun JSONObject.paginationInt(key: String): Int {
+    val value = scalarInt(opt(key), key)
+    if (value <= 0) invalidResponse("百合会返回了无效的分页数据")
     return value
 }
 
-private fun JSONObject.threadPositive(key: String): Int {
-    val value = scalarInt(opt(key), key)
-    if (value <= 0) invalidResponse("百合会帖子数据包含无效的 $key 字段")
+private fun nonNegative(raw: Any?, key: String): Int {
+    if (raw == null || raw === JSONObject.NULL || (raw is String && raw.isEmpty())) return 0
+    val value = scalarInt(raw, key)
+    if (value < 0) invalidInteger(key)
+    return value
+}
+
+private fun positive(raw: Any?, key: String): Int {
+    val value = scalarInt(raw, key)
+    if (value <= 0) invalidInteger(key)
     return value
 }
 
 private fun scalarInt(raw: Any?, field: String): Int = when (raw) {
+    is String -> raw.decimal(field)
     is Int -> raw
-    is Long -> raw.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
-    is String -> raw.toIntOrNull()
-    else -> null
-} ?: invalidResponse("百合会帖子数据包含无效的 $field 字段")
+    is Long -> if (raw in Int.MIN_VALUE..Int.MAX_VALUE) raw.toInt() else invalidInteger(field)
+    else -> invalidInteger(field)
+}
 
-private fun optionalPositive(raw: Any?, field: String): Int? {
-    if (raw == null || raw == JSONObject.NULL || raw == "" || raw == "0" || raw == 0) return null
-    val value = scalarInt(raw, field)
-    if (value <= 0) invalidResponse("百合会帖子数据包含无效的 $field 字段")
+private fun String.decimal(requiredField: String?): Int {
+    if (length !in 1..9) return parseOtherInteger(requiredField)
+    var value = 0
+    for (i in indices) {
+        val digit = this[i] - '0'
+        if (digit !in 0..9) return parseOtherInteger(requiredField)
+        value = value * 10 + digit
+    }
     return value
 }
 
-private fun JSONArray.strictObjects(error: String): List<JSONObject> =
-    (0 until length()).map { opt(it) as? JSONObject ?: invalidResponse(error) }
+private fun String.parseOtherInteger(requiredField: String?): Int =
+    toIntOrNull() ?: if (requiredField == null) 0 else invalidInteger(requiredField)
+
+private fun invalidInteger(field: String): Nothing =
+    invalidResponse("百合会帖子数据包含无效的 $field 字段")
+
+private fun threadTypeId(raw: Any?): Int {
+    if (raw is String) {
+        if (raw.isEmpty()) return 0
+        if (raw.length == 1 && raw[0] in '0'..'9') return raw[0] - '0'
+    } else if (raw == null || raw === JSONObject.NULL || raw == 0) return 0
+    val value = scalarInt(raw, "typeid")
+    if (value <= 0) invalidInteger("typeid")
+    return value
+}
+
+private inline fun <T> JSONArray.mapObjects(error: String, transform: (JSONObject) -> T): List<T> {
+    val size = length()
+    if (size == 0) return emptyList()
+    val result = ArrayList<T>(size)
+    for (index in 0 until size) {
+        result.add(transform(opt(index) as? JSONObject ?: invalidResponse(error)))
+    }
+    return result
+}
 
 internal fun parseUserThreadsPage(
     html: String,
