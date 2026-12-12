@@ -754,11 +754,12 @@ private fun isQuoted(spanned: Spanned, start: Int, end: Int): Boolean =
     spanned.textSpans<QuoteSpan>(start, end).isNotEmpty()
 
 internal fun normalizePostImageUrl(source: String): String {
-    if (source.isNotEmpty() && !source[source.lastIndex].isWhitespace() && source.indexOf('&') < 0) {
+    if (source.isNotEmpty() && !source[source.lastIndex].isWhitespace() && "&amp;" !in source) {
         when (source[0]) {
             'h' -> if (source.startsWith("https://")) return source
             '/' -> return if (source.length > 1 && source[1] == '/') "https:$source" else "$YAMIBO_ORIGIN$source"
             'd' -> if (source.startsWith("data/")) return "$YAMIBO_ORIGIN/$source"
+            'f' -> if (source.startsWith("forum.php?")) return "$YAMIBO_ORIGIN/$source"
         }
     }
     return normalizeOtherPostImageUrl(source)

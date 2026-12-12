@@ -4,13 +4,30 @@ import org.json.JSONException
 import org.json.JSONTokener
 
 private val NO_FIELDS = JsonFields()
+private val ESCAPED = CharArray(128).apply {
+    for (c in "\"'/\\") this[c.code] = c
+    this['b'.code] = '\b'
+    this['f'.code] = '\u000c'
+    this['n'.code] = '\n'
+    this['r'.code] = '\r'
+    this['t'.code] = '\t'
+}
 
 internal class JsonCursor(private val source: String) {
     private var position = 0
-    private var scratch: StringBuilder? = null
+    private var scratch: CharArray? = null
+    private var slash = -1
+    private var newline = -1
+    private var carriageReturn = -1
+    private var zero = -1
     private var unknownName = ""
 
     fun peek(): Char {
+        if (position < source.length && source[position] > ' ') return source[position]
+        return skipSpace()
+    }
+
+    private fun skipSpace(): Char {
         var i = position
         while (i < source.length) {
             val c = source[i]
@@ -54,22 +71,31 @@ internal class JsonCursor(private val source: String) {
         if (!take('}')) {
             do {
                 val index = fieldIndex(fields)
-                expect(':')
                 if (index < 0) {
-                    if (unknown == null) unknown = HashSet()
-                    if (!unknown.add(unknownName)) fail("Duplicate key $unknownName")
-                    skipValue(depth + 1)
+                    unknown = skipUnknown(unknown, depth)
                 } else {
                     val bit = 1 shl index
                     val name = fields.names[index]
-                    if (seen and bit != 0) fail("Duplicate key $name")
+                    if (seen and bit != 0) duplicate(name)
                     seen = seen or bit
                     read(name)
                 }
             } while (hasNext('}'))
         }
         val missing = required and seen.inv()
-        if (missing != 0) fail("Missing ${fields.names[missing.countTrailingZeroBits()]}")
+        if (missing != 0) missingField(fields, missing)
+    }
+
+    private fun missingField(fields: JsonFields, missing: Int): Nothing =
+        fail("Missing ${fields.names[missing.countTrailingZeroBits()]}")
+
+    private fun duplicate(name: String): Nothing = fail("Duplicate key $name")
+
+    private fun skipUnknown(previous: HashSet<String>?, depth: Int): HashSet<String> {
+        val unknown = previous ?: HashSet()
+        if (!unknown.add(unknownName)) duplicate(unknownName)
+        skipValue(depth + 1)
+        return unknown
     }
 
     inline fun readArray(allowHoles: Boolean = false, read: () -> Unit): Int {
@@ -89,11 +115,16 @@ internal class JsonCursor(private val source: String) {
         if (quote == '"' && position + 1 < source.length) {
             val index = fields.matchQuoted(source, position + 1)
             if (index >= 0) {
-                position += fields.names[index].length + 2
+                position += fields.names[index].length + 3
                 return index
             }
         }
+        return otherField(fields, quote)
+    }
+
+    private fun otherField(fields: JsonFields, quote: Char): Int {
         val name = if (quote == '"' || quote == '\'') quoted() else bareToken()
+        expect(':')
         unknownName = name
         return fields.names.indexOf(name)
     }
@@ -134,56 +165,112 @@ internal class JsonCursor(private val source: String) {
             else -> bareValue() as? String ?: return null
         }
         if (value.isEmpty()) return null
-        if (!value.first().isWhitespace() && !value.last().isWhitespace()) return value
+        if (!value.first().needsTrim() && !value.last().needsTrim()) return value
         return value.trim().takeIf { it.isNotEmpty() }
+    }
+
+    private fun Char.needsTrim(): Boolean = this <= '\u3000' && isWhitespace()
+
+    private fun next(c: Char, start: Int): Int {
+        val index = source.indexOf(c, start)
+        return if (index < 0) source.length else index
     }
 
     private fun quoted(skip: Boolean = false): String {
         val quote = source[position++]
-        var start = position
-        var i = start
-        var buffer: StringBuilder? = null
-        while (i < source.length) {
-            val c = source[i++]
-            if (c == quote) {
-                position = i
-                if (skip) return ""
-                return buffer?.append(source, start, i - 1)?.toString() ?: source.substring(start, i - 1)
-            }
-            if (c == '\\') {
-                if (i == source.length) fail("Unterminated escape")
-                val end = i - 1
-                val escaped = when (val escape = source[i++]) {
-                    '"', '\'', '/', '\\' -> escape
-                    'b' -> '\b'
-                    'f' -> '\u000c'
-                    'n' -> '\n'
-                    'r' -> '\r'
-                    't' -> '\t'
-                    'u' -> {
-                        if (source.length - i < 4) fail("Incomplete unicode escape")
-                        var code = 0
-                        repeat(4) {
-                            val digit = source[i++].digitToIntOrNull(16) ?: fail("Invalid unicode escape")
-                            code = code * 16 + digit
-                        }
-                        code.toChar()
-                    }
-                    else -> fail("Invalid escape")
-                }
-                if (!skip) {
-                    if (buffer == null) {
-                        buffer = scratch ?: StringBuilder(128).also { scratch = it }
-                        buffer.setLength(0)
-                    }
-                    buffer.append(source, start, end).append(escaped)
-                }
-                start = i
-            } else if (c == '\n' || c == '\r' || c == '\u0000') {
-                fail("Unterminated string")
-            }
+        val start = position
+        val end = source.indexOf(quote, start)
+        if (end < 0) fail("Unterminated string")
+        if (slash < start) slash = next('\\', start)
+        if (slash < end) return escapedString(start, end, quote, skip)
+        finishString(start, end)
+        return if (skip) "" else source.substring(start, end)
+    }
+
+    private fun finishString(start: Int, end: Int) {
+        if (newline < start) newline = next('\n', start)
+        if (carriageReturn < start) carriageReturn = next('\r', start)
+        if (zero < start) zero = next('\u0000', start)
+        if (newline < end || carriageReturn < end || zero < end) fail("Unterminated string")
+        position = end + 1
+    }
+
+    private fun escapedString(first: Int, firstQuote: Int, quote: Char, skip: Boolean): String {
+        val end = closingQuote(first, firstQuote, quote)
+        if (skip) {
+            validateEscapes(slash, end)
+            finishString(first, end)
+            return ""
         }
-        fail("Unterminated string")
+        finishString(first, end)
+        val buffer = stringBuffer(end - first)
+        var size = 0
+        var start = first
+        var escape = slash
+        while (true) {
+            if (start < escape) {
+                source.toCharArray(buffer, size, start, escape)
+                size += escape - start
+            }
+            val c = source[escape + 1]
+            start = escape + 2
+            val simple = if (c.code < ESCAPED.size) ESCAPED[c.code] else '\u0000'
+            if (simple != '\u0000') {
+                buffer[size++] = simple
+            } else if (c == 'u') {
+                buffer[size++] = unicodeEscape(start)
+                start += 4
+            } else fail("Invalid escape")
+            escape = source.indexOf('\\', start)
+            if (escape < 0 || escape >= end) break
+        }
+        slash = if (escape < 0) source.length else escape
+        source.toCharArray(buffer, size, start, end)
+        return buffer.concatToString(0, size + (end - start))
+    }
+
+    private fun stringBuffer(length: Int): CharArray {
+        val current = scratch
+        if (current != null && current.size >= length) return current
+        return CharArray(maxOf(256, length)).also { scratch = it }
+    }
+
+    private fun validateEscapes(first: Int, end: Int) {
+        var escape = first
+        while (escape < end) {
+            val c = source[escape + 1]
+            if (c == 'u') {
+                unicodeEscape(escape + 2)
+            } else if (c.code >= ESCAPED.size || ESCAPED[c.code] == '\u0000') {
+                fail("Invalid escape")
+            }
+            escape = next('\\', escape + if (c == 'u') 6 else 2)
+        }
+        slash = escape
+    }
+
+    private fun closingQuote(first: Int, firstQuote: Int, quote: Char): Int {
+        var end = firstQuote
+        while (source[end - 1] == '\\') {
+            if (end > first + 1 && source[end - 2] == '\\') {
+                var i = end - 3
+                while (i >= first && source[i] == '\\') i--
+                if ((end - i) and 1 != 0) break
+            }
+            end = source.indexOf(quote, end + 1)
+            if (end < 0) fail("Unterminated string")
+        }
+        return end
+    }
+
+    private fun unicodeEscape(start: Int): Char {
+        if (source.length - start < 4) fail("Incomplete unicode escape")
+        var code = 0
+        for (i in start until start + 4) {
+            val digit = source[i].digitToIntOrNull(16) ?: fail("Invalid unicode escape")
+            code = code * 16 + digit
+        }
+        return code.toChar()
     }
 
     fun boolean(): Boolean {

@@ -214,30 +214,22 @@ private fun parseThreadSubforum(value: JSONObject) = YamiboForumChild(
 )
 
 private fun parseThread(value: JSONObject, types: List<YamiboThreadType>): YamiboThread {
-    val typeId = value.opt("typeid")
-    val author = value.opt("author")
-    val authorId = value.opt("authorid")
-    val date = value.opt("dateline")
-    val tid = value.opt("tid")
-    val replies = value.opt("replies")
-    val order = value.opt("displayorder")
-    val subject = value.opt("subject")
-    val typeName = types.nameFor(threadTypeId(typeId))
-    val name = author as? String ?: missingString("author")
-    val id = optionalAuthorId(authorId)
+    val typeName = types.nameFor(threadTypeId(value.opt("typeid")))
+    val name = value.threadString("author")
+    val id = optionalAuthorId(value.opt("authorid"))
     return YamiboThread(
         author = YamiboThreadAuthor(name, if (id > 0) id else null),
-        createdAtText = date as? String ?: missingString("dateline"),
-        id = positive(tid, "tid"),
-        replyCount = nonNegative(replies, "replies"),
-        stickyLevel = nonNegative(order, "displayorder"),
-        subject = subject as? String ?: missingString("subject"),
+        createdAtText = value.threadString("dateline"),
+        id = positive(value.opt("tid"), "tid"),
+        replyCount = nonNegative(value.opt("replies"), "replies"),
+        stickyLevel = nonNegative(value.opt("displayorder"), "displayorder"),
+        subject = value.threadString("subject"),
         typeName = typeName,
     )
 }
 
 private fun optionalAuthorId(raw: Any?): Int = when (raw) {
-    is String -> raw.decimal(null)
+    is String -> raw.decimalOrZero()
     is Int -> raw
     is Long -> if (raw in 1..Int.MAX_VALUE.toLong()) raw.toInt() else 0
     null, JSONObject.NULL, is JSONArray, is JSONObject -> 0
@@ -254,8 +246,8 @@ private fun parseThreadTypes(raw: Any?): List<YamiboThreadType> {
     var previous = 0
     while (keys.hasNext()) {
         val rawId = keys.next()
-        val id = rawId.toIntOrNull()?.takeIf { it > 0 }
-            ?: invalidResponse("百合会返回了无效的主题分类数据")
+        val id = rawId.decimalOrZero()
+        if (id <= 0) invalidResponse("百合会返回了无效的主题分类数据")
         val name = types.opt(rawId) as? String ?: invalidResponse("百合会返回了无效的主题分类数据")
         if (id < previous) sorted = false
         previous = id
@@ -311,19 +303,10 @@ private fun scalarInt(raw: Any?, field: String): Int = when (raw) {
     else -> invalidInteger(field)
 }
 
-private fun String.decimal(requiredField: String?): Int {
-    if (length !in 1..9) return parseOtherInteger(requiredField)
-    var value = 0
-    for (i in indices) {
-        val digit = this[i] - '0'
-        if (digit !in 0..9) return parseOtherInteger(requiredField)
-        value = value * 10 + digit
-    }
-    return value
+private fun String.decimal(requiredField: String): Int {
+    val value = unsignedDecimalOrNegative()
+    return if (value < 0) toIntOrNull() ?: invalidInteger(requiredField) else value
 }
-
-private fun String.parseOtherInteger(requiredField: String?): Int =
-    toIntOrNull() ?: if (requiredField == null) 0 else invalidInteger(requiredField)
 
 private fun invalidInteger(field: String): Nothing =
     invalidResponse("百合会帖子数据包含无效的 $field 字段")

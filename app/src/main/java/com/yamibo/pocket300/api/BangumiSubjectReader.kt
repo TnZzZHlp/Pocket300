@@ -151,25 +151,26 @@ private fun JsonCursor.readTags(): List<String> {
         var name: String? = null
         var count = 0
         readObject(TAG, required = 0) {
-            when (it) {
-                "name" -> name = text()
-                "count" -> count = optInt()
-            }
+            if (it == "name") name = text() else count = optInt()
         }
         val value = name ?: return@optionalArray
-        var index = names.size
-        if (index == TAG_LIMIT) {
-            if (count <= counts[index - 1]) return@optionalArray
-            names.removeAt(--index)
-        }
-        while (index > 0 && counts[index - 1] < count) {
-            counts[index] = counts[index - 1]
-            index--
-        }
-        counts[index] = count
-        names.add(index, value)
+        insertTag(names, counts, value, count)
     }
     return names
+}
+
+private fun insertTag(names: ArrayList<String>, counts: IntArray, value: String, count: Int) {
+    var index = names.size
+    if (index == TAG_LIMIT) {
+        if (count <= counts[index - 1]) return
+        names.removeAt(--index)
+    }
+    while (index > 0 && counts[index - 1] < count) {
+        counts[index] = counts[index - 1]
+        index--
+    }
+    counts[index] = count
+    names.add(index, value)
 }
 
 private fun JsonCursor.readMetaTags(): List<String> {

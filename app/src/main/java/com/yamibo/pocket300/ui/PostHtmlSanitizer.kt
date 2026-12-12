@@ -13,6 +13,17 @@ private enum class HiddenBlock(val prefix: String, val closing: String) {
 
 internal fun sanitizePostHtml(html: String): String = stripBlocks(html, null)
 
+private fun String.nextBlockCandidate(start: Int): Int {
+    var i = indexOf('<', start)
+    while (i >= 0 && i < lastIndex) {
+        when (this[i + 1]) {
+            's', 'S', '\u017f', 'n', 'N', '!' -> return i
+        }
+        i = indexOf('<', i + 1)
+    }
+    return -1
+}
+
 private fun String.blockAt(name: Int): HiddenBlock? {
     if (name >= length) return null
     val block = when (this[name].asciiLower()) {
@@ -30,19 +41,19 @@ private fun String.blockAt(name: Int): HiddenBlock? {
 }
 
 private fun stripBlocks(html: String, only: HiddenBlock?): String {
-    var open = html.indexOf('<')
-    var previous = -1
+    var open = html.nextBlockCandidate(0)
     var cursor = 0
-    var output: StringBuilder? = null
+    var output: CharArray? = null
+    var size = 0
     while (open >= 0) {
         val block = html.blockAt(open + 1)
         if (block == null || only != null && block != only) {
-            previous = open
-            open = html.indexOf('<', open + 1)
+            open = html.nextBlockCandidate(open + 1)
             continue
         }
-        if (only == null && previous >= cursor && html.indexOf('>', previous) >= open) {
-            return stripInOrder(html)
+        if (only == null) {
+            val previous = html.lastIndexOf('<', open - 1)
+            if (previous >= cursor && html.indexOf('>', previous) >= open) return stripInOrder(html)
         }
         val closing = block.closing
         val content = open + 1 + block.prefix.length
@@ -63,13 +74,17 @@ private fun stripBlocks(html: String, only: HiddenBlock?): String {
             next
         }
         if (close < 0 && only != null) break
-        val builder = output ?: StringBuilder(html.length).also { output = it }
-        builder.append(html, cursor, open)
-        if (close < 0) return builder.toString()
+        if (close < 0 && output == null) return html.substring(0, open)
+        val buffer = output ?: CharArray(html.length - (close + closing.length - open)).also { output = it }
+        html.toCharArray(buffer, size, cursor, open)
+        size += open - cursor
+        if (close < 0) return buffer.concatToString(0, size)
         cursor = close + closing.length
-        open = html.indexOf('<', cursor)
+        open = html.nextBlockCandidate(cursor)
     }
-    return output?.append(html, cursor, html.length)?.toString() ?: html
+    if (output == null) return html
+    html.toCharArray(output, size, cursor, html.length)
+    return output.concatToString(0, size + (html.length - cursor))
 }
 
 private fun stripInOrder(html: String): String {

@@ -58,13 +58,23 @@ internal fun JsonCursor.readManifest(): ThreadDownloadManifest {
     return ThreadDownloadManifest(snapshot, images, requestedAt, completedAt)
 }
 
-private inline fun <T> JsonCursor.items(capacity: Int = 10, read: () -> T): List<T> {
+private inline fun <T : Any> JsonCursor.items(capacity: Int = 10, read: () -> T): List<T> {
+    var first: T? = null
     var result: ArrayList<T>? = null
     readArray {
-        val list = result ?: ArrayList<T>(capacity).also { result = it }
-        list.add(read())
+        val item = read()
+        val initial = first
+        if (initial == null) {
+            first = item
+        } else {
+            val list = result ?: ArrayList<T>(maxOf(2, capacity)).also {
+                it.add(initial)
+                result = it
+            }
+            list.add(item)
+        }
     }
-    return result ?: emptyList()
+    return result ?: first?.let { listOf(it) } ?: emptyList()
 }
 
 private fun JsonCursor.snapshot(): ThreadDownloadSnapshot {

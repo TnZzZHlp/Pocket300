@@ -30,7 +30,7 @@ internal class ApiTtlLruCache<K : Any, V>(
 
     private val monitor = Any()
     private val locks by lazy { Array(stripeCount) { Mutex() } }
-    private var buckets = arrayOfNulls<Entry<K, V>>(Integer.highestOneBit(maxEntries.coerceAtMost(1024)) * 2)
+    private var buckets = emptyArray<Entry<K, V>?>()
     private var oldest: Entry<K, V>? = null
     private var newest: Entry<K, V>? = null
     private var size = 0
@@ -134,7 +134,7 @@ internal class ApiTtlLruCache<K : Any, V>(
 
     fun clear() {
         synchronized(monitor) {
-            buckets.fill(null)
+            buckets = emptyArray()
             oldest = null
             newest = null
             size = 0
@@ -148,6 +148,7 @@ internal class ApiTtlLruCache<K : Any, V>(
     }
 
     private fun find(key: K, hash: Int): Entry<K, V>? {
+        if (size == 0) return null
         var entry = buckets[hash and buckets.lastIndex]
         while (entry != null) {
             if (entry.hash == hash && (entry.key === key || key == entry.key)) return entry
@@ -157,6 +158,10 @@ internal class ApiTtlLruCache<K : Any, V>(
     }
 
     private fun grow() {
+        if (buckets.isEmpty()) {
+            buckets = arrayOfNulls(Integer.highestOneBit(maxEntries.coerceAtMost(256)) * 2)
+            return
+        }
         buckets = arrayOfNulls(buckets.size * 2)
         var entry = oldest
         while (entry != null) {
@@ -185,7 +190,10 @@ internal class ApiTtlLruCache<K : Any, V>(
     }
 
     private fun promote(entry: Entry<K, V>) {
-        unlink(entry)
+        val newer = entry.newer!!
+        val older = entry.older
+        if (older == null) oldest = newer else older.newer = newer
+        newer.older = older
         append(entry)
     }
 

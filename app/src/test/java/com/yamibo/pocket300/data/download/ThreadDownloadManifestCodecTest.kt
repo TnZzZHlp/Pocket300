@@ -85,6 +85,15 @@ class ThreadDownloadManifestCodecTest {
     }
 
     @Test
+    fun preservesBackslashRunsBeforeEmbeddedAndClosingQuotes() {
+        val html = "\u2028".repeat(512) + "\\\"quoted\"\\\\"
+        val snapshot = testSnapshot(posts = listOf(testPost(html = html)))
+        val manifest = ThreadDownloadManifest(snapshot, emptyList(), 0L, 1L)
+
+        assertEquals(manifest, codec.decodeManifest(codec.encodeManifest(manifest)))
+    }
+
+    @Test
     fun rejectsMissingRequiredFieldsAndInvalidEscapesEvenInUnknownValues() {
         val manifest = ThreadDownloadManifest(testSnapshot(), emptyList(), 0L, 1L)
         val encoded = codec.encodeManifest(manifest)
