@@ -9,6 +9,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 private const val DEFAULT_DOWNLOAD_TIME_PATTERN = "yyyy-MM-dd HH:mm"
 private const val MAX_CACHED_DOWNLOAD_TIME_PATTERNS = 16
+private const val MILLIS_PER_DAY = 86_400_000L
 private val localMinuteBuffer = ThreadLocal.withInitial(::CivilMinuteBuffer)
 private val fourDigitYearDays = -719162L..2932896L
 private val customDownloadTimeFormatters = ConcurrentHashMap<String, DateTimeFormatter>()
@@ -19,14 +20,14 @@ internal fun formatDownloadTime(
     pattern: String = DEFAULT_DOWNLOAD_TIME_PATTERN,
 ): String {
     if (pattern == DEFAULT_DOWNLOAD_TIME_PATTERN) {
-        val offset = if (zoneId is ZoneOffset) zoneId else {
+        val offsetSeconds = if (zoneId is ZoneOffset) zoneId.totalSeconds else {
             val rules = zoneId.rules
-            rules.getOffset(if (rules.isFixedOffset) Instant.EPOCH else Instant.ofEpochMilli(downloadedAt))
+            rules.getOffset(if (rules.isFixedOffset) Instant.EPOCH else Instant.ofEpochMilli(downloadedAt)).totalSeconds
         }
-        val seconds = Math.floorDiv(downloadedAt, 1000L) + offset.totalSeconds
-        val epochDay = Math.floorDiv(seconds, 86400L)
+        val localMillis = downloadedAt + offsetSeconds * 1000L
+        val epochDay = if (localMillis >= 0) localMillis / MILLIS_PER_DAY else Math.floorDiv(localMillis, MILLIS_PER_DAY)
         if (epochDay in fourDigitYearDays) {
-            val minute = (seconds - epochDay * 86400).toInt() / 60
+            val minute = (localMillis - epochDay * MILLIS_PER_DAY).toInt() / 60_000
             return localMinuteBuffer.get()!!.format(epochDay.toInt(), minute)
         }
     }
@@ -44,7 +45,7 @@ private class CivilMinuteBuffer {
         }
         output.putDigits(11, minute / 60)
         output.putDigits(14, minute % 60)
-        return output.concatToString()
+        return String(output)
     }
 }
 

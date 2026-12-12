@@ -106,15 +106,24 @@ private fun ArrayList<String>.addDisplayTags(source: List<String>, limit: Int) {
     }
 }
 
+private class DisplayTag(val raw: String, val value: String)
+
+private val displayTags = arrayOfNulls<DisplayTag>(64)
+
+private fun String.trimmedDisplayTag(): String {
+    if (length > 64) return trim()
+    val hash = hashCode()
+    val slot = (hash xor (hash ushr 16)) and displayTags.lastIndex
+    val previous = displayTags[slot]
+    if (previous != null && previous.raw == this) return previous.value
+    val value = trim()
+    displayTags[slot] = DisplayTag(this, value)
+    return value
+}
+
 private fun ArrayList<String>.addDisplayTag(raw: String) {
-    val start = raw.trimmedStart()
-    val end = raw.trimmedEnd(start)
-    if (start == end) return
-    for (index in indices) {
-        val tag = this[index]
-        if (tag[0] == raw[start] && tag.matchesSlice(raw, start, end)) return
-    }
-    add(raw.substring(start, end))
+    val tag = raw.trimmedDisplayTag()
+    if (tag.isNotEmpty() && !contains(tag)) add(tag)
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
