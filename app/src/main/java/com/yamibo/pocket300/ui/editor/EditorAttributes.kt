@@ -66,6 +66,18 @@ internal class EditorAttributes {
     var color: String? = null
     var size: String? = null
     var css: EditorCss? = null
+    private var lastStyle: String? = null
+    private var lastCss: EditorCss? = null
+
+    private fun style(html: String, from: Int, to: Int): EditorCss {
+        val previous = lastStyle
+        if (previous != null && previous.length == to - from && html.regionMatches(from, previous, 0, previous.length)) {
+            return lastCss!!
+        }
+        val raw = html.substring(from, to)
+        lastStyle = raw
+        return parseCss(decodeEditorEntities(raw)).also { lastCss = it }
+    }
 
     fun read(html: String, start: Int, end: Int) {
         aid = null
@@ -75,8 +87,8 @@ internal class EditorAttributes {
         align = null
         color = null
         size = null
-        css = null
-        var style: String? = null
+        var styleStart = -1
+        var styleEnd = -1
         var i = start
         while (i < end) {
             if (!html[i].isHtmlNameChar()) { i++; continue }
@@ -113,7 +125,10 @@ internal class EditorAttributes {
                     html.asciiMatches(name, "size") -> size = value()
                 }
                 5 -> when {
-                    html.asciiMatches(name, "style") -> style = value()
+                    html.asciiMatches(name, "style") -> {
+                        styleStart = from
+                        styleEnd = to
+                    }
                     html.asciiMatches(name, "align") -> align = value().lowercase()
                     html.asciiMatches(name, "color") -> color = value()
                 }
@@ -121,9 +136,21 @@ internal class EditorAttributes {
                 11 -> if (html.asciiMatches(name, "data-smiley")) smiley = value()
             }
         }
-        if (style != null) css = parseCss(style)
+        css = if (styleStart >= 0) style(html, styleStart, styleEnd) else null
     }
 }
+
+private val fontPixels = intArrayOf(10, 13, 16, 18, 24, 32, 48)
+private val fontKeywords = mapOf(
+    "xx-small" to 1,
+    "x-small" to 1,
+    "small" to 2,
+    "medium" to 3,
+    "large" to 4,
+    "x-large" to 5,
+    "xx-large" to 6,
+    "xxx-large" to 7,
+)
 
 internal class EditorCss {
     var align: String? = null
@@ -132,7 +159,8 @@ internal class EditorCss {
     var decoration: String? = null
     var decorationLine: String? = null
     var color: String? = null
-    var size: String? = null
+    var normalizedColor: String? = null
+    var fontSize: Int? = null
 }
 
 private fun parseCss(style: String): EditorCss {
@@ -153,7 +181,13 @@ private fun parseCss(style: String): EditorCss {
             fun matches(key: String) = stop - name == key.length && style.asciiMatches(name, key)
             when {
                 matches("color") -> css.color = value()
-                matches("font-size") -> css.size = value()
+                matches("font-size") -> {
+                    val size = value()
+                    css.fontSize = fontKeywords[size] ?: size.takeIf { it.endsWith("px") }
+                        ?.removeSuffix("px")?.toIntOrNull()?.let { px ->
+                            fontPixels.indices.minBy { kotlin.math.abs(fontPixels[it] - px) } + 1
+                        }
+                }
                 matches("text-align") -> css.align = value()
                 matches("font-weight") -> css.weight = value()
                 matches("font-style") -> css.fontStyle = value()
@@ -163,6 +197,7 @@ private fun parseCss(style: String): EditorCss {
         }
         start = end + 1
     }
+    css.normalizedColor = normalizedColor(css.color)
     return css
 }
 

@@ -20,7 +20,35 @@ internal data class AppLogEntry(
     val component: String,
     val message: String,
     val stackTrace: String?,
-)
+) {
+    @Volatile
+    private var searchBits = 0L
+
+    fun searchMask(): Long {
+        val bits = searchBits
+        if (bits != 0L) return bits
+        return (component.logSearchMask() or message.logSearchMask()).also { searchBits = it }
+    }
+}
+
+internal fun String.logSearchMask(): Long {
+    var bits = 0L
+    var previous = 0
+    for (index in indices) {
+        val ch = this[index]
+        val folded = when {
+            ch.code < 128 -> ch.code or 32
+            ch.isSurrogate() -> 0
+            else -> ch.uppercaseChar().lowercaseChar().code or 32
+        }
+        if (index > 0) {
+            val pair = (previous shl 16) or folded
+            bits = bits or (1L shl ((pair * -1640531527) ushr 26))
+        }
+        previous = folded
+    }
+    return bits
+}
 
 internal fun interface LogSink {
     fun write(

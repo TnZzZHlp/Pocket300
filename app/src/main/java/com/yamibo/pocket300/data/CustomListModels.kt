@@ -81,7 +81,10 @@ data class CustomListThread(
     val webUrl: String,
     val authorId: Int? = null,
     val authorAvatarUrl: String? = null,
-)
+) {
+    @Volatile
+    internal var publicationRank: ItemRank? = null
+}
 
 internal fun parseCustomListSearchType(value: String): YamiboThreadSearchType =
     runCatching { YamiboThreadSearchType.valueOf(value.uppercase()) }

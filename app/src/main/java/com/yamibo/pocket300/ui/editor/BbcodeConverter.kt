@@ -93,7 +93,7 @@ private fun rgbHex(packed: Int): String {
 internal fun discuzSize(size: String?): Int? = size?.toIntOrNull()?.takeIf { it in 1..7 }
 
 internal fun editorHttpUrl(value: String): String? {
-    if (value.startsWith("$YAMIBO_ORIGIN/") && value.hasSimplePath()) return value
+    if (value.isSimpleEditorUrl()) return value
     val uri = runCatching { URI(value) }.getOrNull() ?: return null
     return value.takeIf {
         (uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true)) &&
@@ -101,8 +101,9 @@ internal fun editorHttpUrl(value: String): String? {
     }
 }
 
-private fun String.hasSimplePath(): Boolean {
-    for (i in YAMIBO_ORIGIN.length + 1 until length) {
+private fun String.isSimpleEditorUrl(start: Int = 0, end: Int = length): Boolean {
+    if (end - start <= YAMIBO_ORIGIN.length || !startsWith("$YAMIBO_ORIGIN/", start)) return false
+    for (i in start + YAMIBO_ORIGIN.length + 1 until end) {
         when (this[i]) {
             in 'a'..'z', in 'A'..'Z', in '0'..'9', '/', '.', '_', '-' -> continue
             else -> return false
@@ -131,7 +132,7 @@ private class BbcodeHtml(
 
     private val out = StringBuilder(source.length + source.length / 2)
     private val stack = ArrayList<Frame>()
-    private val hasSmileys = "{:" in source
+    private var nextSmiley = source.indexOf("{:")
     private var depth = 0
     private var implicitLinks = 0
 
@@ -142,6 +143,7 @@ private class BbcodeHtml(
             out.setLength(0)
             depth = 0
             implicitLinks = 0
+            nextSmiley = source.indexOf("{:")
             scan(unmatched)
         }
         return out.toString()
@@ -155,6 +157,23 @@ private class BbcodeHtml(
             val start = token.start
             if (cursor < start) text(cursor, start)
             cursor = token.end
+            if (token.closing) {
+                val parent = if (depth > 0) stack[depth - 1] else null
+                if (parent != null && token.closes(parent.tag)) {
+                    depth--
+                    if (parent.item) out.append("</li>")
+                    parent.plainUrl?.let {
+                        implicitLinks--
+                        val url = bbcodeUrl(it.toString())
+                        if (url != null) {
+                            out.insert(parent.linkStart, "<a href=\"" + htmlEscape(url) + "\">")
+                            out.append("</a>")
+                        }
+                    }
+                    out.append(parent.close)
+                } else text(start, cursor)
+                continue
+            }
             val raw = token.rawTag()
             if (raw != null) {
                 val end = token.consumeRaw(raw)
@@ -167,23 +186,22 @@ private class BbcodeHtml(
                 continue
             }
             val tag = token.tag()
+            if (tag.length == 1 && tag != "*" && !token.hasArg && depth < MAX_NESTING) {
+                val end = token.consumeInline(tag[0])
+                if (end >= 0) {
+                    beginItem()
+                    when (tag) {
+                        "b" -> inlineText(cursor, end, "<b>", "</b>")
+                        "i" -> inlineText(cursor, end, "<i>", "</i>")
+                        "u" -> inlineText(cursor, end, "<u>", "</u>")
+                        "s" -> inlineText(cursor, end, "<s>", "</s>")
+                    }
+                    cursor = token.end
+                    continue
+                }
+            }
             val parent = if (depth > 0) stack[depth - 1] else null
             when {
-                token.closing -> {
-                    if (!token.hasArg && parent != null && parent.tag == tag) {
-                        depth--
-                        if (parent.item) out.append("</li>")
-                        parent.plainUrl?.let {
-                            implicitLinks--
-                            val url = bbcodeUrl(it.toString())
-                            if (url != null) {
-                                out.insert(parent.linkStart, "<a href=\"" + htmlEscape(url) + "\">")
-                                out.append("</a>")
-                            }
-                        }
-                        out.append(parent.close)
-                    } else text(start, cursor)
-                }
                 tag == "*" && !token.hasArg && parent?.tag == "list" -> {
                     if (parent.item) out.append("</li>")
                     out.append("<li>")
@@ -199,11 +217,22 @@ private class BbcodeHtml(
                 else -> {
                     beginItem()
                     val frame = push(tag, start)
-                    frame.close = open(frame, token.argument())
+                    frame.close = if (tag == "url" && token.hasArg && source.isSimpleEditorUrl(start + 5, cursor - 1)) {
+                        out.append("<a href=\"").append(source, start + 5, cursor - 1).append("\">")
+                        "</a>"
+                    } else {
+                        open(frame, token.argument())
+                    }
                 }
             }
         }
         if (cursor < source.length) text(cursor, source.length)
+    }
+
+    private fun inlineText(start: Int, end: Int, open: String, close: String) {
+        out.append(open)
+        if (implicitLinks == 0) out.appendText(start, end) else text(start, end)
+        out.append(close)
     }
 
     private fun push(tag: String, start: Int): Frame {
@@ -239,7 +268,7 @@ private class BbcodeHtml(
                 beginItem()
             }
         }
-        out.appendText(source, start, end)
+        out.appendText(start, end)
     }
 
     private fun open(frame: Frame, arg: String): String {
@@ -299,6 +328,10 @@ private class BbcodeHtml(
         while (from < to && source[from].isWhitespace()) from++
         while (to > from && source[to - 1].isWhitespace()) to--
         if (raw == BbRawTag.IMG) {
+            if (source.isSimpleEditorUrl(from, to)) {
+                out.append("<img src=\"").append(source, from, to).append("\">")
+                return
+            }
             val url = bbcodeUrl(source.substring(from, to))
             if (url != null) {
                 out.append("<img src=\"")
@@ -310,26 +343,26 @@ private class BbcodeHtml(
         } else {
             if (attachments.isNotEmpty()) {
                 val aid = source.attachmentId(from, to)
-                val url = if (aid > 0) attachments[aid]?.let(::editorHttpUrl) else null
-                if (url != null) {
+                val url = if (aid > 0) attachments[aid] else null
+                val simple = url != null && url.isSimpleEditorUrl()
+                if (url != null && (simple || editorHttpUrl(url) != null)) {
                     out.append("<img class=\"attachment\" data-aid=\"").append(aid).append("\" src=\"")
-                    out.appendEscapedHtml(url)
+                    if (simple) out.append(url) else out.appendEscapedHtml(url)
                     out.append("\">")
                     return
                 }
             }
             out.append("[attach]")
         }
-        out.appendText(source, from, to)
+        out.appendText(from, to)
         out.append(raw.closing)
     }
 
-    private fun StringBuilder.appendText(value: String, fromIndex: Int = 0, end: Int = value.length) {
-        var opening = fromIndex
-        if (hasSmileys) {
-            while (opening < end && value[opening] != '{') opening++
-        }
-        if (!hasSmileys || opening == end) {
+    private fun StringBuilder.appendText(fromIndex: Int, end: Int) {
+        val value = source
+        if (nextSmiley >= 0 && nextSmiley < fromIndex) nextSmiley = value.indexOf("{:", fromIndex)
+        val opening = nextSmiley
+        if (opening < 0 || opening >= end) {
             appendEscapedHtml(value, fromIndex, end, lineBreaks = true)
             return
         }

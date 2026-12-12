@@ -62,6 +62,15 @@ class CustomListThreadDisplayTest {
     }
 
     @Test
+    fun reevaluatesRelativePublicationOrderAfterMidnight() {
+        val rows = List(40) { thread(it, "今天") } + thread(100, today.toString())
+        val order = ThreadPublicationOrder.NEWEST_FIRST
+        filterAndSortCustomListThreads(rows, emptySet(), ThreadReadFilter.ALL, order, today)
+        val next = filterAndSortCustomListThreads(rows, emptySet(), ThreadReadFilter.ALL, order, today.plusDays(1))
+        assertEquals(100, next.last().threadId)
+    }
+
+    @Test
     fun preservesPublicationTiesAndUnknownRelativeLabelsAcrossSortRuns() {
         val dates = listOf("3 天前", "2 小时前", "2024-02-29", "前天", "昨天", "今天")
         val rows = List(73) { index ->

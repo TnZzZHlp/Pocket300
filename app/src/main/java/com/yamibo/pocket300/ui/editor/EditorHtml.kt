@@ -1,16 +1,5 @@
 package com.yamibo.pocket300.ui.editor
 
-private val fontPixels = intArrayOf(10, 13, 16, 18, 24, 32, 48)
-private val fontKeywords = mapOf(
-    "xx-small" to 1,
-    "x-small" to 1,
-    "small" to 2,
-    "medium" to 3,
-    "large" to 4,
-    "x-large" to 5,
-    "xx-large" to 6,
-    "xxx-large" to 7,
-)
 private val voidElements = setOf("img", "br", "hr", "input", "meta", "link", "area", "base", "col", "embed", "param", "source", "track", "wbr")
 private val nonContent = Regex(
     """<(script|style|noscript|iframe|object|svg|template)\b[^>]*>[\s\S]*?(?:</\1\s*>|$)""",
@@ -91,6 +80,7 @@ private class EditorHtml(private val html: String) {
     private val out = StringBuilder(html.length)
     private val stack = arrayOfNulls<String>(MAX_NESTING + 1)
     private val attributes = EditorAttributes()
+    private val simpleText = '&' !in html && '\u00a0' !in html && '\u200b' !in html
     private var cursor = 0
     private var closing = MAX_NESTING + 1
     private var hasContent = false
@@ -203,6 +193,10 @@ private class EditorHtml(private val html: String) {
 
     private fun text(start: Int, end: Int, plain: Boolean) {
         if (start == end) return
+        if (simpleText && hasContent) {
+            out.append(html, start, end)
+            return
+        }
         var from = start
         for (i in start until end) {
             val ch = html[i]
@@ -241,7 +235,17 @@ private class EditorHtml(private val html: String) {
     private fun format(open: String, close: String, depth: Int, inList: Boolean) {
         val start = out.length
         out.append(open)
-        children(depth, inList, plain = false)
+        val next = html.indexOf('<', cursor)
+        val tag = stack[depth]!!
+        val end = next + 2 + tag.length
+        if (next >= 0 && end < html.length && html[next + 1] == '/' &&
+            html[end] == '>' && html.asciiMatches(next + 2, tag)
+        ) {
+            text(cursor, next, plain = false)
+            cursor = end + 1
+        } else {
+            children(depth, inList, plain = false)
+        }
         if (out.length == start + open.length) out.setLength(start) else out.append(close)
     }
 
@@ -261,13 +265,8 @@ private class EditorHtml(private val html: String) {
         val underline = tag == "u" || decoration?.contains("underline") == true || decorationLine?.contains("underline") == true
         val strike = tag == "s" || tag == "strike" || tag == "del" ||
             decoration?.contains("line-through") == true || decorationLine?.contains("line-through") == true
-        val color = normalizedColor(css?.color ?: attrs?.color)
-        val size = discuzSize(attrs?.size) ?: css?.size?.let { cssSize ->
-            fontKeywords[cssSize] ?: cssSize.takeIf { it.endsWith("px") }
-                ?.removeSuffix("px")?.toIntOrNull()?.let { px ->
-                    fontPixels.indices.minBy { kotlin.math.abs(fontPixels[it] - px) } + 1
-                }
-        }
+        val color = if (css?.color != null) css.normalizedColor else normalizedColor(attrs?.color)
+        val size = discuzSize(attrs?.size) ?: css?.fontSize
         val list = tag == "ul" || tag == "ol"
         val block = align == null && (tag == "p" || tag == "div" || tag == "center")
         val item = tag == "li"

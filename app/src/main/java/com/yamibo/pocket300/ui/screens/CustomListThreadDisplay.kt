@@ -1,6 +1,8 @@
 package com.yamibo.pocket300.ui.screens
 
 import com.yamibo.pocket300.data.CustomListThread
+import com.yamibo.pocket300.data.ItemRank
+import com.yamibo.pocket300.data.RankGroup
 import com.yamibo.pocket300.ui.components.LocalSearchMatcher
 import java.time.LocalDate
 import java.time.Year
@@ -26,13 +28,12 @@ internal fun buildCustomListThreadsDisplaySnapshot(
 ): CustomListThreadsDisplaySnapshot {
     val matcher = LocalSearchMatcher(query)
     val filtered = ArrayList<CustomListThread>(threads.size)
+    val selectAll = readFilter == ThreadReadFilter.ALL
+    val selectRead = readFilter == ThreadReadFilter.READ
     val counts = customListFilterCounts(threads, readThreadIds) { thread, read ->
-        val include = when (readFilter) {
-            ThreadReadFilter.ALL -> true
-            ThreadReadFilter.READ -> read
-            ThreadReadFilter.UNREAD -> !read
+        if ((selectAll || selectRead == read) && matcher.matches(thread.subject, thread.authorName, thread.forumName)) {
+            filtered.add(thread)
         }
-        if (include && matcher.matches(thread.subject, thread.authorName, thread.forumName)) filtered.add(thread)
     }
     return CustomListThreadsDisplaySnapshot(
         threads = threads,
@@ -90,13 +91,23 @@ private fun sortByPublication(
     if (filtered.size < 2) return filtered
 
     val todayEpochDay = today.toEpochDay()
-    val days = LongArray(filtered.size) { publicationEpochDay(filtered[it].createdAtText, today, todayEpochDay) }
     val ascending = publicationOrder == ThreadPublicationOrder.OLDEST_FIRST
-    return filtered.sortedByIndex { left, right ->
+    filtered.byExistingRank(todayEpochDay, reverse = !ascending) { it.publicationRank }?.let { return it }
+    val days = LongArray(filtered.size) { publicationEpochDay(filtered[it].createdAtText, today, todayEpochDay) }
+    var hasTies = false
+    val sorted = filtered.sortedByIndex { left, right ->
         val byDay = days[left].compareTo(days[right])
         val order = if (byDay != 0) byDay else filtered[left].threadId.compareTo(filtered[right].threadId)
+        if (order == 0) hasTies = true
         if (ascending) order < 0 else order > 0
     }
+    if (!hasTies && sorted.size >= MIN_RANKED_SIZE) {
+        val group = RankGroup(sorted.size, todayEpochDay)
+        for (index in sorted.indices) {
+            sorted[index].publicationRank = ItemRank(group, if (ascending) index else sorted.lastIndex - index)
+        }
+    }
+    return sorted
 }
 
 private val unknownPublicationEpochDay = LocalDate.MIN.toEpochDay()
@@ -109,10 +120,12 @@ private val datePatternMatchesNextLine = dateWhitespacePattern.matches("\u0085")
 private fun publicationEpochDay(text: String, today: LocalDate, todayEpochDay: Long): Long {
     var cursor = 0
     while (cursor < text.length && text[cursor].isWhitespace()) cursor++
-    when {
-        text.startsWith("今天", cursor) -> return todayEpochDay
-        text.startsWith("昨天", cursor) -> return today.relativeEpochDay(todayEpochDay, 1)
-        text.startsWith("前天", cursor) -> return today.relativeEpochDay(todayEpochDay, 2)
+    if (cursor + 1 < text.length && text[cursor + 1] == '天') {
+        when (text[cursor]) {
+            '今' -> return todayEpochDay
+            '昨' -> return today.relativeEpochDay(todayEpochDay, 1)
+            '前' -> return today.relativeEpochDay(todayEpochDay, 2)
+        }
     }
 
     if (text.lastOrNull() == '前') {

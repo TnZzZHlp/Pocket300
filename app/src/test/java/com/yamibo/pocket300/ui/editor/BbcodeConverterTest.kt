@@ -86,6 +86,13 @@ class BbcodeConverterTest {
     }
 
     @Test
+    fun keepsEscapingAndImplicitLinksInsideInlineFormatting() {
+        val code = "[url][B]https://bbs.yamibo.com/path?a=1&b=2[/b][/url]"
+        val url = "https://bbs.yamibo.com/path?a=1&amp;b=2"
+        assertEquals("<a href=\"$url\"><b>$url</b></a>", BbcodeConverter.bbcodeToHtml(code))
+    }
+
+    @Test
     fun preservesLiteralUnclosedListAroundMatchedFormatting() {
         val code = "[LIST=1][*][b]one[/b][*]two"
         assertEquals("[LIST=1][*]<b>one</b>[*]two", BbcodeConverter.bbcodeToHtml(code))

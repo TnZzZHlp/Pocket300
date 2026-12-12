@@ -9,7 +9,9 @@ data class YamiboForum(
     val threadCount: Int,
     val todayPostCount: Int,
     val description: String,
-)
+) {
+    internal val topic = forumTopic(name)
+}
 
 data class YamiboForumCategory(val id: Int, val name: String, val forums: List<YamiboForum>)
 data class YamiboForumIndex(val categories: List<YamiboForumCategory>)
