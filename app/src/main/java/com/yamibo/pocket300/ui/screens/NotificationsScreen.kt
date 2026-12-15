@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,10 +50,10 @@ import com.yamibo.pocket300.api.YamiboNotification
 import com.yamibo.pocket300.api.YamiboNotificationCategory
 import com.yamibo.pocket300.api.YamiboNotificationTarget
 import com.yamibo.pocket300.api.YamiboPostAuthor
-import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.ScreenScaffold
+import com.yamibo.pocket300.ui.ScrollableEmptyState
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.components.AutoLoadNextPage
 import com.yamibo.pocket300.ui.components.ListFooter
@@ -60,7 +62,6 @@ import com.yamibo.pocket300.ui.load
 import com.yamibo.pocket300.ui.theme.PocketSpacing
 import com.yamibo.pocket300.ui.theme.pocketCardBorder
 import com.yamibo.pocket300.ui.theme.pocketCardColors
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -69,6 +70,7 @@ private data class NotificationsContent(
     val page: Int,
     val hasNextPage: Boolean,
     val isLoadingMore: Boolean = false,
+    val loadMoreError: String? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,6 +86,7 @@ internal fun NotificationsScreen(
     var isRefreshing by remember { mutableStateOf(false) }
     var loadMoreJob by remember { mutableStateOf<Job?>(null) }
     var requestGeneration by remember { mutableLongStateOf(0L) }
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -92,6 +95,9 @@ internal fun NotificationsScreen(
         val generation = ++requestGeneration
         val currentReady = state as? LoadState.Ready
         if (currentReady != null) {
+            if (currentReady.value.isLoadingMore) {
+                state = LoadState.Ready(currentReady.value.copy(isLoadingMore = false))
+            }
             isRefreshing = true
         } else {
             state = LoadState.Loading
@@ -105,7 +111,7 @@ internal fun NotificationsScreen(
             is LoadState.Ready -> {
                 state = LoadState.Ready(
                     NotificationsContent(
-                        items = result.value.items,
+                        items = result.value.items.distinctBy { it.id },
                         page = result.value.page,
                         hasNextPage = result.value.hasNextPage,
                     ),
@@ -114,6 +120,8 @@ internal fun NotificationsScreen(
             is LoadState.Failed -> {
                 if (currentReady == null) {
                     state = result
+                } else {
+                    Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
                 }
             }
             LoadState.Loading -> Unit
@@ -122,39 +130,51 @@ internal fun NotificationsScreen(
 
     fun loadMore() {
         val current = (state as? LoadState.Ready)?.value ?: return
-        if (!current.hasNextPage || current.isLoadingMore) return
+        if (isRefreshing || !current.hasNextPage || current.isLoadingMore) return
         val nextPage = current.page + 1
         val expectedCategory = category
         val generation = requestGeneration
-        state = LoadState.Ready(current.copy(isLoadingMore = true))
+        state = LoadState.Ready(current.copy(isLoadingMore = true, loadMoreError = null))
         loadMoreJob?.cancel()
         loadMoreJob = scope.launch {
-            try {
-                val pageResult = api.notifications.getNotifications(
-                    page = nextPage,
-                    category = expectedCategory,
-                )
-                if (generation != requestGeneration || category != expectedCategory) return@launch
-                val latest = (state as? LoadState.Ready)?.value ?: return@launch
-                val existingIds = latest.items.mapTo(mutableSetOf()) { it.id }
-                val appended = pageResult.items.filter { it.id !in existingIds }
-                state = LoadState.Ready(
-                    NotificationsContent(
-                        items = latest.items + appended,
-                        page = pageResult.page,
-                        hasNextPage = pageResult.hasNextPage,
-                        isLoadingMore = false,
-                    ),
-                )
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                if (generation == requestGeneration && category == expectedCategory) {
-                    val latest = (state as? LoadState.Ready)?.value
-                    if (latest != null) {
-                        state = LoadState.Ready(latest.copy(isLoadingMore = false))
+            when (
+                val fetched = load {
+                    api.notifications.getNotifications(
+                        page = nextPage,
+                        category = expectedCategory,
+                    )
+                }
+            ) {
+                is LoadState.Ready -> {
+                    if (generation != requestGeneration || category != expectedCategory) return@launch
+                    val latest = (state as? LoadState.Ready)?.value ?: return@launch
+                    val pageResult = fetched.value
+                    val existingIds = latest.items.mapTo(mutableSetOf()) { it.id }
+                    val appended = pageResult.items.filter { existingIds.add(it.id) }
+                    state = LoadState.Ready(
+                        NotificationsContent(
+                            items = latest.items + appended,
+                            page = pageResult.page,
+                            hasNextPage = pageResult.hasNextPage,
+                            isLoadingMore = false,
+                            loadMoreError = null,
+                        ),
+                    )
+                }
+                is LoadState.Failed -> {
+                    if (generation == requestGeneration && category == expectedCategory) {
+                        val latest = (state as? LoadState.Ready)?.value
+                        if (latest != null) {
+                            state = LoadState.Ready(
+                                latest.copy(
+                                    isLoadingMore = false,
+                                    loadMoreError = fetched.message,
+                                ),
+                            )
+                        }
                     }
                 }
+                LoadState.Loading -> Unit
             }
         }
     }
@@ -164,6 +184,7 @@ internal fun NotificationsScreen(
         onBack = onBack,
         onRefresh = { reload++ },
         isRefreshing = isRefreshing,
+        onTopBarDoubleClick = { scope.launch { listState.animateScrollToItem(0) } },
     ) { padding ->
         Column(
             modifier = Modifier
@@ -180,6 +201,7 @@ internal fun NotificationsScreen(
                         selected = category == entry,
                         onClick = {
                             if (category != entry) {
+                                listState.requestScrollToItem(0)
                                 category = entry
                                 state = LoadState.Loading
                             }
@@ -194,16 +216,17 @@ internal fun NotificationsScreen(
                     state = state,
                     padding = PaddingValues(0.dp),
                     onRetry = { reload++ },
+                    failureMessage = (state as? LoadState.Failed)?.message.orEmpty(),
                 ) { content ->
                     if (content.items.isEmpty() && !content.hasNextPage) {
-                        EmptyState(
+                        ScrollableEmptyState(
                             title = stringResource(R.string.notifications_empty_title),
                             message = stringResource(R.string.notifications_empty_message),
                         )
                     } else {
                         AutoLoadNextPage(
                             listState = listState,
-                            hasNextPage = content.hasNextPage && !content.isLoadingMore,
+                            hasNextPage = content.hasNextPage && !content.isLoadingMore && !isRefreshing && content.loadMoreError == null,
                             onLoadMore = ::loadMore,
                         )
                         Box(
@@ -213,8 +236,8 @@ internal fun NotificationsScreen(
                             LazyColumn(
                                 state = listState,
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .widthIn(max = 720.dp),
+                                    .widthIn(max = 720.dp)
+                                    .fillMaxSize(),
                                 contentPadding = PaddingValues(
                                     horizontal = PocketSpacing.screen,
                                     vertical = 8.dp,
@@ -237,6 +260,7 @@ internal fun NotificationsScreen(
                                         hasNextPage = content.hasNextPage,
                                         isLoadingMore = content.isLoadingMore,
                                         onLoadMore = ::loadMore,
+                                        errorMessage = content.loadMoreError,
                                     )
                                 }
                             }
