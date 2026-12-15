@@ -30,10 +30,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.YamiboPostRating
-import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.ScreenScaffold
+import com.yamibo.pocket300.ui.ScrollableEmptyState
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.load
 import com.yamibo.pocket300.ui.theme.PocketSpacing
@@ -68,9 +68,14 @@ internal fun RatingsScreen(threadId: Int, postId: Int, onBack: () -> Unit) {
         isRefreshing = refreshing,
         onTopBarDoubleClick = { coroutineScope.launch { listState.animateScrollToItem(0) } },
     ) { padding ->
-        LoadContent(state, padding, onRetry = { state = LoadState.Loading; reload++ }) { ratings ->
+        LoadContent(
+            state = state,
+            padding = padding,
+            onRetry = { state = LoadState.Loading; reload++ },
+            failureMessage = (state as? LoadState.Failed)?.message.orEmpty(),
+        ) { ratings ->
             if (ratings.isEmpty()) {
-                EmptyState(
+                ScrollableEmptyState(
                     title = stringResource(R.string.rating_details_title),
                     message = stringResource(R.string.rating_empty),
                 )

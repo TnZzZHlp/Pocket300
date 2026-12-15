@@ -67,6 +67,7 @@ import com.yamibo.pocket300.api.yamiboAvatarUrl
 import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.ScreenScaffold
+import com.yamibo.pocket300.ui.ScrollableEmptyState
 import com.yamibo.pocket300.ui.ThreadExternalLinkMenuButton
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.components.AutoLoadNextPage
@@ -912,30 +913,22 @@ internal fun UserThreadsScreen(
                 CircularProgressIndicator()
             }
 
-            is LoadState.Failed -> Box(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentAlignment = Alignment.Center,
-            ) {
-                EmptyState(
-                    title = stringResource(R.string.user_profile_threads_unavailable),
-                    message = current.message,
-                    onRetry = {
-                        state = LoadState.Loading
-                        reload++
-                    },
-                )
-            }
+            is LoadState.Failed -> ScrollableEmptyState(
+                title = stringResource(R.string.user_profile_threads_unavailable),
+                message = current.message,
+                modifier = Modifier.padding(padding),
+                onRetry = {
+                    state = LoadState.Loading
+                    reload++
+                },
+            )
 
             is LoadState.Ready -> if (current.value.threads.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(padding),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    EmptyState(
-                        title = stringResource(R.string.my_threads_empty),
-                        message = "",
-                    )
-                }
+                ScrollableEmptyState(
+                    title = stringResource(R.string.my_threads_empty),
+                    message = "",
+                    modifier = Modifier.padding(padding),
+                )
             } else {
                 LazyColumn(
                     state = listState,

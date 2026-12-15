@@ -43,8 +43,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.YamiboFavoriteThread
-import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LoadContent
+import com.yamibo.pocket300.ui.ScrollableEmptyState
 import com.yamibo.pocket300.ui.tabContentPadding
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.LocalReadingHistory
@@ -149,6 +149,7 @@ internal fun FavoritesScreen(
                     state,
                     PaddingValues(0.dp),
                     onRetry = { state = LoadState.Loading; reload++ },
+                    failureMessage = (state as? LoadState.Failed)?.message.orEmpty(),
                     loading = { ThreadListLoadingSkeleton() },
                 ) { favorites ->
                     val filteredFavorites = remember(favorites, searchQuery) {
@@ -161,13 +162,13 @@ internal fun FavoritesScreen(
                     }
                     when {
                         favorites.isEmpty() -> {
-                            EmptyState(
+                            ScrollableEmptyState(
                                 stringResource(R.string.favorites_empty_title),
                                 message = stringResource(R.string.favorites_empty_message),
                             )
                         }
                         filteredFavorites.isEmpty() -> {
-                            EmptyState(
+                            ScrollableEmptyState(
                                 stringResource(R.string.favorites_search_empty_title),
                                 stringResource(R.string.favorites_search_empty_message, searchQuery.trim()),
                             )

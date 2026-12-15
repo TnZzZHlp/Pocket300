@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -7,10 +8,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -47,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -57,10 +59,10 @@ import com.yamibo.pocket300.api.SendPrivateMessageInput
 import com.yamibo.pocket300.api.YamiboPmConversation
 import com.yamibo.pocket300.api.YamiboPmMessage
 import com.yamibo.pocket300.api.YamiboPostAuthor
-import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.ScreenScaffold
+import com.yamibo.pocket300.ui.ScrollableEmptyState
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.components.AutoLoadNextPage
 import com.yamibo.pocket300.ui.components.ListFooter
@@ -78,6 +80,7 @@ private data class PmListContent(
     val page: Int,
     val hasNextPage: Boolean,
     val isLoadingMore: Boolean = false,
+    val loadMoreError: String? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,6 +94,7 @@ internal fun PrivateMessagesScreen(
     var isRefreshing by remember { mutableStateOf(false) }
     var loadMoreJob by remember { mutableStateOf<Job?>(null) }
     var requestGeneration by remember { mutableLongStateOf(0L) }
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -113,14 +117,18 @@ internal fun PrivateMessagesScreen(
             is LoadState.Ready -> {
                 state = LoadState.Ready(
                     PmListContent(
-                        conversations = result.value.conversations,
+                        conversations = result.value.conversations.distinctBy { it.peerUid },
                         page = result.value.page,
                         hasNextPage = result.value.hasNextPage,
                     ),
                 )
             }
             is LoadState.Failed -> {
-                if (currentReady == null) state = result
+                if (currentReady == null) {
+                    state = result
+                } else {
+                    Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                }
             }
             LoadState.Loading -> Unit
         }
@@ -128,35 +136,43 @@ internal fun PrivateMessagesScreen(
 
     fun loadMore() {
         val current = (state as? LoadState.Ready)?.value ?: return
-        if (!current.hasNextPage || current.isLoadingMore) return
+        if (isRefreshing || !current.hasNextPage || current.isLoadingMore) return
         val nextPage = current.page + 1
         val generation = requestGeneration
-        state = LoadState.Ready(current.copy(isLoadingMore = true))
+        state = LoadState.Ready(current.copy(isLoadingMore = true, loadMoreError = null))
         loadMoreJob?.cancel()
         loadMoreJob = scope.launch {
-            try {
-                val pageResult = api.privateMessages.getConversations(page = nextPage)
-                if (generation != requestGeneration) return@launch
-                val latest = (state as? LoadState.Ready)?.value ?: return@launch
-                val existingPeers = latest.conversations.mapTo(mutableSetOf()) { it.peerUid }
-                val appended = pageResult.conversations.filter { it.peerUid !in existingPeers }
-                state = LoadState.Ready(
-                    PmListContent(
-                        conversations = latest.conversations + appended,
-                        page = pageResult.page,
-                        hasNextPage = pageResult.hasNextPage,
-                        isLoadingMore = false,
-                    ),
-                )
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                if (generation == requestGeneration) {
-                    val latest = (state as? LoadState.Ready)?.value
-                    if (latest != null) {
-                        state = LoadState.Ready(latest.copy(isLoadingMore = false))
+            when (val fetched = load { api.privateMessages.getConversations(page = nextPage) }) {
+                is LoadState.Ready -> {
+                    if (generation != requestGeneration) return@launch
+                    val latest = (state as? LoadState.Ready)?.value ?: return@launch
+                    val pageResult = fetched.value
+                    val existingPeers = latest.conversations.mapTo(mutableSetOf()) { it.peerUid }
+                    val appended = pageResult.conversations.filter { existingPeers.add(it.peerUid) }
+                    state = LoadState.Ready(
+                        PmListContent(
+                            conversations = latest.conversations + appended,
+                            page = pageResult.page,
+                            hasNextPage = pageResult.hasNextPage,
+                            isLoadingMore = false,
+                            loadMoreError = null,
+                        ),
+                    )
+                }
+                is LoadState.Failed -> {
+                    if (generation == requestGeneration) {
+                        val latest = (state as? LoadState.Ready)?.value
+                        if (latest != null) {
+                            state = LoadState.Ready(
+                                latest.copy(
+                                    isLoadingMore = false,
+                                    loadMoreError = fetched.message,
+                                ),
+                            )
+                        }
                     }
                 }
+                LoadState.Loading -> Unit
             }
         }
     }
@@ -166,34 +182,34 @@ internal fun PrivateMessagesScreen(
         onBack = onBack,
         onRefresh = { reload++ },
         isRefreshing = isRefreshing,
+        onTopBarDoubleClick = { scope.launch { listState.animateScrollToItem(0) } },
     ) { padding ->
         LoadContent(
             state = state,
             padding = padding,
             onRetry = { reload++ },
+            failureMessage = (state as? LoadState.Failed)?.message.orEmpty(),
         ) { content ->
             if (content.conversations.isEmpty() && !content.hasNextPage) {
-                EmptyState(
+                ScrollableEmptyState(
                     title = stringResource(R.string.pm_empty_title),
                     message = stringResource(R.string.pm_empty_message),
                 )
             } else {
                 AutoLoadNextPage(
                     listState = listState,
-                    hasNextPage = content.hasNextPage && !content.isLoadingMore,
+                    hasNextPage = content.hasNextPage && !content.isLoadingMore && !isRefreshing && content.loadMoreError == null,
                     onLoadMore = ::loadMore,
                 )
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding),
+                    modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
-                            .fillMaxSize()
-                            .widthIn(max = 720.dp),
+                            .widthIn(max = 720.dp)
+                            .fillMaxSize(),
                         contentPadding = PaddingValues(
                             horizontal = PocketSpacing.screen,
                             vertical = 10.dp,
@@ -211,6 +227,7 @@ internal fun PrivateMessagesScreen(
                                 hasNextPage = content.hasNextPage,
                                 isLoadingMore = content.isLoadingMore,
                                 onLoadMore = ::loadMore,
+                                errorMessage = content.loadMoreError,
                             )
                         }
                     }
@@ -300,6 +317,7 @@ private data class PmChatContent(
     val loadedPage: Int,
     val hasOlderMessages: Boolean,
     val isLoadingOlder: Boolean = false,
+    val loadOlderError: String? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -342,14 +360,18 @@ internal fun PrivateMessageChatScreen(
             is LoadState.Ready -> {
                 state = LoadState.Ready(
                     PmChatContent(
-                        messages = result.value.messages,
+                        messages = result.value.messages.distinctBy { it.pmid },
                         loadedPage = result.value.page,
                         hasOlderMessages = result.value.hasOlderMessages,
                     ),
                 )
             }
             is LoadState.Failed -> {
-                if (currentReady == null) state = result
+                if (currentReady == null) {
+                    state = result
+                } else {
+                    scope.launch { snackbarHostState.showSnackbar(result.message) }
+                }
             }
             LoadState.Loading -> Unit
         }
@@ -357,35 +379,43 @@ internal fun PrivateMessageChatScreen(
 
     fun loadOlder() {
         val current = (state as? LoadState.Ready)?.value ?: return
-        if (!current.hasOlderMessages || current.isLoadingOlder || current.loadedPage <= 1) return
+        if (isRefreshing || !current.hasOlderMessages || current.isLoadingOlder || current.loadedPage <= 1) return
         val olderPage = current.loadedPage - 1
         val generation = requestGeneration
-        state = LoadState.Ready(current.copy(isLoadingOlder = true))
+        state = LoadState.Ready(current.copy(isLoadingOlder = true, loadOlderError = null))
         loadOlderJob?.cancel()
         loadOlderJob = scope.launch {
-            try {
-                val older = api.privateMessages.getMessages(peerUid = peerUid, page = olderPage)
-                if (generation != requestGeneration) return@launch
-                val latest = (state as? LoadState.Ready)?.value ?: return@launch
-                val existingIds = latest.messages.mapTo(mutableSetOf()) { it.pmid }
-                val prepended = older.messages.filter { it.pmid !in existingIds }
-                state = LoadState.Ready(
-                    PmChatContent(
-                        messages = prepended + latest.messages,
-                        loadedPage = older.page,
-                        hasOlderMessages = older.hasOlderMessages,
-                        isLoadingOlder = false,
-                    ),
-                )
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                if (generation == requestGeneration) {
-                    val latest = (state as? LoadState.Ready)?.value
-                    if (latest != null) {
-                        state = LoadState.Ready(latest.copy(isLoadingOlder = false))
+            when (val fetched = load { api.privateMessages.getMessages(peerUid = peerUid, page = olderPage) }) {
+                is LoadState.Ready -> {
+                    if (generation != requestGeneration) return@launch
+                    val latest = (state as? LoadState.Ready)?.value ?: return@launch
+                    val older = fetched.value
+                    val existingIds = latest.messages.mapTo(mutableSetOf()) { it.pmid }
+                    val prepended = older.messages.filter { existingIds.add(it.pmid) }
+                    state = LoadState.Ready(
+                        PmChatContent(
+                            messages = prepended + latest.messages,
+                            loadedPage = older.page,
+                            hasOlderMessages = older.hasOlderMessages,
+                            isLoadingOlder = false,
+                            loadOlderError = null,
+                        ),
+                    )
+                }
+                is LoadState.Failed -> {
+                    if (generation == requestGeneration) {
+                        val latest = (state as? LoadState.Ready)?.value
+                        if (latest != null) {
+                            state = LoadState.Ready(
+                                latest.copy(
+                                    isLoadingOlder = false,
+                                    loadOlderError = fetched.message,
+                                ),
+                            )
+                        }
                     }
                 }
+                LoadState.Loading -> Unit
             }
         }
     }
@@ -428,6 +458,7 @@ internal fun PrivateMessageChatScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .consumeWindowInsets(padding)
                 .imePadding(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -436,9 +467,10 @@ internal fun PrivateMessageChatScreen(
                         state = state,
                         padding = PaddingValues(0.dp),
                         onRetry = { reload++ },
+                        failureMessage = (state as? LoadState.Failed)?.message.orEmpty(),
                     ) { content ->
                         if (content.messages.isEmpty()) {
-                            EmptyState(
+                            ScrollableEmptyState(
                                 title = displayTitle,
                                 message = stringResource(R.string.pm_chat_empty),
                             )
@@ -450,8 +482,8 @@ internal fun PrivateMessageChatScreen(
                                 LazyColumn(
                                     state = listState,
                                     modifier = Modifier
-                                        .fillMaxSize()
-                                        .widthIn(max = 720.dp),
+                                        .widthIn(max = 720.dp)
+                                        .fillMaxSize(),
                                     contentPadding = PaddingValues(
                                         horizontal = PocketSpacing.screen,
                                         vertical = 12.dp,
@@ -460,18 +492,38 @@ internal fun PrivateMessageChatScreen(
                                 ) {
                                     if (content.hasOlderMessages) {
                                         item(key = "load-older") {
-                                            Box(
+                                            Column(
                                                 modifier = Modifier.fillMaxWidth(),
-                                                contentAlignment = Alignment.Center,
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
                                             ) {
-                                                if (content.isLoadingOlder) {
-                                                    CircularProgressIndicator(
-                                                        modifier = Modifier.size(20.dp),
-                                                        strokeWidth = 2.dp,
-                                                    )
-                                                } else {
-                                                    TextButton(onClick = ::loadOlder) {
-                                                        Text(stringResource(R.string.pm_chat_load_older))
+                                                when {
+                                                    content.isLoadingOlder -> {
+                                                        CircularProgressIndicator(
+                                                            modifier = Modifier.size(20.dp),
+                                                            strokeWidth = 2.dp,
+                                                        )
+                                                    }
+                                                    !content.loadOlderError.isNullOrBlank() -> {
+                                                        Text(
+                                                            text = content.loadOlderError,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.error,
+                                                        )
+                                                        TextButton(
+                                                            onClick = ::loadOlder,
+                                                            enabled = !isRefreshing,
+                                                        ) {
+                                                            Text(stringResource(R.string.action_retry))
+                                                        }
+                                                    }
+                                                    else -> {
+                                                        TextButton(
+                                                            onClick = ::loadOlder,
+                                                            enabled = !isRefreshing,
+                                                        ) {
+                                                            Text(stringResource(R.string.pm_chat_load_older))
+                                                        }
                                                     }
                                                 }
                                             }
@@ -494,7 +546,6 @@ internal fun PrivateMessageChatScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

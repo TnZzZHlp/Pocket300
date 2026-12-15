@@ -1,13 +1,14 @@
 package com.yamibo.pocket300.ui.screens
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -27,9 +28,11 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -37,17 +40,25 @@ import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.GetUserRepliesInput
 import com.yamibo.pocket300.api.YamiboUserReply
 import com.yamibo.pocket300.api.userReplyDedupKey
-import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.LoadState
+import com.yamibo.pocket300.ui.LocalDownloadedThreadIds
+import com.yamibo.pocket300.ui.LocalReadingHistory
 import com.yamibo.pocket300.ui.ScreenScaffold
+import com.yamibo.pocket300.ui.ScrollableEmptyState
 import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.components.AutoLoadNextPage
+import com.yamibo.pocket300.ui.components.LastReadPosition
 import com.yamibo.pocket300.ui.components.ListFooter
+import com.yamibo.pocket300.ui.components.ThreadCardMetadata
 import com.yamibo.pocket300.ui.components.ThreadCardSurface
+import com.yamibo.pocket300.ui.components.ThreadCardTitle
+import com.yamibo.pocket300.ui.components.ThreadDownloadedIndicator
+import com.yamibo.pocket300.ui.components.ThreadListLoadingSkeleton
+import com.yamibo.pocket300.ui.lastReadFloor
 import com.yamibo.pocket300.ui.load
-import com.yamibo.pocket300.ui.theme.PocketSpacing
-import kotlinx.coroutines.CancellationException
+import com.yamibo.pocket300.ui.shouldShowDownloadedIndicator
+import com.yamibo.pocket300.ui.theme.ThreadFeedTitleStyle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -56,6 +67,7 @@ private data class MyRepliesContent(
     val page: Int,
     val hasNextPage: Boolean,
     val isLoadingMore: Boolean = false,
+    val loadMoreError: String? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
@@ -72,6 +84,8 @@ internal fun MyRepliesScreen(
     var isRefreshing by remember { mutableStateOf(false) }
     var loadMoreJob by remember { mutableStateOf<Job?>(null) }
     var requestGeneration by remember { mutableLongStateOf(0L) }
+    var activeTransitionReplyKey by rememberSaveable(uid) { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -96,7 +110,7 @@ internal fun MyRepliesScreen(
             is LoadState.Ready -> {
                 state = LoadState.Ready(
                     MyRepliesContent(
-                        replies = result.value.replies,
+                        replies = result.value.replies.distinctBy(::userReplyDedupKey),
                         page = result.value.pagination.page,
                         hasNextPage = result.value.pagination.hasNextPage,
                     ),
@@ -105,6 +119,8 @@ internal fun MyRepliesScreen(
             is LoadState.Failed -> {
                 if (currentReady == null) {
                     state = result
+                } else {
+                    Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
                 }
             }
             LoadState.Loading -> Unit
@@ -113,37 +129,49 @@ internal fun MyRepliesScreen(
 
     fun loadMore() {
         val current = (state as? LoadState.Ready)?.value ?: return
-        if (!current.hasNextPage || current.isLoadingMore) return
+        if (isRefreshing || !current.hasNextPage || current.isLoadingMore) return
         val nextPage = current.page + 1
         val generation = requestGeneration
-        state = LoadState.Ready(current.copy(isLoadingMore = true))
+        state = LoadState.Ready(current.copy(isLoadingMore = true, loadMoreError = null))
         loadMoreJob?.cancel()
         loadMoreJob = scope.launch {
-            try {
-                val pageResult = api.threads.getUserReplies(
-                    GetUserRepliesInput(uid = uid, page = nextPage),
-                )
-                if (generation != requestGeneration) return@launch
-                val latest = (state as? LoadState.Ready)?.value ?: return@launch
-                val existingKeys = latest.replies.mapTo(mutableSetOf(), ::userReplyDedupKey)
-                val appended = pageResult.replies.filter { userReplyDedupKey(it) !in existingKeys }
-                state = LoadState.Ready(
-                    MyRepliesContent(
-                        replies = latest.replies + appended,
-                        page = pageResult.pagination.page,
-                        hasNextPage = pageResult.pagination.hasNextPage,
-                        isLoadingMore = false,
-                    ),
-                )
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                if (generation == requestGeneration) {
-                    val latest = (state as? LoadState.Ready)?.value
-                    if (latest != null) {
-                        state = LoadState.Ready(latest.copy(isLoadingMore = false))
+            when (
+                val fetched = load {
+                    api.threads.getUserReplies(
+                        GetUserRepliesInput(uid = uid, page = nextPage),
+                    )
+                }
+            ) {
+                is LoadState.Ready -> {
+                    if (generation != requestGeneration) return@launch
+                    val latest = (state as? LoadState.Ready)?.value ?: return@launch
+                    val pageResult = fetched.value
+                    val existingKeys = latest.replies.mapTo(mutableSetOf(), ::userReplyDedupKey)
+                    val appended = pageResult.replies.filter { existingKeys.add(userReplyDedupKey(it)) }
+                    state = LoadState.Ready(
+                        MyRepliesContent(
+                            replies = latest.replies + appended,
+                            page = pageResult.pagination.page,
+                            hasNextPage = pageResult.pagination.hasNextPage,
+                            isLoadingMore = false,
+                            loadMoreError = null,
+                        ),
+                    )
+                }
+                is LoadState.Failed -> {
+                    if (generation == requestGeneration) {
+                        val latest = (state as? LoadState.Ready)?.value
+                        if (latest != null) {
+                            state = LoadState.Ready(
+                                latest.copy(
+                                    isLoadingMore = false,
+                                    loadMoreError = fetched.message,
+                                ),
+                            )
+                        }
                     }
                 }
+                LoadState.Loading -> Unit
             }
         }
     }
@@ -153,58 +181,58 @@ internal fun MyRepliesScreen(
         onBack = onBack,
         onRefresh = { reload++ },
         isRefreshing = isRefreshing,
+        onTopBarDoubleClick = { scope.launch { listState.animateScrollToItem(0) } },
     ) { padding ->
         LoadContent(
             state = state,
             padding = padding,
             onRetry = { reload++ },
+            failureMessage = (state as? LoadState.Failed)?.message.orEmpty(),
+            loading = { ThreadListLoadingSkeleton() },
         ) { content ->
             if (content.replies.isEmpty() && !content.hasNextPage) {
-                EmptyState(
+                ScrollableEmptyState(
                     title = stringResource(R.string.profile_my_replies),
                     message = stringResource(R.string.my_replies_empty),
                 )
             } else {
+                val sharedTransitionKeys = remember(content.replies, activeTransitionReplyKey) {
+                    sharedTransitionReplyAnchorKeys(content.replies, activeTransitionReplyKey)
+                }
                 AutoLoadNextPage(
                     listState = listState,
-                    hasNextPage = content.hasNextPage && !content.isLoadingMore,
+                    hasNextPage = content.hasNextPage && !content.isLoadingMore && !isRefreshing && content.loadMoreError == null,
                     onLoadMore = ::loadMore,
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding),
-                    contentAlignment = Alignment.TopCenter,
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .widthIn(max = 720.dp),
-                        contentPadding = PaddingValues(
-                            horizontal = PocketSpacing.screen,
-                            vertical = 10.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(
-                            items = content.replies,
-                            key = ::userReplyDedupKey,
-                        ) { reply ->
-                            MyReplyCard(
-                                reply = reply,
-                                sharedTransitionScope = sharedTransitionScope,
-                                animatedVisibilityScope = animatedVisibilityScope,
-                                onClick = { onReply(reply) },
-                            )
-                        }
-                        item(key = "footer") {
-                            ListFooter(
-                                hasNextPage = content.hasNextPage,
-                                isLoadingMore = content.isLoadingMore,
-                                onLoadMore = ::loadMore,
-                            )
-                        }
+                    items(
+                        items = content.replies,
+                        key = ::userReplyDedupKey,
+                    ) { reply ->
+                        val replyKey = userReplyDedupKey(reply)
+                        MyReplyCard(
+                            reply = reply,
+                            participateInSharedTransition = replyKey in sharedTransitionKeys,
+                            sharedTransitionScope = sharedTransitionScope,
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            onClick = {
+                                activeTransitionReplyKey = replyKey
+                                onReply(reply)
+                            },
+                        )
+                    }
+                    item(key = "footer") {
+                        ListFooter(
+                            hasNextPage = content.hasNextPage,
+                            isLoadingMore = content.isLoadingMore,
+                            onLoadMore = ::loadMore,
+                            errorMessage = content.loadMoreError,
+                        )
                     }
                 }
             }
@@ -212,10 +240,28 @@ internal fun MyRepliesScreen(
     }
 }
 
+internal fun sharedTransitionReplyAnchorKeys(
+    replies: List<YamiboUserReply>,
+    activeReplyKey: String?,
+): Set<String> {
+    val anchorByThreadId = LinkedHashMap<Int, String>(replies.size)
+    for (reply in replies) {
+        val key = userReplyDedupKey(reply)
+        anchorByThreadId.putIfAbsent(reply.threadId, key)
+    }
+    if (activeReplyKey != null) {
+        replies.firstOrNull { userReplyDedupKey(it) == activeReplyKey }?.let { activeReply ->
+            anchorByThreadId[activeReply.threadId] = activeReplyKey
+        }
+    }
+    return anchorByThreadId.values.toHashSet()
+}
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun MyReplyCard(
     reply: YamiboUserReply,
+    participateInSharedTransition: Boolean,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onClick: () -> Unit,
@@ -223,60 +269,86 @@ private fun MyReplyCard(
     ThreadCardSurface(
         onClick = onClick,
         browserUrl = reply.webUrl,
-        modifier = with(sharedTransitionScope) {
-            Modifier.sharedBounds(
-                rememberSharedContentState("thread-${reply.threadId}"),
-                animatedVisibilityScope,
-            )
-        },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = reply.subject,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!reply.replyExcerpt.isNullOrBlank()) {
-                Text(
-                    text = reply.replyExcerpt,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
+        modifier = if (participateInSharedTransition) {
+            with(sharedTransitionScope) {
+                Modifier.sharedBounds(
+                    rememberSharedContentState("thread-${reply.threadId}"),
+                    animatedVisibilityScope,
                 )
             }
+        } else {
+            Modifier
+        },
+    ) {
+        if (reply.createdAtText.isNotBlank() || !reply.forumName.isNullOrBlank()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (!reply.forumName.isNullOrBlank()) {
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                    ) {
-                        Text(
-                            text = reply.forumName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                }
                 if (reply.createdAtText.isNotBlank()) {
                     Text(
                         text = reply.createdAtText,
+                        modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                reply.forumName?.takeIf(String::isNotBlank)?.let { forumName ->
+                    Text(
+                        text = forumName,
+                        modifier = Modifier
+                            .widthIn(max = 140.dp)
+                            .background(
+                                MaterialTheme.colorScheme.surfaceContainerHigh,
+                                MaterialTheme.shapes.extraSmall,
+                            )
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+        }
+        ThreadCardTitle(
+            subject = reply.subject,
+            threadId = reply.threadId,
+            maxLines = 2,
+            textStyle = ThreadFeedTitleStyle,
+            showDownloadedIndicator = false,
+        )
+        reply.replyExcerpt?.takeIf(String::isNotBlank)?.let { excerpt ->
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Text(
+                    text = excerpt,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        val readingFloor = lastReadFloor(reply.threadId, LocalReadingHistory.current)
+        val showDownloaded = shouldShowDownloadedIndicator(reply.threadId, LocalDownloadedThreadIds.current)
+        if (showDownloaded || readingFloor != null) {
+            ThreadCardMetadata(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalSpacing = 12.dp,
+                verticalSpacing = 6.dp,
+            ) {
+                if (showDownloaded) ThreadDownloadedIndicator(reply.threadId)
+                readingFloor?.let { LastReadPosition(it) }
             }
         }
     }
