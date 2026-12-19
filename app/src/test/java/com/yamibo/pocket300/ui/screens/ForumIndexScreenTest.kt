@@ -2,6 +2,8 @@ package com.yamibo.pocket300.ui.screens
 
 import androidx.compose.material.icons.Icons
 import com.yamibo.pocket300.api.YamiboForum
+import com.yamibo.pocket300.api.YamiboForumCategory
+import com.yamibo.pocket300.api.YamiboForumIndex
 import com.yamibo.pocket300.ui.icons.AdminPanelSettings
 import com.yamibo.pocket300.ui.icons.AutoStories
 import com.yamibo.pocket300.ui.icons.Celebration
@@ -63,5 +65,23 @@ class ForumIndexScreenTest {
     @Test
     fun fallsBackToDefaultForumIconForUnknownBoard() {
         assertEquals(Icons.Rounded.Forum, forumIconFor(forum(999, "神秘板块")))
+    }
+
+    @Test
+    fun findsLazyListItemIndexByCategoryAndForumKeyRespectingCollapsedCategories() {
+        val index = YamiboForumIndex(
+            categories = listOf(
+                YamiboForumCategory(14, "庙堂", listOf(forum(16, "管理版"), forum(370, "使用指南"))),
+                YamiboForumCategory(2, "江湖", listOf(forum(5, "動漫區"), forum(49, "文學區"))),
+            ),
+        )
+
+        assertEquals(0, findItemIndexByKey(index, emptySet(), "category-14"))
+        assertEquals(2, findItemIndexByKey(index, emptySet(), "370"))
+        assertEquals(3, findItemIndexByKey(index, emptySet(), "category-2"))
+        assertEquals(5, findItemIndexByKey(index, emptySet(), "49"))
+        assertEquals(1, findItemIndexByKey(index, setOf(14), "category-2"))
+        assertEquals(3, findItemIndexByKey(index, setOf(14), "49"))
+        assertEquals(-1, findItemIndexByKey(index, setOf(14), "16"))
     }
 }

@@ -2,8 +2,10 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="bangumi_auth.xml" />
+        <exclude domain="sharedpref" path="forum_index_cache.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="bangumi_auth.xml" />
+        <exclude domain="sharedpref" path="forum_index_cache.xml" />
     </device-transfer>
 </data-extraction-rules>

@@ -52,6 +52,7 @@ data class YamiboUserProfile(
 
 class YamiboAuthApi(private val client: YamiboClient) {
     val isAuthenticated: StateFlow<Boolean> get() = client.isAuthenticated
+    val authScopeKey: StateFlow<String> get() = client.authScopeKey
 
     @Volatile
     private var cachedSecurityQuestions: List<SecurityQuestionOption>? = null

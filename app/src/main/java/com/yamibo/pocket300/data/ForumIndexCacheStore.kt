@@ -1,0 +1,293 @@
+package com.yamibo.pocket300.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.core.content.edit
+import com.yamibo.pocket300.api.GUEST_AUTH_SCOPE_KEY
+import com.yamibo.pocket300.api.YamiboForum
+import com.yamibo.pocket300.api.YamiboForumCategory
+import com.yamibo.pocket300.api.YamiboForumIndex
+import com.yamibo.pocket300.logging.AppLogger
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal val DEFAULT_FORUM_INDEX = YamiboForumIndex(
+    categories = listOf(
+        YamiboForumCategory(
+            id = 14,
+            name = "庙堂",
+            forums = listOf(
+                YamiboForum(
+                    id = 16,
+                    name = "管理版",
+                    postCount = 0,
+                    threadCount = 0,
+                    todayPostCount = 0,
+                    description = "既无论先民后主，何必辩你们我们。",
+                ),
+                YamiboForum(
+                    id = 370,
+                    name = "使用指南",
+                    postCount = 0,
+                    threadCount = 0,
+                    todayPostCount = 0,
+                    description = "使用问题看本版",
+                ),
+            ),
+        ),
+        YamiboForumCategory(
+            id = 2,
+            name = "江湖",
+            forums = listOf(
+                YamiboForum(
+                    id = 5,
+                    name = "動漫區",
+                    postCount = 0,
+                    threadCount = 0,
+                    todayPostCount = 0,
+                    description = "请不要在莉莉安女子学院里狂奔……你给我站住！！",
+                ),
+            ),
+        ),
+    ),
+)
+
+internal fun normalizeForumIndex(index: YamiboForumIndex): YamiboForumIndex? {
+    val seenCategoryIds = HashSet<Int>()
+    val seenForumIds = HashSet<Int>()
+    val normalizedCategories = buildList {
+        for (category in index.categories) {
+            val categoryName = category.name.trim()
+            if (category.id <= 0 || categoryName.isEmpty() || !seenCategoryIds.add(category.id)) {
+                continue
+            }
+            val normalizedForums = buildList {
+                for (forum in category.forums) {
+                    val forumName = forum.name.trim()
+                    if (forum.id <= 0 || forumName.isEmpty() || !seenForumIds.add(forum.id)) {
+                        continue
+                    }
+                    add(
+                        if (forumName == forum.name) forum else forum.copy(name = forumName),
+                    )
+                }
+            }
+            if (normalizedForums.isNotEmpty()) {
+                add(
+                    YamiboForumCategory(
+                        id = category.id,
+                        name = categoryName,
+                        forums = normalizedForums,
+                    ),
+                )
+            }
+        }
+    }
+    return normalizedCategories.takeIf(List<YamiboForumCategory>::isNotEmpty)?.let(::YamiboForumIndex)
+}
+
+internal class ForumIndexCacheStore(
+    private val read: (String) -> String?,
+    private val write: (String, String) -> Unit,
+    private val removeKeysMatching: ((String) -> Boolean) -> Unit = {},
+) {
+    constructor(context: Context) : this(
+        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE),
+    )
+
+    private constructor(preferences: SharedPreferences) : this(
+        read = { key -> preferences.getString(key, null) },
+        write = { key, value ->
+            preferences.edit {
+                putString(key, value)
+                remove(LEGACY_KEY_CACHED_INDEX)
+            }
+        },
+        removeKeysMatching = { predicate ->
+            val keysToRemove = preferences.all.keys.filter(predicate)
+            if (keysToRemove.isNotEmpty()) {
+                preferences.edit {
+                    keysToRemove.forEach(::remove)
+                }
+            }
+        },
+    )
+
+    fun loadOrDefault(scopeKey: String): YamiboForumIndex = runCatching {
+        val effectiveScopeKey = resolveScopeKey(scopeKey)
+        val raw = read(preferenceKey(effectiveScopeKey))?.takeIf(String::isNotBlank)
+            ?: return@runCatching null
+        decodeForumIndex(raw)
+    }.onFailure { error ->
+        AppLogger.warn(TAG, error) { "Invalid cached forum index for scope=$scopeKey; using defaults" }
+    }.getOrNull() ?: DEFAULT_FORUM_INDEX
+
+    fun save(
+        scopeKey: String,
+        index: YamiboForumIndex,
+        cookieAliasScopeKey: String? = null,
+    ) {
+        val normalized = normalizeForumIndex(index) ?: return
+        runCatching {
+            val dataKey = preferenceKey(scopeKey)
+            val aliasKey = cookieAliasScopeKey
+                ?.takeIf { it.startsWith(COOKIE_SCOPE_PREFIX) && scopeKey != GUEST_AUTH_SCOPE_KEY }
+                ?.let(::aliasPreferenceKey)
+
+            // Cap authenticated caches to the latest authenticated user to avoid stale accumulation.
+            if (scopeKey != GUEST_AUTH_SCOPE_KEY) {
+                val guestKey = preferenceKey(GUEST_AUTH_SCOPE_KEY)
+                removeKeysMatching { existingKey ->
+                    existingKey == LEGACY_KEY_CACHED_INDEX ||
+                        (existingKey.startsWith(KEY_PREFIX) && existingKey != guestKey && existingKey != dataKey) ||
+                        (existingKey.startsWith(ALIAS_PREFIX) && existingKey != aliasKey)
+                }
+            }
+
+            write(dataKey, encodeForumIndex(normalized))
+            if (aliasKey != null) {
+                write(aliasKey, scopeKey)
+            }
+        }.onFailure { error ->
+            AppLogger.warn(TAG, error) { "Failed to persist cached forum index for scope=$scopeKey" }
+        }
+    }
+
+    fun clearAuthenticatedCaches() {
+        runCatching {
+            val guestKey = preferenceKey(GUEST_AUTH_SCOPE_KEY)
+            removeKeysMatching { existingKey ->
+                existingKey == LEGACY_KEY_CACHED_INDEX ||
+                    (existingKey.startsWith(KEY_PREFIX) && existingKey != guestKey) ||
+                    existingKey.startsWith(ALIAS_PREFIX)
+            }
+        }.onFailure { error ->
+            AppLogger.warn(TAG, error) { "Failed to clear authenticated forum index caches" }
+        }
+    }
+
+    private fun resolveScopeKey(scopeKey: String): String {
+        if (!scopeKey.startsWith(COOKIE_SCOPE_PREFIX)) return scopeKey
+        val mapped = read(aliasPreferenceKey(scopeKey))?.trim().orEmpty()
+        return if (mapped.startsWith(UID_SCOPE_PREFIX)) mapped else scopeKey
+    }
+
+    internal companion object {
+        const val TAG = "ForumIndexCache"
+        const val PREFERENCES_NAME = "forum_index_cache"
+        const val LEGACY_KEY_CACHED_INDEX = "cached_index"
+        const val KEY_PREFIX = "cached_index_"
+        const val ALIAS_PREFIX = "scope_alias_"
+        const val COOKIE_SCOPE_PREFIX = "auth_"
+        const val UID_SCOPE_PREFIX = "uid_"
+
+        fun preferenceKey(scopeKey: String): String = "$KEY_PREFIX$scopeKey"
+        fun aliasPreferenceKey(cookieScopeKey: String): String = "$ALIAS_PREFIX$cookieScopeKey"
+    }
+}
+
+internal class ForumIndexCacheCoordinator(
+    private val store: ForumIndexCacheStore,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    private val mutex = Mutex()
+
+    suspend fun loadOrDefault(scopeKey: String): YamiboForumIndex = mutex.withLock {
+        withContext(ioDispatcher) {
+            store.loadOrDefault(scopeKey)
+        }
+    }
+
+    suspend fun save(
+        scopeKey: String,
+        index: YamiboForumIndex,
+        cookieAliasScopeKey: String? = null,
+    ) = mutex.withLock {
+        withContext(ioDispatcher) {
+            store.save(scopeKey, index, cookieAliasScopeKey)
+        }
+    }
+
+    suspend fun clearAuthenticatedCaches() = mutex.withLock {
+        withContext(ioDispatcher) {
+            store.clearAuthenticatedCaches()
+        }
+    }
+}
+
+private fun encodeForumIndex(index: YamiboForumIndex): String {
+    val categoriesArray = JSONArray()
+    index.categories.forEach { category ->
+        val forumsArray = JSONArray()
+        category.forums.forEach { forum ->
+            forumsArray.put(
+                JSONObject()
+                    .put("id", forum.id)
+                    .put("name", forum.name)
+                    .put("description", forum.description),
+            )
+        }
+        categoriesArray.put(
+            JSONObject()
+                .put("id", category.id)
+                .put("name", category.name)
+                .put("forums", forumsArray),
+        )
+    }
+    return JSONObject().put("categories", categoriesArray).toString()
+}
+
+private fun decodeForumIndex(raw: String): YamiboForumIndex? {
+    val root = JSONObject(raw)
+    val categoriesArray = root.opt("categories") as? JSONArray ?: return null
+    val categories = buildList {
+        for (i in 0 until categoriesArray.length()) {
+            val categoryObj = categoriesArray.opt(i) as? JSONObject ?: continue
+            val categoryId = categoryObj.strictPositiveInt("id") ?: continue
+            val categoryName = categoryObj.strictString("name")?.trim().orEmpty()
+            if (categoryName.isEmpty()) continue
+            val forumsArray = categoryObj.opt("forums") as? JSONArray ?: continue
+            val forums = buildList {
+                for (j in 0 until forumsArray.length()) {
+                    val forumObj = forumsArray.opt(j) as? JSONObject ?: continue
+                    val forumId = forumObj.strictPositiveInt("id") ?: continue
+                    val forumName = forumObj.strictString("name")?.trim().orEmpty()
+                    if (forumName.isEmpty()) continue
+                    val description = forumObj.strictOptionalString("description") ?: continue
+                    add(
+                        YamiboForum(
+                            id = forumId,
+                            name = forumName,
+                            postCount = 0,
+                            threadCount = 0,
+                            todayPostCount = 0,
+                            description = description,
+                        ),
+                    )
+                }
+            }
+            if (forums.isNotEmpty()) {
+                add(YamiboForumCategory(id = categoryId, name = categoryName, forums = forums))
+            }
+        }
+    }
+    return normalizeForumIndex(YamiboForumIndex(categories))
+}
+
+private fun JSONObject.strictPositiveInt(key: String): Int? = when (val value = opt(key)) {
+    is Int -> value.takeIf { it > 0 }
+    is Long -> value.takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt()
+    else -> null
+}
+
+private fun JSONObject.strictString(key: String): String? = opt(key) as? String
+
+private fun JSONObject.strictOptionalString(key: String): String? {
+    if (!has(key) || isNull(key)) return ""
+    return opt(key) as? String
+}

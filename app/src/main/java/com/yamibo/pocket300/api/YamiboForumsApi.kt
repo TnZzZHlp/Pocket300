@@ -1,5 +1,7 @@
 package com.yamibo.pocket300.api
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 data class YamiboForum(
@@ -16,8 +18,16 @@ data class YamiboForum(
 data class YamiboForumCategory(val id: Int, val name: String, val forums: List<YamiboForum>)
 data class YamiboForumIndex(val categories: List<YamiboForumCategory>)
 
+internal data class YamiboForumIndexResponse(
+    val index: YamiboForumIndex,
+    val resolvedScopeKey: String?,
+    val cookieScopeKey: String,
+)
+
 class YamiboForumsApi(private val client: YamiboClient) {
-    suspend fun getForumIndex(): YamiboForumIndex {
+    suspend fun getForumIndex(): YamiboForumIndex = getForumIndexWithAuth().index
+
+    internal suspend fun getForumIndexWithAuth(): YamiboForumIndexResponse {
         val response = client.requestMobileApi(mapOf("module" to "forumindex"))
         val serverCode = response.message?.code?.takeIf(String::isNotBlank) ?: response.error
         if (serverCode != null) {
@@ -27,7 +37,18 @@ class YamiboForumsApi(private val client: YamiboClient) {
                 serverCode,
             )
         }
-        return parseForumIndex(response.variables ?: invalidResponse("百合会未返回板块首页数据"))
+        val variables = response.variables ?: invalidResponse("百合会未返回板块首页数据")
+        val resolvedScopeKey = when (val uid = variables.stringOrNull("member_uid")?.toIntOrNull()) {
+            null -> null
+            0 -> GUEST_AUTH_SCOPE_KEY
+            else -> if (uid > 0) "uid_$uid" else null
+        }
+        val cookieScopeKey = withContext(Dispatchers.IO) { client.readCookieScopeKey() }
+        return YamiboForumIndexResponse(
+            index = parseForumIndex(variables),
+            resolvedScopeKey = resolvedScopeKey,
+            cookieScopeKey = cookieScopeKey,
+        )
     }
 }
 
@@ -35,17 +56,28 @@ fun parseForumIndex(variables: JSONObject): YamiboForumIndex {
     val forumList = variables.arrayOrNull("forumlist") ?: invalidResponse("百合会未返回板块首页数据")
     val categoryList = variables.arrayOrNull("catlist") ?: invalidResponse("百合会未返回板块首页数据")
     val forums = forumList.objects("百合会返回了无效的板块数据").map(::parseForum)
-    val byId = forums.associateBy(YamiboForum::id)
-    val categories = categoryList.objects("百合会返回了无效的板块分类数据").map { category ->
+    val byId = LinkedHashMap<Int, YamiboForum>(forums.size)
+    forums.forEach { forum -> byId.putIfAbsent(forum.id, forum) }
+    val seenCategoryIds = HashSet<Int>()
+    val seenForumIds = HashSet<Int>()
+    val categories = categoryList.objects("百合会返回了无效的板块分类数据").mapNotNull { category ->
         val ids = category.arrayOrNull("forums") ?: invalidResponse("百合会返回了无效的板块分类数据")
+        val categoryId = category.positiveInt("fid", "百合会板块分类数据")
+        val categoryName = category.requiredString("name", "百合会板块分类数据")
+        val parsedIds = (0 until ids.length()).map { index ->
+            ids.optString(index, "").toIntOrNull()
+                ?.takeIf { it > 0 }
+                ?: invalidResponse("百合会板块分类包含无效的板块 ID")
+        }
+        if (!seenCategoryIds.add(categoryId)) return@mapNotNull null
+        val resolvedForums = parsedIds.mapNotNull { forumId ->
+            val forum = byId[forumId] ?: return@mapNotNull null
+            if (seenForumIds.add(forum.id)) forum else null
+        }
         YamiboForumCategory(
-            id = category.positiveInt("fid", "百合会板块分类数据"),
-            name = category.requiredString("name", "百合会板块分类数据"),
-            forums = (0 until ids.length()).map { index ->
-                ids.optString(index, "").toIntOrNull()
-                    ?.takeIf { it > 0 }
-                    ?: invalidResponse("百合会板块分类包含无效的板块 ID")
-            }.mapNotNull(byId::get),
+            id = categoryId,
+            name = categoryName,
+            forums = resolvedForums,
         )
     }
     return YamiboForumIndex(categories)
