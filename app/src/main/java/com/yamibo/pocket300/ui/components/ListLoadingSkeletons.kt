@@ -27,23 +27,6 @@ import com.yamibo.pocket300.ui.theme.PocketSpacing
 import com.yamibo.pocket300.ui.theme.rememberReducedMotion
 
 @Composable
-internal fun ForumIndexLoadingSkeleton() {
-    ListLoadingCanvas { placeholder, _ ->
-        val card = placeholder.copy(alpha = 0.4f)
-        repeat(2) { category ->
-            val top = 12 + category * 296
-            skeletonBar(placeholder, top + 6, 0.3f, 14)
-            repeat(3) { row ->
-                val rowTop = top + 34 + row * 82
-                skeletonBar(card, rowTop, 1f, 72, radius = 12)
-                skeletonBar(placeholder, rowTop + 16, 0.46f, 14, x = 0.05f)
-                skeletonBar(placeholder, rowTop + 43, 0.66f, 10, x = 0.05f)
-            }
-        }
-    }
-}
-
-@Composable
 internal fun CustomListOverviewLoadingSkeleton() {
     ListLoadingCanvas { placeholder, _ ->
         val card = placeholder.copy(alpha = 0.4f)

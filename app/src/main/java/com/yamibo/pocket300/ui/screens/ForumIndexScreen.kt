@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,12 +37,14 @@ import com.yamibo.pocket300.ui.icons.ShoppingBag
 import com.yamibo.pocket300.ui.icons.SportsEsports
 import com.yamibo.pocket300.ui.icons.Theaters
 import com.yamibo.pocket300.ui.icons.Translate
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,10 +68,8 @@ import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.ForumTopic
 import com.yamibo.pocket300.api.YamiboForum
 import com.yamibo.pocket300.api.YamiboForumIndex
-import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.tabContentPadding
 import com.yamibo.pocket300.ui.ScreenScaffold
-import com.yamibo.pocket300.ui.components.ForumIndexLoadingSkeleton
 import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.PocketSpacing
 import com.yamibo.pocket300.ui.theme.pocketCardBorder
@@ -87,7 +89,10 @@ internal fun ForumIndexScreen(
     onForum: (YamiboForum) -> Unit,
     onSearch: (() -> Unit)?,
 ) {
-    val viewModel: ForumIndexViewModel = viewModel()
+    val context = LocalContext.current
+    val viewModel: ForumIndexViewModel = viewModel(
+        factory = ForumIndexViewModel.factory(context.applicationContext),
+    )
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     LaunchedEffect(authStateVersion) {
@@ -103,20 +108,19 @@ internal fun ForumIndexScreen(
         onSearch = onSearch,
         onTopBarDoubleClick = { coroutineScope.launch { listState.animateScrollToItem(0) } },
     ) { padding ->
-        LoadContent(
-            viewModel.state,
-            tabContentPadding(padding),
+        ForumIndexContent(
+            index = viewModel.index,
+            statsLoaded = viewModel.statsLoaded,
+            loadError = viewModel.loadError,
             onRetry = { viewModel.refresh(showRefreshIndicator = false) },
-            loading = { ForumIndexLoadingSkeleton() },
-        ) { index ->
-            ForumIndexContent(
-                index = index,
-                sharedTransitionScope = sharedTransitionScope,
-                animatedVisibilityScope = animatedVisibilityScope,
-                onForum = onForum,
-                listState = listState,
-            )
-        }
+            sharedTransitionScope = sharedTransitionScope,
+            animatedVisibilityScope = animatedVisibilityScope,
+            onForum = onForum,
+            listState = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(tabContentPadding(padding)),
+        )
     }
 }
 
@@ -154,10 +158,14 @@ internal fun forumIconFor(forum: YamiboForum): ImageVector {
 @Composable
 private fun ForumIndexContent(
     index: YamiboForumIndex,
+    statsLoaded: Boolean,
+    loadError: String?,
+    onRetry: () -> Unit,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onForum: (YamiboForum) -> Unit,
     listState: LazyListState,
+    modifier: Modifier = Modifier,
 ) {
     var collapsedCategoryIds by rememberSaveable { mutableStateOf(emptyList<Int>()) }
     val collapsedSet = remember(collapsedCategoryIds) { collapsedCategoryIds.toSet() }
@@ -165,9 +173,23 @@ private fun ForumIndexContent(
     val placementSpec = if (reducedMotion) null else PocketMotion.offsetEnterTween()
     LazyColumn(
         state = listState,
+        modifier = modifier,
         contentPadding = PaddingValues(horizontal = PocketSpacing.screen, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(PocketSpacing.itemGap),
     ) {
+        if (loadError != null) {
+            item(key = "load-error") {
+                ForumIndexRefreshErrorBanner(
+                    message = loadError,
+                    onRetry = onRetry,
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = PocketMotion.enterTween(),
+                        fadeOutSpec = PocketMotion.exitTween(),
+                        placementSpec = placementSpec,
+                    ),
+                )
+            }
+        }
         index.categories.forEachIndexed { categoryIndex, category ->
             val collapsed = category.id in collapsedSet
             item(key = "category-${category.id}") {
@@ -187,6 +209,7 @@ private fun ForumIndexContent(
                 items(category.forums, key = { it.id }) { forum ->
                     ForumCard(
                         forum = forum,
+                        statsLoaded = statsLoaded,
                         onClick = onForum,
                         modifier = Modifier
                             .animateItem(
@@ -202,6 +225,44 @@ private fun ForumIndexContent(
                             }),
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForumIndexRefreshErrorBanner(
+    message: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, top = 6.dp, end = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = message.ifBlank { stringResource(R.string.load_failed_title) },
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            TextButton(
+                onClick = onRetry,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ),
+            ) {
+                Text(stringResource(R.string.action_retry))
             }
         }
     }
@@ -260,6 +321,7 @@ private fun CategoryHeader(
 @Composable
 private fun ForumCard(
     forum: YamiboForum,
+    statsLoaded: Boolean,
     onClick: (YamiboForum) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -302,7 +364,7 @@ private fun ForumCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (forum.todayPostCount > 0) {
+                    if (statsLoaded && forum.todayPostCount > 0) {
                         Spacer(Modifier.width(8.dp))
                         TodayBadge(forum.todayPostCount)
                     }
@@ -317,11 +379,15 @@ private fun ForumCard(
                     )
                 }
                 Text(
-                    text = stringResource(
-                        R.string.home_forum_stats,
-                        formatCount(forum.threadCount),
-                        formatCount(forum.postCount),
-                    ),
+                    text = if (statsLoaded) {
+                        stringResource(
+                            R.string.home_forum_stats,
+                            formatCount(forum.threadCount),
+                            formatCount(forum.postCount),
+                        )
+                    } else {
+                        stringResource(R.string.home_forum_stats, "--", "--")
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
