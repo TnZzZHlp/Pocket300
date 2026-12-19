@@ -63,13 +63,19 @@ internal fun normalizeForumIndex(index: YamiboForumIndex): YamiboForumIndex? {
     val normalizedCategories = buildList {
         for (category in index.categories) {
             val categoryName = category.name.trim()
-            if (category.id <= 0 || categoryName.isEmpty() || !seenCategoryIds.add(category.id)) {
+            if (category.id <= 0 || categoryName.isEmpty() || category.id in seenCategoryIds) {
                 continue
             }
+            val categorySeenForumIds = HashSet<Int>()
             val normalizedForums = buildList {
                 for (forum in category.forums) {
                     val forumName = forum.name.trim()
-                    if (forum.id <= 0 || forumName.isEmpty() || !seenForumIds.add(forum.id)) {
+                    if (
+                        forum.id <= 0 ||
+                        forumName.isEmpty() ||
+                        forum.id in seenForumIds ||
+                        !categorySeenForumIds.add(forum.id)
+                    ) {
                         continue
                     }
                     add(
@@ -78,6 +84,8 @@ internal fun normalizeForumIndex(index: YamiboForumIndex): YamiboForumIndex? {
                 }
             }
             if (normalizedForums.isNotEmpty()) {
+                seenCategoryIds.add(category.id)
+                normalizedForums.forEach { seenForumIds.add(it.id) }
                 add(
                     YamiboForumCategory(
                         id = category.id,
@@ -90,6 +98,11 @@ internal fun normalizeForumIndex(index: YamiboForumIndex): YamiboForumIndex? {
     }
     return normalizedCategories.takeIf(List<YamiboForumCategory>::isNotEmpty)?.let(::YamiboForumIndex)
 }
+
+internal data class ForumIndexCacheLoadResult(
+    val index: YamiboForumIndex,
+    val resolvedScopeKey: String?,
+)
 
 internal class ForumIndexCacheStore(
     private val read: (String) -> String?,
@@ -118,14 +131,17 @@ internal class ForumIndexCacheStore(
         },
     )
 
-    fun loadOrDefault(scopeKey: String): YamiboForumIndex = runCatching {
+    fun loadOrDefault(scopeKey: String): YamiboForumIndex = loadWithScope(scopeKey).index
+
+    fun loadWithScope(scopeKey: String): ForumIndexCacheLoadResult = runCatching {
         val effectiveScopeKey = resolveScopeKey(scopeKey)
         val raw = read(preferenceKey(effectiveScopeKey))?.takeIf(String::isNotBlank)
             ?: return@runCatching null
-        decodeForumIndex(raw)
+        val decoded = decodeForumIndex(raw) ?: return@runCatching null
+        ForumIndexCacheLoadResult(index = decoded, resolvedScopeKey = effectiveScopeKey)
     }.onFailure { error ->
         AppLogger.warn(TAG, error) { "Invalid cached forum index for scope=$scopeKey; using defaults" }
-    }.getOrNull() ?: DEFAULT_FORUM_INDEX
+    }.getOrNull() ?: ForumIndexCacheLoadResult(index = DEFAULT_FORUM_INDEX, resolvedScopeKey = null)
 
     fun save(
         scopeKey: String,
@@ -155,6 +171,16 @@ internal class ForumIndexCacheStore(
             }
         }.onFailure { error ->
             AppLogger.warn(TAG, error) { "Failed to persist cached forum index for scope=$scopeKey" }
+        }
+    }
+
+    fun clearCookieAlias(cookieScopeKey: String) {
+        if (!cookieScopeKey.startsWith(COOKIE_SCOPE_PREFIX)) return
+        runCatching {
+            val aliasKey = aliasPreferenceKey(cookieScopeKey)
+            removeKeysMatching { it == aliasKey }
+        }.onFailure { error ->
+            AppLogger.warn(TAG, error) { "Failed to clear cookie alias for scope=$cookieScopeKey" }
         }
     }
 
@@ -197,9 +223,11 @@ internal class ForumIndexCacheCoordinator(
 ) {
     private val mutex = Mutex()
 
-    suspend fun loadOrDefault(scopeKey: String): YamiboForumIndex = mutex.withLock {
+    suspend fun loadOrDefault(scopeKey: String): YamiboForumIndex = loadWithScope(scopeKey).index
+
+    suspend fun loadWithScope(scopeKey: String): ForumIndexCacheLoadResult = mutex.withLock {
         withContext(ioDispatcher) {
-            store.loadOrDefault(scopeKey)
+            store.loadWithScope(scopeKey)
         }
     }
 
@@ -210,6 +238,12 @@ internal class ForumIndexCacheCoordinator(
     ) = mutex.withLock {
         withContext(ioDispatcher) {
             store.save(scopeKey, index, cookieAliasScopeKey)
+        }
+    }
+
+    suspend fun clearCookieAlias(cookieScopeKey: String) = mutex.withLock {
+        withContext(ioDispatcher) {
+            store.clearCookieAlias(cookieScopeKey)
         }
     }
 

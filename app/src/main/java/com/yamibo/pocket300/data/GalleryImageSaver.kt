@@ -34,7 +34,7 @@ internal object GalleryImageSaver {
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .cookieJar(AndroidCookieJar())
+            .cookieJar(AndroidCookieJar(allowAuthCookieWrites = false))
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)

@@ -37,7 +37,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,9 +81,18 @@ private data class PmListContent(
     val conversations: List<YamiboPmConversation>,
     val page: Int,
     val hasNextPage: Boolean,
+    val ownerScope: String,
+    val requestScope: String,
     val isLoadingMore: Boolean = false,
     val loadMoreError: String? = null,
 )
+
+private fun isPmContentOwnedByScope(
+    ownerScope: String,
+    requestScope: String,
+    currentScope: String,
+): Boolean = ownerScope == currentScope ||
+    (currentScope.startsWith("auth_") && requestScope == currentScope)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,13 +105,35 @@ internal fun PrivateMessagesScreen(
     var isRefreshing by remember { mutableStateOf(false) }
     var loadMoreJob by remember { mutableStateOf<Job?>(null) }
     var requestGeneration by remember { mutableLongStateOf(0L) }
+    val authScopeKey by api.auth.authScopeKey.collectAsState()
+    var lastAuthScopeKey by remember { mutableStateOf(authScopeKey) }
     val context = LocalContext.current
+    val authMismatchMessage = stringResource(R.string.auth_state_changed_reload)
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(authScopeKey) {
+        if (authScopeKey == lastAuthScopeKey) return@LaunchedEffect
+        val currentOwnerScope = (state as? LoadState.Ready)?.value?.ownerScope
+        val isVerifiedColdStartResolution =
+            lastAuthScopeKey.startsWith("auth_") &&
+                authScopeKey.startsWith("uid_") &&
+                currentOwnerScope == authScopeKey
+        lastAuthScopeKey = authScopeKey
+        if (!isVerifiedColdStartResolution) {
+            loadMoreJob?.cancel()
+            loadMoreJob = null
+            requestGeneration++
+            isRefreshing = false
+            state = LoadState.Loading
+            reload++
+        }
+    }
 
     LaunchedEffect(reload) {
         loadMoreJob?.cancel()
         val generation = ++requestGeneration
+        val requestScope = api.auth.authScopeKey.value
         val currentReady = state as? LoadState.Ready
         if (currentReady != null) {
             if (currentReady.value.isLoadingMore) {
@@ -111,15 +144,35 @@ internal fun PrivateMessagesScreen(
             state = LoadState.Loading
         }
         val result = load { api.privateMessages.getConversations(page = 1) }
-        if (generation != requestGeneration) return@LaunchedEffect
+        val currentScope = api.auth.authScopeKey.value
+        val requestAccepted = requestScope == currentScope ||
+            (requestScope.startsWith("auth_") && currentScope.startsWith("uid_"))
+        if (generation != requestGeneration || !requestAccepted) {
+            return@LaunchedEffect
+        }
         isRefreshing = false
         when (result) {
             is LoadState.Ready -> {
+                val resolvedOwnerScope = result.value.ownerUid?.let { "uid_$it" }
+                val scopeAccepted = resolvedOwnerScope != null && (
+                    currentScope == resolvedOwnerScope ||
+                        (currentScope.startsWith("auth_") && resolvedOwnerScope.startsWith("uid_"))
+                    )
+                if (!scopeAccepted) {
+                    if (currentReady == null) {
+                        state = LoadState.Failed(authMismatchMessage)
+                    } else {
+                        Toast.makeText(context, authMismatchMessage, Toast.LENGTH_SHORT).show()
+                    }
+                    return@LaunchedEffect
+                }
                 state = LoadState.Ready(
                     PmListContent(
                         conversations = result.value.conversations.distinctBy { it.peerUid },
                         page = result.value.page,
                         hasNextPage = result.value.hasNextPage,
+                        ownerScope = resolvedOwnerScope,
+                        requestScope = requestScope,
                     ),
                 )
             }
@@ -139,13 +192,37 @@ internal fun PrivateMessagesScreen(
         if (isRefreshing || !current.hasNextPage || current.isLoadingMore) return
         val nextPage = current.page + 1
         val generation = requestGeneration
+        val requestScope = api.auth.authScopeKey.value
+        val canPaginateFromScope = isPmContentOwnedByScope(
+            ownerScope = current.ownerScope,
+            requestScope = current.requestScope,
+            currentScope = requestScope,
+        )
+        if (!canPaginateFromScope) return
         state = LoadState.Ready(current.copy(isLoadingMore = true, loadMoreError = null))
         loadMoreJob?.cancel()
         loadMoreJob = scope.launch {
-            when (val fetched = load { api.privateMessages.getConversations(page = nextPage) }) {
+            val fetched = load { api.privateMessages.getConversations(page = nextPage) }
+            val currentScope = api.auth.authScopeKey.value
+            val latest = (state as? LoadState.Ready)?.value ?: return@launch
+            val currentScopeValid = isPmContentOwnedByScope(
+                ownerScope = latest.ownerScope,
+                requestScope = latest.requestScope,
+                currentScope = currentScope,
+            )
+            if (generation != requestGeneration || !currentScopeValid) return@launch
+            when (fetched) {
                 is LoadState.Ready -> {
-                    if (generation != requestGeneration) return@launch
-                    val latest = (state as? LoadState.Ready)?.value ?: return@launch
+                    val responseOwnerScope = fetched.value.ownerUid?.let { "uid_$it" }
+                    if (responseOwnerScope == null || responseOwnerScope != latest.ownerScope) {
+                        state = LoadState.Ready(
+                            latest.copy(
+                                isLoadingMore = false,
+                                loadMoreError = authMismatchMessage,
+                            ),
+                        )
+                        return@launch
+                    }
                     val pageResult = fetched.value
                     val existingPeers = latest.conversations.mapTo(mutableSetOf()) { it.peerUid }
                     val appended = pageResult.conversations.filter { existingPeers.add(it.peerUid) }
@@ -154,23 +231,20 @@ internal fun PrivateMessagesScreen(
                             conversations = latest.conversations + appended,
                             page = pageResult.page,
                             hasNextPage = pageResult.hasNextPage,
+                            ownerScope = responseOwnerScope,
+                            requestScope = latest.requestScope,
                             isLoadingMore = false,
                             loadMoreError = null,
                         ),
                     )
                 }
                 is LoadState.Failed -> {
-                    if (generation == requestGeneration) {
-                        val latest = (state as? LoadState.Ready)?.value
-                        if (latest != null) {
-                            state = LoadState.Ready(
-                                latest.copy(
-                                    isLoadingMore = false,
-                                    loadMoreError = fetched.message,
-                                ),
-                            )
-                        }
-                    }
+                    state = LoadState.Ready(
+                        latest.copy(
+                            isLoadingMore = false,
+                            loadMoreError = fetched.message,
+                        ),
+                    )
                 }
                 LoadState.Loading -> Unit
             }
@@ -184,12 +258,25 @@ internal fun PrivateMessagesScreen(
         isRefreshing = isRefreshing,
         onTopBarDoubleClick = { scope.launch { listState.animateScrollToItem(0) } },
     ) { padding ->
-        LoadContent(
-            state = state,
-            padding = padding,
-            onRetry = { reload++ },
-            failureMessage = (state as? LoadState.Failed)?.message.orEmpty(),
-        ) { content ->
+        val readyContent = (state as? LoadState.Ready)?.value
+        val contentMatchesScope = readyContent != null && isPmContentOwnedByScope(
+            ownerScope = readyContent.ownerScope,
+            requestScope = readyContent.requestScope,
+            currentScope = authScopeKey,
+        )
+        val visibleState = if (state is LoadState.Ready && !contentMatchesScope) {
+            LoadState.Loading
+        } else {
+            state
+        }
+        val contentIdentityKey = if (contentMatchesScope) readyContent.ownerScope else authScopeKey
+        key(contentIdentityKey) {
+            LoadContent(
+                state = visibleState,
+                padding = padding,
+                onRetry = { reload++ },
+                failureMessage = (visibleState as? LoadState.Failed)?.message.orEmpty(),
+            ) { content ->
             if (content.conversations.isEmpty() && !content.hasNextPage) {
                 ScrollableEmptyState(
                     title = stringResource(R.string.pm_empty_title),
@@ -233,6 +320,7 @@ internal fun PrivateMessagesScreen(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -316,6 +404,8 @@ private data class PmChatContent(
     val messages: List<YamiboPmMessage>,
     val loadedPage: Int,
     val hasOlderMessages: Boolean,
+    val ownerScope: String,
+    val requestScope: String,
     val isLoadingOlder: Boolean = false,
     val loadOlderError: String? = null,
 )
@@ -328,22 +418,95 @@ internal fun PrivateMessageChatScreen(
     onBack: () -> Unit,
 ) {
     val resources = LocalResources.current
+    val authScopeKey by api.auth.authScopeKey.collectAsState()
+    var lastAuthScopeKey by remember { mutableStateOf(authScopeKey) }
     var reload by remember { mutableIntStateOf(0) }
     var state by remember { mutableStateOf<LoadState<PmChatContent>>(LoadState.Loading) }
     var isRefreshing by remember { mutableStateOf(false) }
     var draft by rememberSaveable(peerUid) { mutableStateOf("") }
+    var draftOwnerScope by rememberSaveable(peerUid) { mutableStateOf("") }
+    var draftOwnerPeerUid by rememberSaveable(peerUid) { mutableIntStateOf(0) }
     var sending by remember { mutableStateOf(false) }
+    var sessionRetry by remember { mutableIntStateOf(0) }
+    var sessionConfirming by remember { mutableStateOf(false) }
+    var sessionConfirmFailed by remember { mutableStateOf(false) }
     var requestGeneration by remember { mutableLongStateOf(0L) }
     var loadOlderJob by remember { mutableStateOf<Job?>(null) }
+    var sendJob by remember { mutableStateOf<Job?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
     val displayTitle = peerName.ifBlank { stringResource(R.string.user_profile_uid, peerUid) }
+    val currentSenderUid = authScopeKey.removePrefix("uid_").takeIf { authScopeKey.startsWith("uid_") }?.toIntOrNull()
+        ?: api.auth.peekCurrentSession()?.uid
+    val isAuthPending = authScopeKey.startsWith("auth_") && currentSenderUid == null
+    val confirmedScope = currentSenderUid?.let { "uid_$it" }
+    val draftMatchesCurrentOwner = draft.isEmpty() || (
+        draftOwnerPeerUid == peerUid &&
+            confirmedScope != null &&
+            draftOwnerScope == confirmedScope
+        )
+    val canEditDraft = !sending && currentSenderUid != null && currentSenderUid != peerUid
+    val canSendDraft = draft.isNotBlank() && canEditDraft && draftMatchesCurrentOwner
+
+    LaunchedEffect(authScopeKey, currentSenderUid, sessionRetry) {
+        if (!isAuthPending) {
+            sessionConfirming = false
+            sessionConfirmFailed = false
+            return@LaunchedEffect
+        }
+        sessionConfirming = true
+        sessionConfirmFailed = false
+        try {
+            val session = api.auth.getCurrentSession(forceRefresh = sessionRetry > 0)
+            if (session == null && api.auth.authScopeKey.value.startsWith("auth_")) {
+                sessionConfirmFailed = true
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            sessionConfirmFailed = true
+        } finally {
+            sessionConfirming = false
+        }
+    }
+
+    LaunchedEffect(authScopeKey, peerUid, currentSenderUid) {
+        if (draft.isNotEmpty() && !isAuthPending && !draftMatchesCurrentOwner) {
+            draft = ""
+            draftOwnerScope = ""
+            draftOwnerPeerUid = 0
+        }
+        if (authScopeKey == lastAuthScopeKey) return@LaunchedEffect
+        val currentOwnerScope = (state as? LoadState.Ready)?.value?.ownerScope
+        val isVerifiedColdStartResolution =
+            lastAuthScopeKey.startsWith("auth_") &&
+                authScopeKey.startsWith("uid_") &&
+                currentOwnerScope == authScopeKey
+        lastAuthScopeKey = authScopeKey
+        if (!isVerifiedColdStartResolution) {
+            loadOlderJob?.cancel()
+            loadOlderJob = null
+            sendJob?.cancel()
+            sendJob = null
+            sending = false
+            if (!draftMatchesCurrentOwner) {
+                draft = ""
+                draftOwnerScope = ""
+                draftOwnerPeerUid = 0
+            }
+            requestGeneration++
+            isRefreshing = false
+            state = LoadState.Loading
+            reload++
+        }
+    }
 
     LaunchedEffect(peerUid, reload) {
         loadOlderJob?.cancel()
         val generation = ++requestGeneration
+        val requestScope = api.auth.authScopeKey.value
         val currentReady = state as? LoadState.Ready
         if (currentReady != null) {
             if (currentReady.value.isLoadingOlder) {
@@ -354,15 +517,36 @@ internal fun PrivateMessageChatScreen(
             state = LoadState.Loading
         }
         val result = load { api.privateMessages.getMessages(peerUid = peerUid, page = null) }
-        if (generation != requestGeneration) return@LaunchedEffect
+        val currentScope = api.auth.authScopeKey.value
+        val requestAccepted = requestScope == currentScope ||
+            (requestScope.startsWith("auth_") && currentScope.startsWith("uid_"))
+        if (generation != requestGeneration || !requestAccepted) {
+            return@LaunchedEffect
+        }
         isRefreshing = false
         when (result) {
             is LoadState.Ready -> {
+                val resolvedOwnerScope = result.value.ownerUid?.let { "uid_$it" }
+                val scopeAccepted = resolvedOwnerScope != null && (
+                    currentScope == resolvedOwnerScope ||
+                        (currentScope.startsWith("auth_") && resolvedOwnerScope.startsWith("uid_"))
+                    )
+                if (!scopeAccepted) {
+                    val mismatchMessage = resources.getString(R.string.auth_state_changed_reload)
+                    if (currentReady == null) {
+                        state = LoadState.Failed(mismatchMessage)
+                    } else {
+                        scope.launch { snackbarHostState.showSnackbar(mismatchMessage) }
+                    }
+                    return@LaunchedEffect
+                }
                 state = LoadState.Ready(
                     PmChatContent(
                         messages = result.value.messages.distinctBy { it.pmid },
                         loadedPage = result.value.page,
                         hasOlderMessages = result.value.hasOlderMessages,
+                        ownerScope = resolvedOwnerScope,
+                        requestScope = requestScope,
                     ),
                 )
             }
@@ -382,13 +566,37 @@ internal fun PrivateMessageChatScreen(
         if (isRefreshing || !current.hasOlderMessages || current.isLoadingOlder || current.loadedPage <= 1) return
         val olderPage = current.loadedPage - 1
         val generation = requestGeneration
+        val requestScope = api.auth.authScopeKey.value
+        val canPaginateFromScope = isPmContentOwnedByScope(
+            ownerScope = current.ownerScope,
+            requestScope = current.requestScope,
+            currentScope = requestScope,
+        )
+        if (!canPaginateFromScope) return
         state = LoadState.Ready(current.copy(isLoadingOlder = true, loadOlderError = null))
         loadOlderJob?.cancel()
         loadOlderJob = scope.launch {
-            when (val fetched = load { api.privateMessages.getMessages(peerUid = peerUid, page = olderPage) }) {
+            val fetched = load { api.privateMessages.getMessages(peerUid = peerUid, page = olderPage) }
+            val currentScope = api.auth.authScopeKey.value
+            val latest = (state as? LoadState.Ready)?.value ?: return@launch
+            val currentScopeValid = isPmContentOwnedByScope(
+                ownerScope = latest.ownerScope,
+                requestScope = latest.requestScope,
+                currentScope = currentScope,
+            )
+            if (generation != requestGeneration || !currentScopeValid) return@launch
+            when (fetched) {
                 is LoadState.Ready -> {
-                    if (generation != requestGeneration) return@launch
-                    val latest = (state as? LoadState.Ready)?.value ?: return@launch
+                    val responseOwnerScope = fetched.value.ownerUid?.let { "uid_$it" }
+                    if (responseOwnerScope == null || responseOwnerScope != latest.ownerScope) {
+                        state = LoadState.Ready(
+                            latest.copy(
+                                isLoadingOlder = false,
+                                loadOlderError = resources.getString(R.string.auth_state_changed_reload),
+                            ),
+                        )
+                        return@launch
+                    }
                     val older = fetched.value
                     val existingIds = latest.messages.mapTo(mutableSetOf()) { it.pmid }
                     val prepended = older.messages.filter { existingIds.add(it.pmid) }
@@ -397,23 +605,20 @@ internal fun PrivateMessageChatScreen(
                             messages = prepended + latest.messages,
                             loadedPage = older.page,
                             hasOlderMessages = older.hasOlderMessages,
+                            ownerScope = responseOwnerScope,
+                            requestScope = latest.requestScope,
                             isLoadingOlder = false,
                             loadOlderError = null,
                         ),
                     )
                 }
                 is LoadState.Failed -> {
-                    if (generation == requestGeneration) {
-                        val latest = (state as? LoadState.Ready)?.value
-                        if (latest != null) {
-                            state = LoadState.Ready(
-                                latest.copy(
-                                    isLoadingOlder = false,
-                                    loadOlderError = fetched.message,
-                                ),
-                            )
-                        }
-                    }
+                    state = LoadState.Ready(
+                        latest.copy(
+                            isLoadingOlder = false,
+                            loadOlderError = fetched.message,
+                        ),
+                    )
                 }
                 LoadState.Loading -> Unit
             }
@@ -422,15 +627,27 @@ internal fun PrivateMessageChatScreen(
 
     fun sendCurrentDraft() {
         val text = draft.trim()
-        if (text.isEmpty() || sending) return
+        val senderUid = currentSenderUid ?: return
+        if (!canSendDraft || text.isEmpty()) return
+        val submitScope = api.auth.authScopeKey.value
         sending = true
-        scope.launch {
+        sendJob = scope.launch {
+            val currentJob = coroutineContext[Job]
             val errorMessage = try {
                 api.privateMessages.sendMessage(
-                    SendPrivateMessageInput(toUid = peerUid, message = text),
+                    SendPrivateMessageInput(
+                        toUid = peerUid,
+                        message = text,
+                        expectedSenderUid = senderUid,
+                    ),
                 )
-                draft = ""
-                reload++
+                val latestScope = api.auth.authScopeKey.value
+                if (latestScope == submitScope || latestScope == "uid_$senderUid") {
+                    draft = ""
+                    draftOwnerScope = ""
+                    draftOwnerPeerUid = 0
+                    reload++
+                }
                 null
             } catch (error: CancellationException) {
                 throw error
@@ -440,7 +657,10 @@ internal fun PrivateMessageChatScreen(
                     error.message ?: error::class.java.simpleName,
                 )
             } finally {
-                sending = false
+                if (sendJob === currentJob) {
+                    sending = false
+                    sendJob = null
+                }
             }
             if (errorMessage != null) {
                 snackbarHostState.showSnackbar(errorMessage)
@@ -463,12 +683,25 @@ internal fun PrivateMessageChatScreen(
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.weight(1f)) {
-                    LoadContent(
-                        state = state,
-                        padding = PaddingValues(0.dp),
-                        onRetry = { reload++ },
-                        failureMessage = (state as? LoadState.Failed)?.message.orEmpty(),
-                    ) { content ->
+                    val readyContent = (state as? LoadState.Ready)?.value
+                    val contentMatchesScope = readyContent != null && isPmContentOwnedByScope(
+                        ownerScope = readyContent.ownerScope,
+                        requestScope = readyContent.requestScope,
+                        currentScope = authScopeKey,
+                    )
+                    val visibleState = if (state is LoadState.Ready && !contentMatchesScope) {
+                        LoadState.Loading
+                    } else {
+                        state
+                    }
+                    val contentIdentityKey = if (contentMatchesScope) readyContent.ownerScope else authScopeKey
+                    key(contentIdentityKey) {
+                        LoadContent(
+                            state = visibleState,
+                            padding = PaddingValues(0.dp),
+                            onRetry = { reload++ },
+                            failureMessage = (visibleState as? LoadState.Failed)?.message.orEmpty(),
+                        ) { content ->
                         if (content.messages.isEmpty()) {
                             ScrollableEmptyState(
                                 title = displayTitle,
@@ -536,6 +769,35 @@ internal fun PrivateMessageChatScreen(
                             }
                         }
                     }
+                    }
+                }
+
+                if (isAuthPending && sessionConfirmFailed) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.pm_chat_session_confirm_failed),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = { sessionRetry++ },
+                                enabled = !sessionConfirming,
+                            ) {
+                                Text(stringResource(R.string.action_retry))
+                            }
+                        }
+                    }
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -551,16 +813,21 @@ internal fun PrivateMessageChatScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         OutlinedTextField(
-                            value = draft,
-                            onValueChange = { draft = it },
+                            value = if (draftMatchesCurrentOwner) draft else "",
+                            onValueChange = {
+                                val owner = confirmedScope ?: return@OutlinedTextField
+                                draft = it
+                                draftOwnerScope = owner
+                                draftOwnerPeerUid = peerUid
+                            },
                             modifier = Modifier.weight(1f),
                             placeholder = { Text(stringResource(R.string.pm_chat_input_hint)) },
-                            enabled = !sending,
+                            enabled = canEditDraft,
                             maxLines = 4,
                         )
                         IconButton(
                             onClick = ::sendCurrentDraft,
-                            enabled = draft.isNotBlank() && !sending,
+                            enabled = canSendDraft,
                         ) {
                             if (sending) {
                                 CircularProgressIndicator(
@@ -571,7 +838,7 @@ internal fun PrivateMessageChatScreen(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.Send,
                                     contentDescription = stringResource(R.string.pm_chat_send),
-                                    tint = if (draft.isNotBlank()) {
+                                    tint = if (canSendDraft) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)

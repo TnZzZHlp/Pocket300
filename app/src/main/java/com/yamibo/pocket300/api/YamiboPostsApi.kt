@@ -10,6 +10,7 @@ import com.yamibo.pocket300.logging.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -43,6 +44,7 @@ data class CreateThreadInput(
     val message: String,
     val typeId: Int? = null,
     val attachmentIds: List<Int> = emptyList(),
+    val expectedAuthorUid: Int? = null,
 )
 
 data class YamiboCreateThreadResult(
@@ -388,22 +390,32 @@ class YamiboPostsApi(private val client: YamiboClient) {
         require(message.isNotEmpty()) { "message must not be blank" }
         input.typeId?.let { require(it > 0) { "typeId must be a positive integer" } }
 
-        val session = YamiboAuthApi(client).requireSessionWithFormHash("百合会未返回发帖所需的校验值")
-        val response = client.requestMobileApi(
-            parameters = createThreadParameters(input),
-            form = createThreadForm(
-                formHash = session.formHash,
-                subject = subject,
-                message = message,
-                typeId = input.typeId,
-                attachmentIds = input.attachmentIds,
-            ),
-        )
-        val result = parseCreateThreadResult(response)
-        AppLogger.info(TAG) {
-            "New thread submitted in forum ${input.forumId}; threadId=${result.threadId}; pendingModeration=${result.pendingModeration}"
+        return client.authMutationMutex.withLock {
+            val session = YamiboAuthApi(client).requireSessionWithFormHash("百合会未返回发帖所需的校验值")
+            if (input.expectedAuthorUid != null && session.uid != input.expectedAuthorUid) {
+                throw YamiboApiException(
+                    YamiboApiErrorCode.SERVER_ERROR,
+                    "登录状态已变化，请重新确认后再发帖",
+                    serverCode = "auth_changed",
+                )
+            }
+            val response = client.requestMobileApi(
+                parameters = createThreadParameters(input),
+                form = createThreadForm(
+                    formHash = session.formHash,
+                    subject = subject,
+                    message = message,
+                    typeId = input.typeId,
+                    attachmentIds = input.attachmentIds,
+                ),
+                expectedUid = input.expectedAuthorUid,
+            )
+            val result = parseCreateThreadResult(response)
+            AppLogger.info(TAG) {
+                "New thread submitted in forum ${input.forumId}; threadId=${result.threadId}; pendingModeration=${result.pendingModeration}"
+            }
+            result
         }
-        return result
     }
 
     suspend fun getEditablePostForm(

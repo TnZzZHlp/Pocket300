@@ -63,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -94,6 +95,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import java.time.LocalDate
 import com.yamibo.pocket300.R
+import com.yamibo.pocket300.api.GUEST_AUTH_SCOPE_KEY
 import com.yamibo.pocket300.api.DEFAULT_SECURITY_QUESTIONS
 import com.yamibo.pocket300.api.LoginInput
 import com.yamibo.pocket300.api.SecurityQuestionOption
@@ -243,10 +245,32 @@ internal class ProfileCacheStore(
         checkInDay = dayProvider()
     }
 
+    fun matchesAuthScope(authScopeKey: String): Boolean {
+        if (!hasLoadedSession) return false
+        return when {
+            authScopeKey == GUEST_AUTH_SCOPE_KEY -> session == null
+            authScopeKey.startsWith("uid_") -> session != null && "uid_${session!!.uid}" == authScopeKey
+            else -> false
+        }
+    }
+
     fun clear() {
         session = null
         hasLoadedSession = true
         sessionLoadedAtMillis = clockMillis()
+        profileUid = null
+        profile = null
+        profileLoadedAtMillis = 0L
+        checkInUid = null
+        checkIn = null
+        checkInLoadedAtMillis = 0L
+        checkInDay = null
+    }
+
+    fun invalidate() {
+        session = null
+        hasLoadedSession = false
+        sessionLoadedAtMillis = 0L
         profileUid = null
         profile = null
         profileLoadedAtMillis = 0L
@@ -278,10 +302,26 @@ internal fun ProfileScreen(
     onMyReplies: (YamiboSession) -> Unit = {},
     onSettings: () -> Unit,
 ) {
+    val authScopeKey by api.auth.authScopeKey.collectAsState()
     var sessionState: LoadState<YamiboSession?> by remember {
-        mutableStateOf(ProfileScreenCache.initialSessionState())
+        val initial = ProfileScreenCache.initialSessionState()
+        val mismatchedCache = initial is LoadState.Ready && !ProfileScreenCache.matchesAuthScope(authScopeKey)
+        mutableStateOf(
+            if (mismatchedCache) {
+                if (authScopeKey == GUEST_AUTH_SCOPE_KEY) {
+                    ProfileScreenCache.clear()
+                    LoadState.Ready(null)
+                } else {
+                    ProfileScreenCache.invalidate()
+                    LoadState.Loading
+                }
+            } else {
+                initial
+            },
+        )
     }
     var sessionReload by remember { mutableIntStateOf(0) }
+    var forceSessionRefresh by remember { mutableStateOf(false) }
     var summaryRefreshToken by remember { mutableIntStateOf(0) }
     var isRefreshing by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -290,15 +330,58 @@ internal fun ProfileScreen(
     val historyCount = LocalReadingHistory.current.size
     val isLoggedIn = (sessionState as? LoadState.Ready)?.value != null
 
+    LaunchedEffect(authScopeKey) {
+        val currentSession = (sessionState as? LoadState.Ready)?.value
+        if (authScopeKey == GUEST_AUTH_SCOPE_KEY) {
+            if (currentSession != null || !ProfileScreenCache.matchesAuthScope(authScopeKey)) {
+                isRefreshing = false
+                ProfileScreenCache.clear()
+                sessionState = LoadState.Ready(null)
+            }
+        } else if (authScopeKey.startsWith("uid_")) {
+            val needsReload = sessionState is LoadState.Failed ||
+                (sessionState is LoadState.Ready && (currentSession == null || "uid_${currentSession.uid}" != authScopeKey))
+            if (needsReload) {
+                isRefreshing = false
+                ProfileScreenCache.invalidate()
+                sessionState = LoadState.Loading
+                forceSessionRefresh = false
+                sessionReload++
+            }
+        } else if (authScopeKey.startsWith("auth_")) {
+            val needsReload = currentSession != null ||
+                !ProfileScreenCache.matchesAuthScope(authScopeKey) ||
+                sessionState is LoadState.Failed
+            if (needsReload) {
+                isRefreshing = false
+                ProfileScreenCache.invalidate()
+                sessionState = LoadState.Loading
+                forceSessionRefresh = true
+                sessionReload++
+            }
+        }
+    }
+
     LaunchedEffect(sessionReload) {
-        if (sessionReload == 0 && ProfileScreenCache.isSessionFresh()) {
+        if (sessionReload == 0 && ProfileScreenCache.isSessionFresh() && ProfileScreenCache.matchesAuthScope(authScopeKey)) {
             return@LaunchedEffect
         }
-        val result = load { api.auth.getCurrentSession(forceRefresh = sessionReload > 0) }
+        val shouldForceRefresh = forceSessionRefresh
+        forceSessionRefresh = false
+        val result = load { api.auth.getCurrentSession(forceRefresh = shouldForceRefresh) }
         if (result is LoadState.Ready) {
             ProfileScreenCache.saveSession(result.value)
+            sessionState = mergeProfileRefresh(sessionState, result)
+        } else if (result is LoadState.Failed) {
+            val cached = api.auth.peekCurrentSession()
+            val latestScope = api.auth.authScopeKey.value
+            if (cached != null && latestScope == "uid_${cached.uid}") {
+                ProfileScreenCache.saveSession(cached)
+                sessionState = LoadState.Ready(cached)
+            } else {
+                sessionState = mergeProfileRefresh(sessionState, result)
+            }
         }
-        sessionState = mergeProfileRefresh(sessionState, result)
     }
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger > 0) listState.animateScrollToItem(0)
@@ -342,6 +425,7 @@ internal fun ProfileScreen(
                     current.message,
                     onRetry = {
                         sessionState = LoadState.Loading
+                        forceSessionRefresh = true
                         sessionReload++
                     },
                 )
@@ -359,6 +443,15 @@ internal fun ProfileScreen(
                     ProfileScreenCache.saveSession(it)
                     sessionState = LoadState.Ready(it)
                     onAuthStateChanged()
+                }
+            } else if (authScopeKey != "uid_${current.value.uid}") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
                 }
             } else {
                 ProfileSummary(
@@ -440,13 +533,15 @@ private fun LoginPanel(
         )
     }
     var expanded by remember { mutableStateOf(false) }
-    var submitting by remember { mutableStateOf(false) }
+    var pendingLoginInput by remember { mutableStateOf<LoginInput?>(null) }
+    val submitting = pendingLoginInput != null
     var error by remember { mutableStateOf<String?>(null) }
     val canSubmit = account.isNotBlank() && password.isNotBlank() && !submitting
 
     fun triggerSubmit() {
         if (canSubmit) {
-            submitting = true
+            pendingLoginInput = LoginInput(account, password, answer, selectedQuestion)
+            expanded = false
             error = null
         }
     }
@@ -519,6 +614,7 @@ private fun LoginPanel(
                     OutlinedTextField(
                         value = account,
                         onValueChange = { account = it; error = null },
+                        enabled = !submitting,
                         label = { Text(stringResource(R.string.profile_account_label)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
@@ -527,6 +623,7 @@ private fun LoginPanel(
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it; error = null },
+                        enabled = !submitting,
                         label = { Text(stringResource(R.string.profile_password_label)) },
                         singleLine = true,
                         visualTransformation = if (passwordVisible) {
@@ -560,12 +657,13 @@ private fun LoginPanel(
                     )
                     ExposedDropdownMenuBox(
                         expanded = expanded,
-                        onExpandedChange = { expanded = it },
+                        onExpandedChange = { if (!submitting) expanded = it },
                     ) {
                         OutlinedTextField(
                             value = questions.firstOrNull { it.id == selectedQuestion }?.label.orEmpty(),
                             onValueChange = {},
                             readOnly = true,
+                            enabled = !submitting,
                             label = { Text(stringResource(R.string.profile_security_question_label)) },
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
                             modifier = Modifier
@@ -592,6 +690,7 @@ private fun LoginPanel(
                         OutlinedTextField(
                             value = answer,
                             onValueChange = { answer = it; error = null },
+                            enabled = !submitting,
                             label = { Text(stringResource(R.string.profile_security_answer_label)) },
                             singleLine = true,
                             visualTransformation = if (answerVisible) {
@@ -644,14 +743,14 @@ private fun LoginPanel(
             }
         }
     }
-    if (submitting) LaunchedEffect(account, password, selectedQuestion, answer) {
-        when (val result =
-            load { api.auth.login(LoginInput(account, password, answer, selectedQuestion)) }) {
+    LaunchedEffect(pendingLoginInput) {
+        val input = pendingLoginInput ?: return@LaunchedEffect
+        when (val result = load { api.auth.login(input) }) {
             is LoadState.Ready -> onLoggedIn(result.value)
             is LoadState.Failed -> error = result.message
             LoadState.Loading -> Unit
         }
-        submitting = false
+        pendingLoginInput = null
     }
 }
 
@@ -1129,7 +1228,11 @@ private fun ProfileSummary(
             .onFailure { failure ->
                 if (failure is CancellationException) throw failure
                 AppLogger.warn(TAG, failure) { "Logout failed" }
-                error = failure.message ?: logoutFailedMessage
+                if (!api.auth.isAuthenticated.value) {
+                    onLoggedOut()
+                } else {
+                    error = failure.message ?: logoutFailedMessage
+                }
             }
         loggingOut = false
     }

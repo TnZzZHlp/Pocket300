@@ -37,6 +37,7 @@ import com.yamibo.pocket300.ui.icons.EditNote
 import com.yamibo.pocket300.ui.icons.ExpandMore
 import com.yamibo.pocket300.ui.icons.Forum
 import com.yamibo.pocket300.ui.icons.PushPin
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -57,10 +58,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -98,6 +101,8 @@ import com.yamibo.pocket300.ui.editor.VisualReplyDraft
 import com.yamibo.pocket300.ui.editor.VisualReplyEditor
 import com.yamibo.pocket300.ui.load
 import com.yamibo.pocket300.ui.theme.PocketMotion
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private data class ForumContent(
@@ -148,6 +153,7 @@ internal fun ForumScreen(
     val context = LocalContext.current
     val resources = LocalResources.current
     val isAuthenticated by api.auth.isAuthenticated.collectAsState()
+    val authScopeKey by api.auth.authScopeKey.collectAsState()
     val cachedSnapshot = remember(forumId) { forumSnapshots[forumId] }
     var reload by remember { mutableStateOf(0) }
     var lastHandledAuthVersion by rememberSaveable(forumId) { mutableIntStateOf(authStateVersion) }
@@ -168,11 +174,58 @@ internal fun ForumScreen(
     }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
+    val latestAuthStateVersion by rememberUpdatedState(authStateVersion)
+    var newThreadVisible by rememberSaveable(forumId) { mutableStateOf(false) }
+    val draftStore = remember(context) { EditorDraftStore(context) }
+    var currentSessionUid by remember { mutableStateOf<Int?>(null) }
+    var sessionUidFailed by remember { mutableStateOf(false) }
+    var newThreadSubject by rememberSaveable(forumId) { mutableStateOf("") }
+    var newThreadTypeId by rememberSaveable(forumId) { mutableStateOf<Int?>(null) }
+    val newThreadDraft = rememberSaveable(forumId, saver = VisualReplyDraft.Saver) { VisualReplyDraft() }
+    var draftOwnerUid by rememberSaveable(forumId) { mutableIntStateOf(0) }
+    var newThreadSubmitting by remember { mutableStateOf(false) }
+    var newThreadSubmitJob by remember { mutableStateOf<Job?>(null) }
+    var permissionReload by remember { mutableIntStateOf(0) }
+    var postPermissionState by remember(forumId, isAuthenticated, authStateVersion) {
+        mutableStateOf<LoadState<ForumPostPermission>>(LoadState.Loading)
+    }
+
+    fun persistAndClearDraftForCurrentOwner() {
+        val ownerUid = draftOwnerUid
+        if (ownerUid > 0) {
+            draftStore.saveNewThreadDraft(
+                uid = ownerUid,
+                forumId = forumId,
+                draft = PersistedNewThreadDraft(
+                    subject = newThreadSubject,
+                    typeId = newThreadTypeId,
+                    text = newThreadDraft.text,
+                    previews = newThreadDraft.previews,
+                ),
+            )
+        }
+        newThreadSubject = ""
+        newThreadTypeId = null
+        newThreadDraft.text = ""
+        newThreadDraft.previews = emptyMap()
+        draftOwnerUid = 0
+    }
+
     LaunchedEffect(authStateVersion) {
         if (authStateVersion != lastHandledAuthVersion) {
             lastHandledAuthVersion = authStateVersion
             forumSnapshots.remove(forumId)
             restoreCachedPage = false
+            state = LoadState.Loading
+            threadLoadError = null
+            loadMoreError = null
+            newThreadSubmitJob?.cancel()
+            newThreadSubmitJob = null
+            newThreadSubmitting = false
+            persistAndClearDraftForCurrentOwner()
+            newThreadVisible = false
+            currentSessionUid = null
+            postPermissionState = LoadState.Loading
             pageNumber = 1
             reload++
         }
@@ -229,32 +282,35 @@ internal fun ForumScreen(
         refreshingThreads = false
     }
     val readyPage = (state as? LoadState.Ready)?.value?.page
-    var newThreadVisible by rememberSaveable(forumId) { mutableStateOf(false) }
-    val draftStore = remember(context) { EditorDraftStore(context) }
-    var currentSessionUid by remember { mutableStateOf<Int?>(null) }
-    var newThreadSubject by rememberSaveable(forumId) { mutableStateOf("") }
-    var newThreadTypeId by rememberSaveable(forumId) { mutableStateOf<Int?>(null) }
-    val newThreadDraft = rememberSaveable(forumId, saver = VisualReplyDraft.Saver) { VisualReplyDraft() }
-    var restoredDraftUid by rememberSaveable(forumId) { mutableIntStateOf(0) }
-    var newThreadSubmitting by remember { mutableStateOf(false) }
-    var permissionReload by remember { mutableIntStateOf(0) }
-    var postPermissionState by remember(forumId, isAuthenticated) {
-        mutableStateOf<LoadState<ForumPostPermission>>(LoadState.Loading)
-    }
 
-    LaunchedEffect(isAuthenticated) {
-        currentSessionUid = if (isAuthenticated) {
-            runCatching { api.auth.getCurrentSession()?.uid }.getOrNull()
+    LaunchedEffect(isAuthenticated, authStateVersion, authScopeKey, permissionReload) {
+        sessionUidFailed = false
+        val nextUid = if (isAuthenticated) {
+            authScopeKey.removePrefix("uid_").takeIf { authScopeKey.startsWith("uid_") }?.toIntOrNull()
+                ?: try {
+                    api.auth.getCurrentSession()?.uid
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    sessionUidFailed = true
+                    null
+                }
         } else {
             null
         }
-    }
-    LaunchedEffect(forumId, currentSessionUid) {
-        val uid = currentSessionUid ?: return@LaunchedEffect
-        if (restoredDraftUid != uid) {
-            restoredDraftUid = uid
+        if (draftOwnerUid > 0 && draftOwnerUid != (nextUid ?: 0)) {
+            newThreadSubmitJob?.cancel()
+            newThreadSubmitJob = null
+            newThreadSubmitting = false
+            persistAndClearDraftForCurrentOwner()
+            newThreadVisible = false
+            postPermissionState = LoadState.Loading
+        }
+        currentSessionUid = nextUid
+        if (nextUid != null && nextUid > 0 && draftOwnerUid != nextUid) {
+            draftOwnerUid = nextUid
             if (newThreadSubject.isBlank() && newThreadDraft.text.isBlank() && newThreadDraft.previews.isEmpty()) {
-                draftStore.loadNewThreadDraft(uid, forumId)?.let { persisted ->
+                draftStore.loadNewThreadDraft(nextUid, forumId)?.let { persisted ->
                     newThreadSubject = persisted.subject
                     newThreadTypeId = persisted.typeId
                     newThreadDraft.text = persisted.text
@@ -264,7 +320,7 @@ internal fun ForumScreen(
         }
     }
 
-    LaunchedEffect(newThreadVisible, forumId, isAuthenticated, permissionReload) {
+    LaunchedEffect(newThreadVisible, forumId, isAuthenticated, authStateVersion, permissionReload) {
         if (newThreadVisible && isAuthenticated) {
             postPermissionState = LoadState.Loading
             postPermissionState = load { api.posts.checkNewThreadPermission(forumId) }
@@ -494,6 +550,35 @@ internal fun ForumScreen(
         val typeRequired = perm?.requireThreadType == true
         val effectiveTypeId = newThreadTypeId?.takeIf { id -> threadTypes.any { it.id == id } }
         val hasValidType = !typeRequired || effectiveTypeId != null
+        val activeDraftUid = draftOwnerUid.takeIf { it > 0 }
+        val uidConfirmed = activeDraftUid != null &&
+            currentSessionUid == activeDraftUid &&
+            (authScopeKey == "uid_$activeDraftUid" || authScopeKey.startsWith("auth_"))
+        if (!uidConfirmed) {
+            AlertDialog(
+                onDismissRequest = { newThreadVisible = false },
+                title = { Text(stringResource(R.string.forum_new_thread_title)) },
+                text = {
+                    if (sessionUidFailed) {
+                        Text(stringResource(R.string.profile_auth_status_unavailable))
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                },
+                confirmButton = {
+                    if (sessionUidFailed) {
+                        TextButton(onClick = { permissionReload++ }) {
+                            Text(stringResource(R.string.action_retry))
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { newThreadVisible = false }) {
+                        Text(stringResource(R.string.custom_list_cancel))
+                    }
+                },
+            )
+        } else key(activeDraftUid) {
         val canSubmitNewThread = canPost && newThreadSubject.trim().isNotEmpty() && hasValidType
         VisualReplyEditor(
             posts = api.posts,
@@ -502,7 +587,8 @@ internal fun ForumScreen(
             subject = readyPage.forum.name.ifBlank { stringResource(R.string.forum_new_thread_title) },
             draft = newThreadDraft,
             submitting = newThreadSubmitting,
-            threadClosed = !canPost,
+            threadClosed = false,
+            editorEnabled = canPost,
             submitEnabledExtra = canSubmitNewThread,
             headerContent = {
                 Column(
@@ -595,7 +681,8 @@ internal fun ForumScreen(
                 }
             },
             onDismiss = {
-                currentSessionUid?.let { uid ->
+                val ownerUid = draftOwnerUid.takeIf { it > 0 } ?: currentSessionUid
+                ownerUid?.let { uid ->
                     draftStore.saveNewThreadDraft(
                         uid = uid,
                         forumId = forumId,
@@ -612,56 +699,72 @@ internal fun ForumScreen(
             onSubmit = { text, attachmentIds ->
                 val subject = newThreadSubject.trim()
                 val message = text.trim()
-                if (!newThreadSubmitting && canSubmitNewThread && subject.isNotEmpty() && message.isNotEmpty()) {
+                val submitUid = draftOwnerUid.takeIf { it > 0 } ?: currentSessionUid
+                if (!newThreadSubmitting && canSubmitNewThread && submitUid != null && subject.isNotEmpty() && message.isNotEmpty()) {
+                    val submitAuthVersion = latestAuthStateVersion
                     newThreadSubmitting = true
-                    coroutineScope.launch {
-                        val result = load {
-                            api.posts.createThread(
-                                CreateThreadInput(
-                                    forumId = forumId,
-                                    subject = subject,
-                                    message = message,
-                                    typeId = effectiveTypeId,
-                                    attachmentIds = attachmentIds,
-                                ),
-                            )
-                        }
-                        when (result) {
-                            is LoadState.Ready -> {
-                                newThreadSubject = ""
-                                newThreadTypeId = null
-                                newThreadDraft.clear()
-                                currentSessionUid?.let { uid -> draftStore.clearNewThreadDraft(uid, forumId) }
-                                newThreadVisible = false
-                                forumSnapshots.remove(forumId)
-                                pageNumber = 1
-                                reload++
-                                Toast.makeText(
-                                    context,
-                                    resources.getString(
-                                        if (result.value.pendingModeration) {
-                                            R.string.forum_new_thread_pending_moderation
-                                        } else {
-                                            R.string.forum_new_thread_submitted
-                                        },
+                    newThreadSubmitJob = coroutineScope.launch {
+                        val currentJob = coroutineContext[Job]
+                        try {
+                            val result = load {
+                                api.posts.createThread(
+                                    CreateThreadInput(
+                                        forumId = forumId,
+                                        subject = subject,
+                                        message = message,
+                                        typeId = effectiveTypeId,
+                                        attachmentIds = attachmentIds,
+                                        expectedAuthorUid = submitUid,
                                     ),
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                                val createdTid = result.value.threadId
-                                if (createdTid != null && !result.value.pendingModeration) {
-                                    onNewThreadCreated(createdTid)
+                                )
+                            }
+                            val currentScope = api.auth.authScopeKey.value
+                            val scopeMatchesSubmitter = currentScope == "uid_$submitUid"
+                            if (submitAuthVersion != latestAuthStateVersion || !scopeMatchesSubmitter) {
+                                return@launch
+                            }
+                            when (result) {
+                                is LoadState.Ready -> {
+                                    newThreadSubject = ""
+                                    newThreadTypeId = null
+                                    newThreadDraft.clear()
+                                    draftStore.clearNewThreadDraft(submitUid, forumId)
+                                    newThreadVisible = false
+                                    forumSnapshots.remove(forumId)
+                                    pageNumber = 1
+                                    reload++
+                                    Toast.makeText(
+                                        context,
+                                        resources.getString(
+                                            if (result.value.pendingModeration) {
+                                                R.string.forum_new_thread_pending_moderation
+                                            } else {
+                                                R.string.forum_new_thread_submitted
+                                            },
+                                        ),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                    val createdTid = result.value.threadId
+                                    if (createdTid != null && !result.value.pendingModeration) {
+                                        onNewThreadCreated(createdTid)
+                                    }
                                 }
+                                is LoadState.Failed -> {
+                                    Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                                }
+                                LoadState.Loading -> Unit
                             }
-                            is LoadState.Failed -> {
-                                Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                        } finally {
+                            if (newThreadSubmitJob === currentJob) {
+                                newThreadSubmitting = false
+                                newThreadSubmitJob = null
                             }
-                            LoadState.Loading -> Unit
                         }
-                        newThreadSubmitting = false
                     }
                 }
             },
         )
+        }
     }
 }
 

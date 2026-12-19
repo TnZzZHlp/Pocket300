@@ -226,6 +226,9 @@
     <string name="home_forum_stats_placeholder">-- 主题  ·  -- 帖子</string>
     <string name="home_forum_stats_loading_description">板块统计暂不可用</string>
     <string name="home_forum_empty_error">未获取到有效板块数据</string>
+    <string name="home_forum_auth_mismatch_error">登录状态已变化，请重试加载板块</string>
+    <string name="home_forum_retrying">正在重新加载板块</string>
+    <string name="auth_state_changed_reload">登录状态已变化，请重新加载</string>
     <string name="home_today_badge">今日 +%1$s</string>
     <string name="home_open_forum">进入%1$s</string>
     <string name="rating_details_title">评分详情</string>
@@ -845,6 +848,7 @@
     <string name="pm_chat_send">发送</string>
     <string name="pm_chat_send_failed">发送失败：%1$s</string>
     <string name="pm_chat_load_older">加载更早消息</string>
+    <string name="pm_chat_session_confirm_failed">登录状态确认失败，暂时无法发送私信</string>
     <string name="user_profile_send_pm">发私信</string>
     <string name="thread_action_reply">回复</string>
     <string name="thread_reply_quote_post_action">引用回复第 %1$d 楼</string>

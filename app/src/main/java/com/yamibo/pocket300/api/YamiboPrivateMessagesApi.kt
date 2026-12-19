@@ -3,6 +3,7 @@ package com.yamibo.pocket300.api
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -21,6 +22,7 @@ data class YamiboPmConversationsPage(
     val conversations: List<YamiboPmConversation>,
     val page: Int,
     val hasNextPage: Boolean,
+    internal val ownerUid: Int? = null,
 )
 
 data class YamiboPmMessage(
@@ -40,11 +42,13 @@ data class YamiboPmChatPage(
     val messages: List<YamiboPmMessage>,
     val page: Int,
     val hasOlderMessages: Boolean,
+    internal val ownerUid: Int? = null,
 )
 
 data class SendPrivateMessageInput(
     val toUid: Int,
     val message: String,
+    val expectedSenderUid: Int? = null,
 )
 
 class YamiboPrivateMessagesApi(
@@ -53,54 +57,142 @@ class YamiboPrivateMessagesApi(
 ) {
     suspend fun getConversations(page: Int = 1): YamiboPmConversationsPage {
         require(page >= 1) { "Page must be at least 1" }
+        val metaSnapshot = client.captureMobileApiMetaSnapshot()
         val response = client.requestMobileApi(
-            mapOf(
+            parameters = mapOf(
                 "module" to "mypm",
                 "page" to page.toString(),
             ),
+            applyAuthMetadata = false,
         )
+        if (response.variables?.memberUidOrNull() == 0) {
+            // Commit explicit guest/logged-out state before throwing login-required error.
+            client.commitMobileApiMetadata(response, metaSnapshot)
+        }
         throwIfPmError(response)
         val variables = response.variables
             ?: throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "百合会未返回短消息列表")
-        val parsed = parsePmConversationsPage(variables, page)
-        if (page == 1 && !parsed.hasNextPage && parsed.conversations.none { it.isUnread }) {
-            client.clearUnreadPmCount()
+        val rawList = variables.opt("list")
+        val rawEntryCount = when (rawList) {
+            is JSONArray -> rawList.length()
+            is JSONObject -> rawList.length()
+            else -> throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "百合会未返回有效的短消息列表")
         }
-        return parsed
+        val parsed = parsePmConversationsPage(variables, page)
+        if (rawEntryCount > 0 && parsed.conversations.size < rawEntryCount) {
+            throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "百合会返回了无法解析的短消息列表")
+        }
+        val ownerUid = variables.memberUidOrNull()?.takeIf { it > 0 }
+            ?: throw YamiboApiException(
+                YamiboApiErrorCode.SERVER_ERROR,
+                "登录状态已变化，请重试",
+                serverCode = "auth_changed",
+            )
+        val acceptedVersion = client.commitMobileApiMetadata(response, metaSnapshot)
+            ?: throw YamiboApiException(
+                YamiboApiErrorCode.SERVER_ERROR,
+                "登录状态已变化，请重试",
+                serverCode = "auth_changed",
+            )
+        if (
+            !client.isAuthVersionValid(metaSnapshot.authVersion, allowColdStartContinuation = true) ||
+            !client.isAuthVersionValid(acceptedVersion)
+        ) {
+            throw YamiboApiException(
+                YamiboApiErrorCode.SERVER_ERROR,
+                "登录状态已变化，请重试",
+                serverCode = "auth_changed",
+            )
+        }
+        if (page == 1 && !parsed.hasNextPage && parsed.conversations.none { it.isUnread }) {
+            client.clearUnreadPmCount(
+                expectedAuthVersion = metaSnapshot.authVersion,
+                allowColdStartContinuation = true,
+                expectedUid = ownerUid,
+            )
+        }
+        return parsed.copy(ownerUid = ownerUid)
     }
 
     suspend fun getMessages(peerUid: Int, page: Int? = null): YamiboPmChatPage {
         require(peerUid > 0) { "peerUid must be positive" }
         if (page != null) require(page >= 1) { "Page must be at least 1" }
+        val metaSnapshot = client.captureMobileApiMetaSnapshot()
         val params = buildMap {
             put("module", "mypm")
             put("subop", "view")
             put("touid", peerUid.toString())
             if (page != null) put("page", page.toString())
         }
-        val response = client.requestMobileApi(params)
+        val response = client.requestMobileApi(params, applyAuthMetadata = false)
+        val rawUid = response.variables?.memberUidOrNull()
+        if (rawUid == 0) {
+            client.commitMobileApiMetadata(response, metaSnapshot)
+        }
         throwIfPmError(response)
         val variables = response.variables
             ?: throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "百合会未返回私信对话内容")
-        return parsePmChatPage(variables, peerUid, page)
+        val rawList = variables.opt("list")
+        val rawEntryCount = when (rawList) {
+            is JSONArray -> rawList.length()
+            is JSONObject -> rawList.length()
+            else -> throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "百合会返回了无效的私信对话格式")
+        }
+        val parsed = parsePmChatPage(variables, peerUid, page)
+        if (rawEntryCount > 0 && parsed.messages.size < rawEntryCount) {
+            throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "百合会返回了无法解析的私信对话内容")
+        }
+        val ownerUid = variables.memberUidOrNull()?.takeIf { it > 0 }
+            ?: throw YamiboApiException(
+                YamiboApiErrorCode.SERVER_ERROR,
+                "登录状态已变化，请重试",
+                serverCode = "auth_changed",
+            )
+        val acceptedVersion = client.commitMobileApiMetadata(response, metaSnapshot)
+            ?: throw YamiboApiException(
+                YamiboApiErrorCode.SERVER_ERROR,
+                "登录状态已变化，请重试",
+                serverCode = "auth_changed",
+            )
+        if (
+            !client.isAuthVersionValid(metaSnapshot.authVersion, allowColdStartContinuation = true) ||
+            !client.isAuthVersionValid(acceptedVersion)
+        ) {
+            throw YamiboApiException(
+                YamiboApiErrorCode.SERVER_ERROR,
+                "登录状态已变化，请重试",
+                serverCode = "auth_changed",
+            )
+        }
+        return parsed.copy(ownerUid = ownerUid)
     }
 
     suspend fun sendMessage(input: SendPrivateMessageInput) {
         require(input.toUid > 0) { "toUid must be positive" }
         val trimmed = input.message.trim()
         require(trimmed.isNotEmpty()) { "私信内容不能为空" }
-        val session = auth.requireSessionWithFormHash("请先登录百合会后再发送私信")
-        if (session.uid == input.toUid) {
-            throw YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "不能给自己发送私信")
+        client.authMutationMutex.withLock {
+            val session = auth.requireSessionWithFormHash("请先登录百合会后再发送私信")
+            if (input.expectedSenderUid != null && session.uid != input.expectedSenderUid) {
+                throw YamiboApiException(
+                    YamiboApiErrorCode.SERVER_ERROR,
+                    "登录状态已变化，请重新确认后再发送私信",
+                    serverCode = "auth_changed",
+                )
+            }
+            if (session.uid == input.toUid) {
+                throw YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, "不能给自己发送私信")
+            }
+            val response = client.requestMobileApi(
+                parameters = mapOf(
+                    "module" to "sendpm",
+                    "pmsubmit" to "yes",
+                ),
+                form = buildSendPmForm(input.copy(message = trimmed), session.formHash),
+                expectedUid = input.expectedSenderUid,
+            )
+            validateSendPmResponse(response)
         }
-        val response = client.requestMobileApi(
-            parameters = mapOf(
-                "module" to "sendpm",
-                "pmsubmit" to "yes",
-            ),
-            form = buildSendPmForm(input.copy(message = trimmed), session.formHash),
-        )
-        validateSendPmResponse(response)
     }
 }
 
@@ -225,7 +317,8 @@ internal fun parsePmChatPage(
         val authorName = entry.optString("author", "").trim()
             .ifEmpty { entry.optString("msgfrom", "").trim() }
             .ifEmpty { if (authorId > 0) "UID $authorId" else "" }
-        val message = cleanPmHtml(entry.optString("message", ""))
+        val rawMessage = entry.stringOrNull("message") ?: return@mapIndexedNotNull null
+        val message = cleanPmHtml(rawMessage)
         if (message.isBlank()) return@mapIndexedNotNull null
         val dateline = formatPmDateline(entry.opt("dateline")?.toString())
         YamiboPmMessage(
@@ -272,6 +365,12 @@ private fun formatPmDateline(raw: String?): String {
 
 private fun cleanPmHtml(raw: String): String = raw
     .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+    .replace(pmImgTagPattern) { match ->
+        val alt = pmImgAltPattern.find(match.value)?.let { m ->
+            m.groupValues[1].ifEmpty { m.groupValues[2] }.trim()
+        }.orEmpty()
+        if (alt.isNotEmpty()) "[$alt]" else "[图片]"
+    }
     .replace(Regex("<[^>]+>"), "")
     .replace("&nbsp;", " ")
     .replace("&amp;", "&")
@@ -282,6 +381,9 @@ private fun cleanPmHtml(raw: String): String = raw
     .replace(Regex("[ \\t\\r]+"), " ")
     .replace(Regex("\\n\\s*\\n+"), "\n")
     .trim()
+
+private val pmImgTagPattern = Regex("""<img\b[^>]*>""", RegexOption.IGNORE_CASE)
+private val pmImgAltPattern = Regex("""\balt\s*=\s*(?:"([^"]*)"|'([^']*)')""", RegexOption.IGNORE_CASE)
 
 private val PM_OK_CODES = setOf("do_success", "succeed")
 private val SEND_PM_SUCCESS_CODES = setOf("do_success", "sendpm_success", "message_send_result", "succeed")
