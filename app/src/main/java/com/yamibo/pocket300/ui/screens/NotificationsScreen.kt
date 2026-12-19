@@ -29,7 +29,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,9 +71,18 @@ private data class NotificationsContent(
     val items: List<YamiboNotification>,
     val page: Int,
     val hasNextPage: Boolean,
+    val ownerScope: String,
+    val requestScope: String,
     val isLoadingMore: Boolean = false,
     val loadMoreError: String? = null,
 )
+
+private fun isNotificationContentOwnedByScope(
+    ownerScope: String,
+    requestScope: String,
+    currentScope: String,
+): Boolean = ownerScope == currentScope ||
+    (currentScope.startsWith("auth_") && requestScope == currentScope)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,13 +97,35 @@ internal fun NotificationsScreen(
     var isRefreshing by remember { mutableStateOf(false) }
     var loadMoreJob by remember { mutableStateOf<Job?>(null) }
     var requestGeneration by remember { mutableLongStateOf(0L) }
+    val authScopeKey by api.auth.authScopeKey.collectAsState()
+    var lastAuthScopeKey by remember { mutableStateOf(authScopeKey) }
     val context = LocalContext.current
+    val authMismatchMessage = stringResource(R.string.auth_state_changed_reload)
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(authScopeKey) {
+        if (authScopeKey == lastAuthScopeKey) return@LaunchedEffect
+        val currentOwnerScope = (state as? LoadState.Ready)?.value?.ownerScope
+        val isVerifiedColdStartResolution =
+            lastAuthScopeKey.startsWith("auth_") &&
+                authScopeKey.startsWith("uid_") &&
+                currentOwnerScope == authScopeKey
+        lastAuthScopeKey = authScopeKey
+        if (!isVerifiedColdStartResolution) {
+            loadMoreJob?.cancel()
+            loadMoreJob = null
+            requestGeneration++
+            isRefreshing = false
+            state = LoadState.Loading
+            reload++
+        }
+    }
 
     LaunchedEffect(category, reload) {
         loadMoreJob?.cancel()
         val generation = ++requestGeneration
+        val requestScope = api.auth.authScopeKey.value
         val currentReady = state as? LoadState.Ready
         if (currentReady != null) {
             if (currentReady.value.isLoadingMore) {
@@ -105,15 +138,35 @@ internal fun NotificationsScreen(
         val result = load {
             api.notifications.getNotifications(page = 1, category = category)
         }
-        if (generation != requestGeneration) return@LaunchedEffect
+        val currentScope = api.auth.authScopeKey.value
+        val requestAccepted = requestScope == currentScope ||
+            (requestScope.startsWith("auth_") && currentScope.startsWith("uid_"))
+        if (generation != requestGeneration || !requestAccepted) {
+            return@LaunchedEffect
+        }
         isRefreshing = false
         when (result) {
             is LoadState.Ready -> {
+                val resolvedOwnerScope = result.value.ownerUid?.let { "uid_$it" }
+                val scopeAccepted = resolvedOwnerScope != null && (
+                    currentScope == resolvedOwnerScope ||
+                        (currentScope.startsWith("auth_") && resolvedOwnerScope.startsWith("uid_"))
+                    )
+                if (!scopeAccepted) {
+                    if (currentReady == null) {
+                        state = LoadState.Failed(authMismatchMessage)
+                    } else {
+                        Toast.makeText(context, authMismatchMessage, Toast.LENGTH_SHORT).show()
+                    }
+                    return@LaunchedEffect
+                }
                 state = LoadState.Ready(
                     NotificationsContent(
                         items = result.value.items.distinctBy { it.id },
                         page = result.value.page,
                         hasNextPage = result.value.hasNextPage,
+                        ownerScope = resolvedOwnerScope,
+                        requestScope = requestScope,
                     ),
                 )
             }
@@ -134,20 +187,44 @@ internal fun NotificationsScreen(
         val nextPage = current.page + 1
         val expectedCategory = category
         val generation = requestGeneration
+        val requestScope = api.auth.authScopeKey.value
+        val canPaginateFromScope = isNotificationContentOwnedByScope(
+            ownerScope = current.ownerScope,
+            requestScope = current.requestScope,
+            currentScope = requestScope,
+        )
+        if (!canPaginateFromScope) return
         state = LoadState.Ready(current.copy(isLoadingMore = true, loadMoreError = null))
         loadMoreJob?.cancel()
         loadMoreJob = scope.launch {
-            when (
-                val fetched = load {
-                    api.notifications.getNotifications(
-                        page = nextPage,
-                        category = expectedCategory,
-                    )
-                }
-            ) {
+            val fetched = load {
+                api.notifications.getNotifications(
+                    page = nextPage,
+                    category = expectedCategory,
+                )
+            }
+            val currentScope = api.auth.authScopeKey.value
+            val latest = (state as? LoadState.Ready)?.value ?: return@launch
+            val currentScopeValid = isNotificationContentOwnedByScope(
+                ownerScope = latest.ownerScope,
+                requestScope = latest.requestScope,
+                currentScope = currentScope,
+            )
+            if (generation != requestGeneration || category != expectedCategory || !currentScopeValid) {
+                return@launch
+            }
+            when (fetched) {
                 is LoadState.Ready -> {
-                    if (generation != requestGeneration || category != expectedCategory) return@launch
-                    val latest = (state as? LoadState.Ready)?.value ?: return@launch
+                    val responseOwnerScope = fetched.value.ownerUid?.let { "uid_$it" }
+                    if (responseOwnerScope != null && responseOwnerScope != latest.ownerScope) {
+                        state = LoadState.Ready(
+                            latest.copy(
+                                isLoadingMore = false,
+                                loadMoreError = authMismatchMessage,
+                            ),
+                        )
+                        return@launch
+                    }
                     val pageResult = fetched.value
                     val existingIds = latest.items.mapTo(mutableSetOf()) { it.id }
                     val appended = pageResult.items.filter { existingIds.add(it.id) }
@@ -156,23 +233,20 @@ internal fun NotificationsScreen(
                             items = latest.items + appended,
                             page = pageResult.page,
                             hasNextPage = pageResult.hasNextPage,
+                            ownerScope = responseOwnerScope ?: latest.ownerScope,
+                            requestScope = latest.requestScope,
                             isLoadingMore = false,
                             loadMoreError = null,
                         ),
                     )
                 }
                 is LoadState.Failed -> {
-                    if (generation == requestGeneration && category == expectedCategory) {
-                        val latest = (state as? LoadState.Ready)?.value
-                        if (latest != null) {
-                            state = LoadState.Ready(
-                                latest.copy(
-                                    isLoadingMore = false,
-                                    loadMoreError = fetched.message,
-                                ),
-                            )
-                        }
-                    }
+                    state = LoadState.Ready(
+                        latest.copy(
+                            isLoadingMore = false,
+                            loadMoreError = fetched.message,
+                        ),
+                    )
                 }
                 LoadState.Loading -> Unit
             }
@@ -212,12 +286,25 @@ internal fun NotificationsScreen(
             }
 
             Box(modifier = Modifier.weight(1f)) {
-                LoadContent(
-                    state = state,
-                    padding = PaddingValues(0.dp),
-                    onRetry = { reload++ },
-                    failureMessage = (state as? LoadState.Failed)?.message.orEmpty(),
-                ) { content ->
+                val readyContent = (state as? LoadState.Ready)?.value
+                val contentMatchesScope = readyContent != null && isNotificationContentOwnedByScope(
+                    ownerScope = readyContent.ownerScope,
+                    requestScope = readyContent.requestScope,
+                    currentScope = authScopeKey,
+                )
+                val visibleState = if (state is LoadState.Ready && !contentMatchesScope) {
+                    LoadState.Loading
+                } else {
+                    state
+                }
+                val contentIdentityKey = if (contentMatchesScope) readyContent.ownerScope else authScopeKey
+                key(contentIdentityKey) {
+                    LoadContent(
+                        state = visibleState,
+                        padding = PaddingValues(0.dp),
+                        onRetry = { reload++ },
+                        failureMessage = (visibleState as? LoadState.Failed)?.message.orEmpty(),
+                    ) { content ->
                     if (content.items.isEmpty() && !content.hasNextPage) {
                         ScrollableEmptyState(
                             title = stringResource(R.string.notifications_empty_title),
@@ -266,6 +353,7 @@ internal fun NotificationsScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }

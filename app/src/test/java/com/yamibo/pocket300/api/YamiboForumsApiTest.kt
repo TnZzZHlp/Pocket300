@@ -72,6 +72,57 @@ class YamiboForumsApiTest {
         assertEquals(listOf(49, 16), result.categories[1].forums.map(YamiboForum::id))
     }
 
+    @Test
+    fun emptyFirstDuplicateCategoryDoesNotBlockLaterValidCategoryWithSameId() {
+        val result = parseForumIndex(
+            JSONObject(
+                """
+                {
+                  "forumlist": [
+                    {"fid":"5","name":"動漫區","posts":"10","threads":"2","todayposts":"1","description":""},
+                    {"fid":"49","name":"文學區","posts":"20","threads":"4","todayposts":"2","description":""}
+                  ],
+                  "catlist": [
+                    {"fid":"2","name":"江湖","forums":["999"]},
+                    {"fid":"2","name":"江湖","forums":["5","49"]}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val nonEmpty = result.categories.filter { it.forums.isNotEmpty() }
+        assertEquals(1, nonEmpty.size)
+        assertEquals(2, nonEmpty.single().id)
+        assertEquals(listOf(5, 49), nonEmpty.single().forums.map(YamiboForum::id))
+    }
+
+    @Test
+    fun blankNamedDuplicateCategoryOrForumDoesNotConsumeIdsOfLaterValidEntries() {
+        val result = parseForumIndex(
+            JSONObject(
+                """
+                {
+                  "forumlist": [
+                    {"fid":"5","name":"   ","posts":"1","threads":"1","todayposts":"0","description":""},
+                    {"fid":"5","name":"動漫區","posts":"10","threads":"2","todayposts":"1","description":""}
+                  ],
+                  "catlist": [
+                    {"fid":"2","name":"   ","forums":["5"]},
+                    {"fid":"2","name":"江湖","forums":["5"]}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        assertEquals(1, result.categories.size)
+        assertEquals(2, result.categories.single().id)
+        assertEquals("江湖", result.categories.single().name)
+        assertEquals(listOf(5), result.categories.single().forums.map(YamiboForum::id))
+        assertEquals("動漫區", result.categories.single().forums.single().name)
+    }
+
     private companion object {
         val FIXTURE = """
             {

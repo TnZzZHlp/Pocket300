@@ -1,6 +1,7 @@
 package com.yamibo.pocket300.ui.viewmodels
 
 import com.yamibo.pocket300.api.GUEST_AUTH_SCOPE_KEY
+import com.yamibo.pocket300.api.YamiboAuthState
 import com.yamibo.pocket300.api.YamiboForum
 import com.yamibo.pocket300.api.YamiboForumCategory
 import com.yamibo.pocket300.api.YamiboForumIndex
@@ -10,9 +11,9 @@ import com.yamibo.pocket300.data.ForumIndexCacheCoordinator
 import com.yamibo.pocket300.data.ForumIndexCacheStore
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -20,6 +21,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -65,11 +68,11 @@ class ForumIndexViewModelTest {
     private fun responseOf(
         index: YamiboForumIndex,
         scopeKey: String? = GUEST_AUTH_SCOPE_KEY,
-        cookieScopeKey: String = GUEST_AUTH_SCOPE_KEY,
+        cookieAliasScopeKey: String? = null,
     ) = YamiboForumIndexResponse(
         index = index,
         resolvedScopeKey = scopeKey,
-        cookieScopeKey = cookieScopeKey,
+        cookieAliasScopeKey = cookieAliasScopeKey,
     )
 
     private inline fun withTestDispatchers(
@@ -92,12 +95,12 @@ class ForumIndexViewModelTest {
         runBlocking {
             val (_, store) = memoryStore()
             val coordinator = ForumIndexCacheCoordinator(store, io)
-            val authScope = MutableStateFlow(GUEST_AUTH_SCOPE_KEY)
+            val authState = MutableStateFlow(YamiboAuthState(GUEST_AUTH_SCOPE_KEY))
             val gate = CompletableDeferred<YamiboForumIndexResponse>()
 
             val viewModel = ForumIndexViewModel(
                 cacheCoordinator = coordinator,
-                authScopeFlow = authScope,
+                authStateFlow = authState,
                 fetchForumIndex = { gate.await() },
                 scopeOverride = scope,
             )
@@ -129,37 +132,45 @@ class ForumIndexViewModelTest {
 
             val cacheReadStarted = CompletableDeferred<Unit>()
             val allowCacheRead = CompletableDeferred<Unit>()
+            val callbackError = AtomicReference<Throwable?>(null)
             val slowStore = ForumIndexCacheStore(
                 read = {
                     cacheReadStarted.complete(Unit)
-                    runBlocking { allowCacheRead.await() }
+                    runCatching {
+                        runBlocking { withTimeout(5_000) { allowCacheRead.await() } }
+                    }.onFailure { callbackError.compareAndSet(null, it) }.getOrThrow()
                     oldJsonSnapshot
                 },
                 write = { k, v -> storage[k] = v },
                 removeKeysMatching = { predicate -> storage.keys.removeIf(predicate) },
             )
-            val coordinator = ForumIndexCacheCoordinator(slowStore, io)
-            val authScope = MutableStateFlow(GUEST_AUTH_SCOPE_KEY)
-            val fresh = sampleIndex(5, 49, postCount = 999)
+            try {
+                val coordinator = ForumIndexCacheCoordinator(slowStore, io)
+                val authState = MutableStateFlow(YamiboAuthState(GUEST_AUTH_SCOPE_KEY))
+                val fresh = sampleIndex(5, 49, postCount = 999)
 
-            val viewModel = ForumIndexViewModel(
-                cacheCoordinator = coordinator,
-                authScopeFlow = authScope,
-                fetchForumIndex = { responseOf(fresh) },
-                scopeOverride = scope,
-            )
+                val viewModel = ForumIndexViewModel(
+                    cacheCoordinator = coordinator,
+                    authStateFlow = authState,
+                    fetchForumIndex = { responseOf(fresh) },
+                    scopeOverride = scope,
+                )
 
-            cacheReadStarted.await()
-            viewModel.awaitRefreshForTest()
-            assertTrue(viewModel.statsLoaded)
-            assertEquals(listOf(5, 49), viewModel.index.categories.single().forums.map(YamiboForum::id))
+                cacheReadStarted.await()
+                viewModel.awaitRefreshForTest()
+                assertTrue(viewModel.statsLoaded)
+                assertEquals(listOf(5, 49), viewModel.index.categories.single().forums.map(YamiboForum::id))
 
-            allowCacheRead.complete(Unit)
-            viewModel.awaitPendingWork()
+                allowCacheRead.complete(Unit)
+                viewModel.awaitPendingWork()
 
-            assertEquals(listOf(5, 49), viewModel.index.categories.single().forums.map(YamiboForum::id))
-            assertTrue(viewModel.statsLoaded)
-            assertEquals(999, viewModel.index.categories.single().forums.first().postCount)
+                assertNull(callbackError.get())
+                assertEquals(listOf(5, 49), viewModel.index.categories.single().forums.map(YamiboForum::id))
+                assertTrue(viewModel.statsLoaded)
+                assertEquals(999, viewModel.index.categories.single().forums.first().postCount)
+            } finally {
+                allowCacheRead.complete(Unit)
+            }
         }
     }
 
@@ -169,11 +180,11 @@ class ForumIndexViewModelTest {
             val (_, store) = memoryStore()
             store.save(GUEST_AUTH_SCOPE_KEY, sampleIndex(5, 49))
             val coordinator = ForumIndexCacheCoordinator(store, io)
-            val authScope = MutableStateFlow(GUEST_AUTH_SCOPE_KEY)
+            val authState = MutableStateFlow(YamiboAuthState(GUEST_AUTH_SCOPE_KEY))
 
             val viewModel = ForumIndexViewModel(
                 cacheCoordinator = coordinator,
-                authScopeFlow = authScope,
+                authStateFlow = authState,
                 fetchForumIndex = { responseOf(YamiboForumIndex(emptyList())) },
                 scopeOverride = scope,
             )
@@ -195,13 +206,13 @@ class ForumIndexViewModelTest {
         runBlocking {
             val (_, store) = memoryStore()
             val coordinator = ForumIndexCacheCoordinator(store, io)
-            val authScope = MutableStateFlow(GUEST_AUTH_SCOPE_KEY)
+            val authState = MutableStateFlow(YamiboAuthState(GUEST_AUTH_SCOPE_KEY))
             val initial = sampleIndex(5, 49, postCount = 321)
             var shouldFail = false
 
             val viewModel = ForumIndexViewModel(
                 cacheCoordinator = coordinator,
-                authScopeFlow = authScope,
+                authStateFlow = authState,
                 fetchForumIndex = {
                     if (shouldFail) throw IllegalStateException("网络中断")
                     responseOf(initial)
@@ -229,58 +240,62 @@ class ForumIndexViewModelTest {
             val (storage, baseStore) = memoryStore()
             val writeGate = CompletableDeferred<Unit>()
             val writeStarted = CompletableDeferred<Unit>()
+            val callbackError = AtomicReference<Throwable?>(null)
             var writeCount = 0
             val gatedStore = ForumIndexCacheStore(
                 read = { key -> storage[key] },
                 write = { key, value ->
                     if (++writeCount == 1) {
                         writeStarted.complete(Unit)
-                        runBlocking { writeGate.await() }
+                        runCatching {
+                            runBlocking { withTimeout(5_000) { writeGate.await() } }
+                        }.onFailure { callbackError.compareAndSet(null, it) }.getOrThrow()
                     }
                     storage[key] = value
                 },
                 removeKeysMatching = { predicate -> storage.keys.removeIf(predicate) },
             )
-            val coordinator = ForumIndexCacheCoordinator(gatedStore, io)
-            val authScope = MutableStateFlow(GUEST_AUTH_SCOPE_KEY)
-            var callCount = 0
-            val firstSuccess = sampleIndex(5, 49, postCount = 200)
-            val secondSuccess = sampleIndex(5, 49, 30, postCount = 400)
+            try {
+                val coordinator = ForumIndexCacheCoordinator(gatedStore, io)
+                val authState = MutableStateFlow(YamiboAuthState(GUEST_AUTH_SCOPE_KEY))
+                var callCount = 0
+                val firstSuccess = sampleIndex(5, 49, postCount = 200)
+                val secondSuccess = sampleIndex(5, 49, 30, postCount = 400)
 
-            val viewModel = ForumIndexViewModel(
-                cacheCoordinator = coordinator,
-                authScopeFlow = authScope,
-                fetchForumIndex = {
-                    when (++callCount) {
-                        1 -> responseOf(firstSuccess)
-                        2 -> responseOf(secondSuccess)
-                        else -> throw IllegalStateException("第三次失败")
-                    }
-                },
-                scopeOverride = scope,
-            )
+                val viewModel = ForumIndexViewModel(
+                    cacheCoordinator = coordinator,
+                    authStateFlow = authState,
+                    fetchForumIndex = {
+                        when (++callCount) {
+                            1 -> responseOf(firstSuccess)
+                            2 -> responseOf(secondSuccess)
+                            else -> throw IllegalStateException("第三次失败")
+                        }
+                    },
+                    scopeOverride = scope,
+                )
 
-            // First write holds the coordinator mutex.
-            writeStarted.await()
+                writeStarted.await()
 
-            // Second refresh succeeds and queues its write.
-            viewModel.refresh(ForumIndexRefreshMode.SILENT)
-            viewModel.awaitRefreshForTest()
-            assertEquals(listOf(5, 49, 30), viewModel.index.categories.single().forums.map(YamiboForum::id))
+                viewModel.refresh(ForumIndexRefreshMode.SILENT)
+                viewModel.awaitRefreshForTest()
+                assertEquals(listOf(5, 49, 30), viewModel.index.categories.single().forums.map(YamiboForum::id))
 
-            // Third refresh starts and fails while second write is still waiting on mutex.
-            viewModel.refresh(ForumIndexRefreshMode.SILENT)
-            viewModel.awaitRefreshForTest()
-            assertEquals(ForumIndexError.Message("第三次失败"), viewModel.loadError)
+                viewModel.refresh(ForumIndexRefreshMode.SILENT)
+                viewModel.awaitRefreshForTest()
+                assertEquals(ForumIndexError.Message("第三次失败"), viewModel.loadError)
 
-            // Release mutex; second successful result must still be persisted!
-            writeGate.complete(Unit)
-            viewModel.awaitPendingWork()
+                writeGate.complete(Unit)
+                viewModel.awaitPendingWork()
 
-            assertEquals(
-                listOf(5, 49, 30),
-                baseStore.loadOrDefault(GUEST_AUTH_SCOPE_KEY).categories.single().forums.map(YamiboForum::id),
-            )
+                assertNull(callbackError.get())
+                assertEquals(
+                    listOf(5, 49, 30),
+                    baseStore.loadOrDefault(GUEST_AUTH_SCOPE_KEY).categories.single().forums.map(YamiboForum::id),
+                )
+            } finally {
+                writeGate.complete(Unit)
+            }
         }
     }
 
@@ -289,21 +304,26 @@ class ForumIndexViewModelTest {
         runBlocking {
             val (_, store) = memoryStore()
             val coordinator = ForumIndexCacheCoordinator(store, io)
-            val authScope = MutableStateFlow(GUEST_AUTH_SCOPE_KEY)
+            val authState = MutableStateFlow(YamiboAuthState(GUEST_AUTH_SCOPE_KEY))
             val firstStarted = CompletableDeferred<Unit>()
             val releaseFirst = CompletableDeferred<YamiboForumIndexResponse>()
+            val firstCompleted = CompletableDeferred<Unit>()
             val secondStarted = CompletableDeferred<Unit>()
             val releaseSecond = CompletableDeferred<YamiboForumIndexResponse>()
             var callCount = 0
 
             val viewModel = ForumIndexViewModel(
                 cacheCoordinator = coordinator,
-                authScopeFlow = authScope,
+                authStateFlow = authState,
                 fetchForumIndex = {
                     when (++callCount) {
                         1 -> withContext(NonCancellable) {
-                            firstStarted.complete(Unit)
-                            releaseFirst.await()
+                            try {
+                                firstStarted.complete(Unit)
+                                releaseFirst.await()
+                            } finally {
+                                firstCompleted.complete(Unit)
+                            }
                         }
                         else -> {
                             secondStarted.complete(Unit)
@@ -325,9 +345,8 @@ class ForumIndexViewModelTest {
             assertFalse(viewModel.isRefreshing)
 
             releaseFirst.complete(responseOf(sampleIndex(16, postCount = 111)))
-            scope.coroutineContext[Job]!!.children.filter { it.isActive }.forEach {
-                // Only non-observer children finish; await specifically via a fresh turn.
-            }
+            firstCompleted.await()
+            withContext(scope.coroutineContext) { Unit }
             viewModel.awaitPendingWork()
 
             assertEquals(listOf(5, 49), viewModel.index.categories.single().forums.map(YamiboForum::id))
@@ -342,7 +361,7 @@ class ForumIndexViewModelTest {
             runBlocking {
                 val (_, store) = memoryStore()
                 val coordinator = ForumIndexCacheCoordinator(store, io)
-                val authScope = MutableStateFlow(GUEST_AUTH_SCOPE_KEY)
+                val authState = MutableStateFlow(YamiboAuthState(GUEST_AUTH_SCOPE_KEY))
                 val retryStarted = CompletableDeferred<Unit>()
                 val retryGate = CompletableDeferred<YamiboForumIndexResponse>()
                 val silentGate = CompletableDeferred<YamiboForumIndexResponse>()
@@ -350,7 +369,7 @@ class ForumIndexViewModelTest {
 
                 val viewModel = ForumIndexViewModel(
                     cacheCoordinator = coordinator,
-                    authScopeFlow = authScope,
+                    authStateFlow = authState,
                     fetchForumIndex = {
                         when (++callCount) {
                             1 -> throw IllegalStateException("首次失败")
@@ -385,37 +404,224 @@ class ForumIndexViewModelTest {
         }
 
     @Test(timeout = 10_000)
-    fun mismatchedResponseScopeDoesNotPolluteOldScopeCache() = withTestDispatchers { scope, io ->
+    fun mismatchedResponseScopeRetriesOnceWithoutPollutingCacheAndStopsOnPersistentMismatch() =
+        withTestDispatchers { scope, io ->
+            runBlocking {
+                val (_, store) = memoryStore()
+                val coordinator = ForumIndexCacheCoordinator(store, io)
+                val authState = MutableStateFlow(YamiboAuthState(GUEST_AUTH_SCOPE_KEY))
+                var callCount = 0
+
+                val viewModel = ForumIndexViewModel(
+                    cacheCoordinator = coordinator,
+                    authStateFlow = authState,
+                    fetchForumIndex = {
+                        callCount++
+                        responseOf(sampleIndex(5, 49, 30), scopeKey = "uid_99", cookieAliasScopeKey = "auth_99")
+                    },
+                    scopeOverride = scope,
+                )
+
+                viewModel.awaitPendingWork()
+
+                assertEquals(2, callCount)
+                assertEquals(ForumIndexError.AuthMismatch, viewModel.loadError)
+                assertFalse(viewModel.statsLoaded)
+                assertEquals(DEFAULT_FORUM_INDEX, store.loadOrDefault(GUEST_AUTH_SCOPE_KEY))
+                assertEquals(DEFAULT_FORUM_INDEX, store.loadOrDefault("uid_99"))
+            }
+        }
+
+    @Test(timeout = 10_000)
+    fun responseWithMissingIdentityDoesNotOverwriteCurrentIndexAndReportsAuthMismatch() =
+        withTestDispatchers { scope, io ->
+            runBlocking {
+                val (_, store) = memoryStore()
+                store.save(GUEST_AUTH_SCOPE_KEY, sampleIndex(5))
+                val coordinator = ForumIndexCacheCoordinator(store, io)
+                val authState = MutableStateFlow(YamiboAuthState(GUEST_AUTH_SCOPE_KEY))
+                var callCount = 0
+
+                val viewModel = ForumIndexViewModel(
+                    cacheCoordinator = coordinator,
+                    authStateFlow = authState,
+                    fetchForumIndex = {
+                        callCount++
+                        responseOf(sampleIndex(5, 49, 30), scopeKey = null)
+                    },
+                    scopeOverride = scope,
+                )
+
+                viewModel.awaitPendingWork()
+
+                assertEquals(2, callCount)
+                assertEquals(ForumIndexError.AuthMismatch, viewModel.loadError)
+                assertFalse(viewModel.statsLoaded)
+                assertEquals(listOf(5), viewModel.index.categories.single().forums.map(YamiboForum::id))
+            }
+        }
+
+    @Test(timeout = 10_000)
+    fun coldStartCookieAliasMismatchTriggersFullAccountSwitch() = withTestDispatchers { scope, io ->
         runBlocking {
             val (_, store) = memoryStore()
+            store.save("uid_1", sampleIndex(5, 49), cookieAliasScopeKey = "auth_cookie")
             val coordinator = ForumIndexCacheCoordinator(store, io)
-            val authScope = MutableStateFlow(GUEST_AUTH_SCOPE_KEY)
+            val authState = MutableStateFlow(YamiboAuthState("auth_cookie"))
+            val firstGate = CompletableDeferred<YamiboForumIndexResponse>()
             var callCount = 0
 
             val viewModel = ForumIndexViewModel(
                 cacheCoordinator = coordinator,
-                authScopeFlow = authScope,
+                authStateFlow = authState,
                 fetchForumIndex = {
-                    when (++callCount) {
-                        // Response belongs to uid_99 while authoritative scope is still guest.
-                        1 -> responseOf(sampleIndex(5, 49, 30), scopeKey = "uid_99", cookieScopeKey = "auth_99")
-                        else -> responseOf(sampleIndex(5), scopeKey = GUEST_AUTH_SCOPE_KEY)
+                    if (++callCount == 1) {
+                        firstGate.await()
+                    } else {
+                        responseOf(sampleIndex(30), scopeKey = "uid_2", cookieAliasScopeKey = "auth_cookie")
+                    }
+                },
+                scopeOverride = scope,
+            )
+
+            viewModel.awaitCacheLoadForTest()
+            assertEquals(listOf(5, 49), viewModel.index.categories.single().forums.map(YamiboForum::id))
+
+            authState.value = YamiboAuthState("uid_2")
+            withContext(scope.coroutineContext) { Unit }
+            viewModel.awaitPendingWork()
+
+            assertEquals(listOf(30), viewModel.index.categories.single().forums.map(YamiboForum::id))
+            assertTrue(viewModel.statsLoaded)
+            assertEquals(DEFAULT_FORUM_INDEX, store.loadOrDefault("uid_1"))
+            assertEquals(listOf(30), store.loadOrDefault("uid_2").categories.single().forums.map(YamiboForum::id))
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun cookieToUidTransitionDoesNotKeepNetworkDataBelongingToDifferentUid() = withTestDispatchers { scope, io ->
+        runBlocking {
+            val (_, store) = memoryStore()
+            val coordinator = ForumIndexCacheCoordinator(store, io)
+            val authState = MutableStateFlow(YamiboAuthState("auth_cookie"))
+            var callCount = 0
+
+            val viewModel = ForumIndexViewModel(
+                cacheCoordinator = coordinator,
+                authStateFlow = authState,
+                fetchForumIndex = {
+                    if (++callCount == 1) {
+                        responseOf(sampleIndex(5, 49), scopeKey = "uid_1")
+                    } else {
+                        responseOf(sampleIndex(30), scopeKey = "uid_2")
                     }
                 },
                 scopeOverride = scope,
             )
 
             viewModel.awaitPendingWork()
+            assertEquals(listOf(5, 49), viewModel.index.categories.single().forums.map(YamiboForum::id))
+            assertTrue(viewModel.statsLoaded)
+
+            authState.value = YamiboAuthState("uid_2")
+            withContext(scope.coroutineContext) { Unit }
+            viewModel.awaitPendingWork()
 
             assertEquals(2, callCount)
-            assertEquals(listOf(5), viewModel.index.categories.single().forums.map(YamiboForum::id))
-            assertEquals(
-                listOf(5),
-                store.loadOrDefault(GUEST_AUTH_SCOPE_KEY).categories.single().forums.map(YamiboForum::id),
-            )
-            assertEquals(DEFAULT_FORUM_INDEX, store.loadOrDefault("uid_99"))
+            assertEquals(listOf(30), viewModel.index.categories.single().forums.map(YamiboForum::id))
+            assertTrue(viewModel.statsLoaded)
+            assertEquals(DEFAULT_FORUM_INDEX, store.loadOrDefault("uid_1"))
         }
     }
+
+    @Test(timeout = 10_000)
+    fun oscillatingAuthScopeDuringFetchStopsAtAutoRefreshBudgetAndRecoversOnRealAuthChange() =
+        withTestDispatchers { scope, io ->
+            runBlocking {
+                val (_, store) = memoryStore()
+                val coordinator = ForumIndexCacheCoordinator(store, io)
+                val authState = MutableStateFlow(YamiboAuthState(GUEST_AUTH_SCOPE_KEY, explicitAuthEpoch = 0L))
+                var callCount = 0
+                var oscillate = true
+
+                val viewModel = ForumIndexViewModel(
+                    cacheCoordinator = coordinator,
+                    authStateFlow = authState,
+                    fetchForumIndex = {
+                        callCount++
+                        if (oscillate) {
+                            val nextScope = if (authState.value.scopeKey == GUEST_AUTH_SCOPE_KEY) "uid_1" else GUEST_AUTH_SCOPE_KEY
+                            authState.value = authState.value.copy(scopeKey = nextScope)
+                            yield()
+                            responseOf(sampleIndex(5), scopeKey = nextScope)
+                        } else {
+                            responseOf(sampleIndex(30), scopeKey = authState.value.scopeKey)
+                        }
+                    },
+                    scopeOverride = scope,
+                )
+
+                viewModel.awaitPendingWork()
+
+                assertEquals(2, callCount)
+                assertEquals(ForumIndexError.AuthMismatch, viewModel.loadError)
+                assertFalse(viewModel.statsLoaded)
+
+                oscillate = false
+                authState.value = YamiboAuthState("uid_2", explicitAuthEpoch = 1L)
+                withContext(scope.coroutineContext) { Unit }
+                viewModel.awaitPendingWork()
+
+                assertEquals(3, callCount)
+                assertNull(viewModel.loadError)
+                assertTrue(viewModel.statsLoaded)
+                assertEquals(listOf(30), viewModel.index.categories.single().forums.map(YamiboForum::id))
+            }
+        }
+
+    @Test(timeout = 10_000)
+    fun threeConsecutiveRealAuthTransitionsWhileFetchInFlightCompleteWithoutAuthMismatch() =
+        withTestDispatchers { scope, io ->
+            runBlocking {
+                val (_, store) = memoryStore()
+                val coordinator = ForumIndexCacheCoordinator(store, io)
+                val authState = MutableStateFlow(YamiboAuthState(GUEST_AUTH_SCOPE_KEY, explicitAuthEpoch = 0L))
+                val gates = List(3) { CompletableDeferred<YamiboForumIndexResponse>() }
+                val started = List(3) { CompletableDeferred<Unit>() }
+                var callCount = 0
+
+                val viewModel = ForumIndexViewModel(
+                    cacheCoordinator = coordinator,
+                    authStateFlow = authState,
+                    fetchForumIndex = {
+                        val current = ++callCount
+                        if (current <= 3) {
+                            started[current - 1].complete(Unit)
+                            gates[current - 1].await()
+                        } else {
+                            responseOf(sampleIndex(5, 49), scopeKey = "uid_1")
+                        }
+                    },
+                    scopeOverride = scope,
+                )
+
+                // guest -> uid_1 -> guest -> uid_1 while requests are in flight
+                started[0].await()
+                authState.value = YamiboAuthState("uid_1", explicitAuthEpoch = 1L)
+                started[1].await()
+                authState.value = YamiboAuthState(GUEST_AUTH_SCOPE_KEY, explicitAuthEpoch = 2L)
+                started[2].await()
+                authState.value = YamiboAuthState("uid_1", explicitAuthEpoch = 3L)
+
+                withContext(scope.coroutineContext) { Unit }
+                viewModel.awaitPendingWork()
+
+                assertEquals(4, callCount)
+                assertNull(viewModel.loadError)
+                assertTrue(viewModel.statsLoaded)
+                assertEquals(listOf(5, 49), viewModel.index.categories.single().forums.map(YamiboForum::id))
+            }
+        }
 
     @Test(timeout = 10_000)
     fun authScopeFlowChangeClearsAuthCachesAndResetsIndexEvenWithoutComposeCallback() =
@@ -425,18 +631,17 @@ class ForumIndexViewModelTest {
                 store.save(GUEST_AUTH_SCOPE_KEY, sampleIndex(5))
                 store.save("uid_1", sampleIndex(5, 49, 30), cookieAliasScopeKey = "auth_u1")
                 val coordinator = ForumIndexCacheCoordinator(store, io)
-                val authScope = MutableStateFlow("uid_1")
+                val authState = MutableStateFlow(YamiboAuthState("uid_1", explicitAuthEpoch = 1L))
 
                 var fetchCount = 0
                 var shouldFail = false
                 val viewModel = ForumIndexViewModel(
                     cacheCoordinator = coordinator,
-                    authScopeFlow = authScope,
-                    initialAuthStateVersion = 1,
+                    authStateFlow = authState,
                     fetchForumIndex = {
                         fetchCount++
                         if (shouldFail) throw IllegalStateException("离线")
-                        responseOf(sampleIndex(5, 49, 30, postCount = 500), scopeKey = "uid_1", cookieScopeKey = "auth_u1")
+                        responseOf(sampleIndex(5, 49, 30, postCount = 500), scopeKey = "uid_1", cookieAliasScopeKey = "auth_u1")
                     },
                     scopeOverride = scope,
                 )
@@ -446,15 +651,8 @@ class ForumIndexViewModelTest {
                 assertEquals(listOf(5, 49, 30), viewModel.index.categories.single().forums.map(YamiboForum::id))
                 assertTrue(viewModel.statsLoaded)
 
-                // Same authStateVersion is idempotent (no duplicate refresh).
-                viewModel.onAuthStateVersionChanged(1)
-                viewModel.awaitPendingWork()
-                assertEquals(1, fetchCount)
-
-                // Logout happens while offline via authScopeFlow directly (e.g., on ProfileScreen).
                 shouldFail = true
-                authScope.value = GUEST_AUTH_SCOPE_KEY
-                // Wait for collector + switchScope jobs on mainScope.
+                authState.value = YamiboAuthState(GUEST_AUTH_SCOPE_KEY, explicitAuthEpoch = 2L)
                 withContext(scope.coroutineContext) { Unit }
                 viewModel.awaitPendingWork()
 
@@ -464,6 +662,172 @@ class ForumIndexViewModelTest {
                 assertEquals(listOf(5), viewModel.index.categories.single().forums.map(YamiboForum::id))
                 assertEquals(DEFAULT_FORUM_INDEX, store.loadOrDefault("uid_1"))
                 assertEquals(DEFAULT_FORUM_INDEX, store.loadOrDefault("auth_u1"))
+            }
+        }
+
+    @Test(timeout = 10_000)
+    fun coldStartCookieAliasConflictWithUidOnlyResponseEvictsOldCacheAndConfirmsSession() =
+        withTestDispatchers { scope, io ->
+            runBlocking {
+                val (_, store) = memoryStore()
+                store.save("uid_1", sampleIndex(5, 49, 30), cookieAliasScopeKey = "auth_cookie")
+                val coordinator = ForumIndexCacheCoordinator(store, io)
+                val authState = MutableStateFlow(YamiboAuthState("auth_cookie"))
+                val releaseFirstFetch = CompletableDeferred<Unit>()
+                var confirmCalls = 0
+                var fetchCalls = 0
+
+                val viewModel = ForumIndexViewModel(
+                    cacheCoordinator = coordinator,
+                    authStateFlow = authState,
+                    fetchForumIndex = {
+                        val call = ++fetchCalls
+                        if (call == 1) {
+                            releaseFirstFetch.await()
+                        }
+                        // UID-only response for uid_2 (authState stays auth_cookie until confirmSession runs).
+                        responseOf(sampleIndex(5, 77, postCount = 200), scopeKey = "uid_2", cookieAliasScopeKey = "auth_cookie")
+                    },
+                    confirmSession = {
+                        confirmCalls++
+                        // Simulate confirmation failing so authState remains auth_cookie;
+                        // even then, uid_1's stale cached forums must have been evicted!
+                        throw IllegalStateException("session confirm offline")
+                    },
+                    scopeOverride = scope,
+                )
+
+                try {
+                    // Wait until the cached uid_1 forums are displayed via the stale auth_cookie alias.
+                    while (!viewModel.cacheLoaded) {
+                        kotlinx.coroutines.delay(5)
+                    }
+                    assertEquals(listOf(5, 49, 30), viewModel.index.categories.single().forums.map(YamiboForum::id))
+                    releaseFirstFetch.complete(Unit)
+                    viewModel.awaitPendingWork()
+                } finally {
+                    releaseFirstFetch.complete(Unit)
+                }
+
+                assertEquals(1, confirmCalls)
+                assertEquals(2, fetchCalls)
+                // After evicting uid_1 and clearing the stale alias, the retry accepted uid_2's live data!
+                assertEquals(listOf(5, 77), viewModel.index.categories.single().forums.map(YamiboForum::id))
+                assertTrue(viewModel.statsLoaded)
+                assertNull(viewModel.loadError)
+                assertEquals("uid_2", store.loadWithScope("auth_cookie").resolvedScopeKey)
+            }
+        }
+
+    @Test(timeout = 10_000)
+    fun coldStartAuthChangedExceptionEvictsOldCacheClearsAliasAndConfirmsSession() =
+        withTestDispatchers { scope, io ->
+            runBlocking {
+                val (_, store) = memoryStore()
+                store.save("uid_1", sampleIndex(5, 49, 30), cookieAliasScopeKey = "auth_cookie")
+                val coordinator = ForumIndexCacheCoordinator(store, io)
+                val authState = MutableStateFlow(YamiboAuthState("auth_cookie"))
+                val releaseFirstFetch = CompletableDeferred<Unit>()
+                var confirmCalls = 0
+                var fetchCalls = 0
+
+                val viewModel = ForumIndexViewModel(
+                    cacheCoordinator = coordinator,
+                    authStateFlow = authState,
+                    fetchForumIndex = {
+                        val call = ++fetchCalls
+                        if (call == 1) {
+                            releaseFirstFetch.await()
+                        }
+                        throw com.yamibo.pocket300.api.YamiboApiException(
+                            com.yamibo.pocket300.api.YamiboApiErrorCode.SERVER_ERROR,
+                            "登录状态已变化，请重试",
+                            serverCode = "auth_changed",
+                        )
+                    },
+                    confirmSession = {
+                        confirmCalls++
+                        throw IllegalStateException("offline")
+                    },
+                    scopeOverride = scope,
+                )
+
+                try {
+                    while (!viewModel.cacheLoaded) {
+                        kotlinx.coroutines.delay(5)
+                    }
+                    assertEquals(listOf(5, 49, 30), viewModel.index.categories.single().forums.map(YamiboForum::id))
+                    releaseFirstFetch.complete(Unit)
+                    viewModel.awaitPendingWork()
+                } finally {
+                    releaseFirstFetch.complete(Unit)
+                }
+
+                assertEquals(2, confirmCalls)
+                assertEquals(2, fetchCalls)
+                assertEquals(DEFAULT_FORUM_INDEX, viewModel.index)
+                assertFalse(viewModel.statsLoaded)
+                assertEquals(ForumIndexError.AuthMismatch, viewModel.loadError)
+                assertEquals(DEFAULT_FORUM_INDEX, store.loadOrDefault("auth_cookie"))
+            }
+        }
+
+    @Test(timeout = 10_000)
+    fun slowInFlightCacheReadCannotRepopulateIndexAfterColdStartAuthChangedEviction() =
+        withTestDispatchers { scope, io ->
+            runBlocking {
+                val (backing, baseStore) = memoryStore()
+                baseStore.save("uid_1", sampleIndex(5, 49, 30), cookieAliasScopeKey = "auth_cookie")
+                val cacheReadEntered = CompletableDeferred<Unit>()
+                val releaseCacheRead = CompletableDeferred<Unit>()
+                var blockFirstRead = true
+                val slowStore = ForumIndexCacheStore(
+                    read = { key ->
+                        if (blockFirstRead && key == ForumIndexCacheStore.aliasPreferenceKey("auth_cookie")) {
+                            blockFirstRead = false
+                            cacheReadEntered.complete(Unit)
+                            runBlocking { releaseCacheRead.await() }
+                        }
+                        backing[key]
+                    },
+                    write = { key, value -> backing[key] = value },
+                    removeKeysMatching = { predicate -> backing.keys.removeAll(predicate) },
+                )
+                val coordinator = ForumIndexCacheCoordinator(slowStore, io)
+                val authState = MutableStateFlow(YamiboAuthState("auth_cookie"))
+                val authChangedThrown = CompletableDeferred<Unit>()
+
+                val viewModel = ForumIndexViewModel(
+                    cacheCoordinator = coordinator,
+                    authStateFlow = authState,
+                    fetchForumIndex = {
+                        cacheReadEntered.await()
+                        authChangedThrown.complete(Unit)
+                        throw com.yamibo.pocket300.api.YamiboApiException(
+                            com.yamibo.pocket300.api.YamiboApiErrorCode.SERVER_ERROR,
+                            "登录状态已变化，请重试",
+                            serverCode = "auth_changed",
+                        )
+                    },
+                    confirmSession = { throw IllegalStateException("offline") },
+                    scopeOverride = scope,
+                )
+
+                try {
+                    authChangedThrown.await()
+                    // Give ViewModel a moment to process auth_changed and cancel/invalidate cacheLoadJob,
+                    // then release the blocked slow cache read.
+                    kotlinx.coroutines.delay(25)
+                    releaseCacheRead.complete(Unit)
+                    viewModel.awaitPendingWork()
+                } finally {
+                    releaseCacheRead.complete(Unit)
+                }
+
+                // Stale uid_1 cached forums MUST NOT repopulate the index!
+                assertEquals(DEFAULT_FORUM_INDEX, viewModel.index)
+                assertEquals(ForumIndexError.AuthMismatch, viewModel.loadError)
+                assertEquals(DEFAULT_FORUM_INDEX, baseStore.loadOrDefault("auth_cookie"))
             }
         }
 }

@@ -96,6 +96,7 @@ internal fun VisualReplyEditor(
     draft: VisualReplyDraft,
     submitting: Boolean,
     threadClosed: Boolean,
+    editorEnabled: Boolean = true,
     quoteBanner: String? = null,
     onClearQuote: (() -> Unit)? = null,
     submitEnabledExtra: Boolean = true,
@@ -122,7 +123,7 @@ internal fun VisualReplyEditor(
     val verificationVisible by Pocket300Application.wafGate.interactiveVerificationVisible.collectAsState()
     val imeVisible = WindowInsets.isImeVisible
     val busy = uploading || submitting || syncing
-    val editable = forumId > 0 && !threadClosed && !submitting
+    val editable = forumId > 0 && !threadClosed && editorEnabled && !submitting
     val hasDraftContent by remember(draft) { derivedStateOf(structuralEqualityPolicy()) { draft.text.isNotBlank() } }
 
     LaunchedEffect(posts, smileyLoadAttempt, threadClosed) {

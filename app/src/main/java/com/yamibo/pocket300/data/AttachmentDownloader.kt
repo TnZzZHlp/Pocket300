@@ -37,7 +37,7 @@ internal object AttachmentDownloader {
 
     private val authenticatedClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .cookieJar(AndroidCookieJar())
+            .cookieJar(AndroidCookieJar(allowAuthCookieWrites = false))
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .followRedirects(false)

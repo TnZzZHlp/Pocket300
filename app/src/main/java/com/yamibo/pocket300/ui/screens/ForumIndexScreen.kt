@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -64,11 +63,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -96,25 +97,18 @@ import java.text.NumberFormat
 internal fun ForumIndexScreen(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
-    authStateVersion: Int,
     scrollToTopTrigger: Int = 0,
     onForum: (YamiboForum) -> Unit,
     onSearch: (() -> Unit)?,
 ) {
     val applicationContext = LocalContext.current.applicationContext
     val viewModelFactory = remember(applicationContext) {
-        ForumIndexViewModel.factory(
-            context = applicationContext,
-            initialAuthStateVersion = authStateVersion,
-        )
+        ForumIndexViewModel.factory(context = applicationContext)
     }
     val viewModel: ForumIndexViewModel = viewModel(factory = viewModelFactory)
-    val listState = rememberLazyListState()
+    val listState = remember { LazyListState() }
     val coroutineScope = rememberCoroutineScope()
     var lastHandledScrollToTopTrigger by rememberSaveable { mutableIntStateOf(scrollToTopTrigger) }
-    LaunchedEffect(authStateVersion) {
-        viewModel.onAuthStateVersionChanged(authStateVersion)
-    }
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger != lastHandledScrollToTopTrigger) {
             lastHandledScrollToTopTrigger = scrollToTopTrigger
@@ -124,6 +118,7 @@ internal fun ForumIndexScreen(
     val resolvedErrorMessage = when (val error = viewModel.loadError) {
         null -> null
         ForumIndexError.EmptyResponse -> stringResource(R.string.home_forum_empty_error)
+        ForumIndexError.AuthMismatch -> stringResource(R.string.home_forum_auth_mismatch_error)
         is ForumIndexError.Message -> error.text.ifBlank { stringResource(R.string.load_failed_title) }
     }
     ScreenScaffold(
@@ -201,6 +196,7 @@ private fun ForumIndexContent(
     var savedFirstVisibleKey by rememberSaveable { mutableStateOf<String?>(null) }
     var savedFirstVisibleOffset by rememberSaveable { mutableIntStateOf(0) }
     var scrollRestored by remember { mutableStateOf(savedFirstVisibleKey == null) }
+    var userScrolled by remember { mutableStateOf(false) }
     val reducedMotion = rememberReducedMotion()
     val placementSpec = if (reducedMotion) null else PocketMotion.offsetEnterTween()
     var displayedError by remember { mutableStateOf<String?>(null) }
@@ -209,15 +205,29 @@ private fun ForumIndexContent(
         if (loadError != null) displayedError = loadError
     }
 
-    LaunchedEffect(cacheLoaded, index, collapsedSet) {
-        if (!scrollRestored && cacheLoaded) {
-            val targetKey = savedFirstVisibleKey
-            if (targetKey != null && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
-                val targetIndex = findItemIndexByKey(index, collapsedSet, targetKey)
-                if (targetIndex >= 0) {
-                    listState.scrollToItem(targetIndex, savedFirstVisibleOffset.coerceAtLeast(0))
-                }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                if (scrolling) userScrolled = true
             }
+    }
+
+    LaunchedEffect(cacheLoaded, statsLoaded, loadError, index, collapsedSet, userScrolled) {
+        if (scrollRestored) return@LaunchedEffect
+        val targetKey = savedFirstVisibleKey
+        if (targetKey == null || userScrolled) {
+            scrollRestored = true
+            return@LaunchedEffect
+        }
+        if (!cacheLoaded && !statsLoaded) return@LaunchedEffect
+        val targetIndex = findItemIndexByKey(index, collapsedSet, targetKey)
+        if (targetIndex >= 0) {
+            listState.scrollToItem(targetIndex, savedFirstVisibleOffset.coerceAtLeast(0))
+            if (statsLoaded || (cacheLoaded && loadError != null)) {
+                scrollRestored = true
+            }
+        } else if (statsLoaded || (cacheLoaded && loadError != null)) {
             scrollRestored = true
         }
     }
@@ -225,8 +235,9 @@ private fun ForumIndexContent(
     LaunchedEffect(listState, scrollRestored) {
         if (!scrollRestored) return@LaunchedEffect
         snapshotFlow {
-            val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
-            (first?.key?.toString()) to listState.firstVisibleItemScrollOffset
+            val firstIndex = listState.firstVisibleItemIndex
+            val firstItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstIndex }
+            (firstItem?.key?.toString()) to listState.firstVisibleItemScrollOffset
         }
             .distinctUntilChanged()
             .collect { (key, offset) ->
@@ -334,9 +345,14 @@ private fun ForumIndexRefreshErrorBanner(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            val retryLabel = stringResource(R.string.action_retry)
+            val retryingLabel = stringResource(R.string.home_forum_retrying)
             TextButton(
                 onClick = onRetry,
                 enabled = !retrying,
+                modifier = Modifier.semantics {
+                    contentDescription = if (retrying) retryingLabel else retryLabel
+                },
                 colors = ButtonDefaults.textButtonColors(
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 ),
@@ -479,7 +495,7 @@ private fun ForumCard(
                     modifier = if (statsLoaded) {
                         Modifier
                     } else {
-                        Modifier.clearAndSetSemantics { contentDescription = statsLoadingDescription }
+                        Modifier.clearAndSetSemantics { text = AnnotatedString(statsLoadingDescription) }
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

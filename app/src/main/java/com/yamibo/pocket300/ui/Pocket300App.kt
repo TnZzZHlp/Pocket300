@@ -145,6 +145,8 @@ fun Pocket300App() {
     PocketTheme(colorTheme = colorTheme) {
         val navController = rememberNavController()
         val noticeCounts by api.noticeCounts.collectAsState()
+        val authScopeKey by api.auth.authScopeKey.collectAsState()
+        var lastHandledAuthScopeKey by remember { mutableStateOf(authScopeKey) }
         var authStateVersion by rememberSaveable { mutableIntStateOf(0) }
         var homeScrollToTop by rememberSaveable { mutableIntStateOf(0) }
         var listScrollToTop by rememberSaveable { mutableIntStateOf(0) }
@@ -161,6 +163,18 @@ fun Pocket300App() {
         }
         val isTopLevel = visibleTabs.any { it.route == route }
 
+        LaunchedEffect(authScopeKey) {
+            if (authScopeKey == lastHandledAuthScopeKey) return@LaunchedEffect
+            val isColdStartUidResolution =
+                lastHandledAuthScopeKey.startsWith("auth_") && authScopeKey.startsWith("uid_")
+            lastHandledAuthScopeKey = authScopeKey
+            if (!isColdStartUidResolution) {
+                SharedUserProfileCache.clear()
+                SharedUserThreadsCache.clear()
+                clearForumSnapshots()
+                authStateVersion++
+            }
+        }
         LaunchedEffect(authStateVersion) {
             if (authStateVersion > 0) clearForumSnapshots()
             runCatching { api.auth.getCurrentSession() }
@@ -231,7 +245,6 @@ fun Pocket300App() {
                 ForumIndexScreen(
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = this,
-                    authStateVersion = authStateVersion,
                     scrollToTopTrigger = homeScrollToTop,
                     onForum = { navController.navigate("forum/${it.id}") },
                     onSearch = if (isAuthenticated) ({ navController.navigate("search") }) else null,
@@ -410,9 +423,12 @@ fun Pocket300App() {
                     unreadNotificationsCount = noticeCounts.unreadNotifications,
                     unreadPmCount = noticeCounts.newPm,
                     onAuthStateChanged = {
-                        SharedUserProfileCache.clear()
-                        SharedUserThreadsCache.clear()
-                        authStateVersion++
+                        if (authScopeKey == lastHandledAuthScopeKey) {
+                            SharedUserProfileCache.clear()
+                            SharedUserThreadsCache.clear()
+                            clearForumSnapshots()
+                            authStateVersion++
+                        }
                     },
                     onDownloads = { navController.navigate("downloads") },
                     onHistory = { navController.navigate("history") },

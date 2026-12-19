@@ -69,6 +69,10 @@ class Pocket300Application : Application(), ImageLoaderFactory {
     private fun observeForumIndexAuthScope() {
         appScope.launch {
             var previousScope = api.auth.authScopeKey.value
+            if (previousScope == GUEST_AUTH_SCOPE_KEY) {
+                // Compensate for any prior logout/expiry where process ended before cleanup completed.
+                forumIndexCache.clearAuthenticatedCaches()
+            }
             api.auth.authScopeKey.collect { nextScope ->
                 val switchedAwayFromAuth = previousScope != GUEST_AUTH_SCOPE_KEY &&
                     nextScope != previousScope &&

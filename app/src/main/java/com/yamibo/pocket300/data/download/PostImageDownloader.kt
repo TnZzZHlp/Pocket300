@@ -41,7 +41,7 @@ fun interface PostImageDownloader {
  * attachment authorization.
  */
 class OkHttpPostImageDownloader(
-    cookieJar: CookieJar = AndroidCookieJar(),
+    cookieJar: CookieJar = AndroidCookieJar(allowAuthCookieWrites = false),
     timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
     private val userAgent: String = POCKET300_USER_AGENT,
     private val requestGate: YamiboRequestGate? = null,
