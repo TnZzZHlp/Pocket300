@@ -4,12 +4,15 @@ import android.app.Application
 import android.widget.Toast
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import com.yamibo.pocket300.api.GUEST_AUTH_SCOPE_KEY
 import com.yamibo.pocket300.api.YamiboApi
 import com.yamibo.pocket300.api.YamiboClient
 import com.yamibo.pocket300.api.YamiboWafGate
 import com.yamibo.pocket300.data.BangumiAuthStore
 import com.yamibo.pocket300.data.BangumiSession
 import com.yamibo.pocket300.data.BookshelfCoverCache
+import com.yamibo.pocket300.data.ForumIndexCacheCoordinator
+import com.yamibo.pocket300.data.ForumIndexCacheStore
 import com.yamibo.pocket300.data.download.ThreadDownloadManager
 import com.yamibo.pocket300.logging.AppLogger
 import com.yamibo.pocket300.ui.BookshelfCoverFetcher
@@ -27,6 +30,10 @@ class Pocket300Application : Application(), ImageLoaderFactory {
     internal val bookshelfCoverCache by lazy {
         BookshelfCoverCache(File(filesDir, BookshelfCoverCache.DIRECTORY_NAME))
     }
+    internal val forumIndexCache by lazy {
+        ForumIndexCacheCoordinator(ForumIndexCacheStore(this))
+    }
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val bangumiOAuthCallbacks = Channel<String>(Channel.BUFFERED)
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
@@ -41,7 +48,7 @@ class Pocket300Application : Application(), ImageLoaderFactory {
     }
 
     private fun observeBangumiOAuthCallbacks() {
-        CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
+        appScope.launch {
             for (uri in bangumiOAuthCallbacks) {
                 val success = try {
                     bangumiSession.finishOAuth(uri)
@@ -59,11 +66,28 @@ class Pocket300Application : Application(), ImageLoaderFactory {
         }
     }
 
+    private fun observeForumIndexAuthScope() {
+        appScope.launch {
+            var previousScope = api.auth.authScopeKey.value
+            api.auth.authScopeKey.collect { nextScope ->
+                val switchedAwayFromAuth = previousScope != GUEST_AUTH_SCOPE_KEY &&
+                    nextScope != previousScope &&
+                    !(previousScope.startsWith(ForumIndexCacheStore.COOKIE_SCOPE_PREFIX) &&
+                        nextScope.startsWith(ForumIndexCacheStore.UID_SCOPE_PREFIX))
+                previousScope = nextScope
+                if (switchedAwayFromAuth) {
+                    forumIndexCache.clearAuthenticatedCaches()
+                }
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         AppLogger.initialize(BuildConfig.DEBUG)
         ThreadDownloadManager.getInstance(this)
         observeBangumiOAuthCallbacks()
+        observeForumIndexAuthScope()
         AppLogger.info(TAG) { "Application process started" }
     }
 

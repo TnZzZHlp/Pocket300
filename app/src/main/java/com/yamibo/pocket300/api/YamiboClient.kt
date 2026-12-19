@@ -121,27 +121,19 @@ class YamiboClient(
         .build(),
     internal val clockMillis: () -> Long = { System.currentTimeMillis() },
 ) {
-    private val _isAuthenticated = MutableStateFlow(
-        runCatching { hasDiscuzAuthCookie(cookieJar.loadForRequest(YAMIBO_ORIGIN.toHttpUrl())) }
-            .getOrDefault(false),
-    )
+    private val initialCookieScopeKey: String = runCatching {
+        discuzAuthScopeKey(cookieJar.loadForRequest(YAMIBO_ORIGIN.toHttpUrl()))
+    }.getOrDefault(GUEST_AUTH_SCOPE_KEY)
+
+    private val _isAuthenticated = MutableStateFlow(initialCookieScopeKey != GUEST_AUTH_SCOPE_KEY)
     val isAuthenticated: StateFlow<Boolean> = _isAuthenticated.asStateFlow()
 
-    private val _authScopeKey = MutableStateFlow(computeAuthScopeKey())
+    private val _authScopeKey = MutableStateFlow(initialCookieScopeKey)
     val authScopeKey: StateFlow<String> = _authScopeKey.asStateFlow()
 
-    private fun computeAuthScopeKey(authenticated: Boolean? = null, uid: Int? = null): String {
-        if (authenticated == false) return GUEST_AUTH_SCOPE_KEY
-        val cookieScope = runCatching {
-            discuzAuthScopeKey(cookieJar.loadForRequest(YAMIBO_ORIGIN.toHttpUrl()))
-        }.getOrDefault(GUEST_AUTH_SCOPE_KEY)
-        if (cookieScope != GUEST_AUTH_SCOPE_KEY) return cookieScope
-        return if (authenticated == true && uid != null && uid > 0) {
-            "uid_$uid"
-        } else {
-            GUEST_AUTH_SCOPE_KEY
-        }
-    }
+    internal fun readCookieScopeKey(): String = runCatching {
+        discuzAuthScopeKey(cookieJar.loadForRequest(YAMIBO_ORIGIN.toHttpUrl()))
+    }.getOrDefault(GUEST_AUTH_SCOPE_KEY)
 
     private val _noticeCounts = MutableStateFlow(YamiboNoticeCounts())
     val noticeCounts: StateFlow<YamiboNoticeCounts> = _noticeCounts.asStateFlow()
@@ -169,7 +161,10 @@ class YamiboClient(
                     authVersion++
                 }
             } else {
-                _authScopeKey.value = computeAuthScopeKey(authenticated = true, uid = lastKnownUid)
+                val uid = lastKnownUid
+                if (uid != null && uid > 0) {
+                    _authScopeKey.value = "uid_$uid"
+                }
                 if (!previousAuth) {
                     authVersion++
                 }
@@ -177,8 +172,14 @@ class YamiboClient(
         }
     }
 
-    internal fun updateCachedSession(session: YamiboSession?) {
+    internal fun updateCachedSession(
+        session: YamiboSession?,
+        expectedAuthVersion: Long? = null,
+    ) {
         synchronized(sessionLock) {
+            if (expectedAuthVersion != null && authVersion != expectedAuthVersion) {
+                return
+            }
             val previousSession = cachedSessionEntry?.session
             val merged = if (
                 session != null &&
@@ -200,7 +201,11 @@ class YamiboClient(
             }
             cachedSessionEntry = CachedSessionEntry(merged, clockMillis())
             _isAuthenticated.value = nextAuth
-            _authScopeKey.value = computeAuthScopeKey(authenticated = nextAuth, uid = nextUid)
+            _authScopeKey.value = if (nextUid != null && nextUid > 0) {
+                "uid_$nextUid"
+            } else {
+                GUEST_AUTH_SCOPE_KEY
+            }
         }
     }
 
@@ -246,6 +251,9 @@ class YamiboClient(
             }
         }.build()
 
+        val requestAuthVersion = authVersion
+        val isExplicitAuthMutation = parameters["module"] == "login" &&
+            (parameters["loginsubmit"] == "yes" || parameters["mlogout"] == "1")
         val text = execute(request, expectJson = true)
         val root = try {
             JSONObject(text.body)
@@ -274,11 +282,20 @@ class YamiboClient(
             version = root.stringOrNull("Version"),
             charset = root.stringOrNull("Charset"),
         ).also { response ->
-            if (variables != null && variables.has("member_uid")) {
-                updateCachedSession(parseSession(response))
+            if (!isExplicitAuthMutation && variables != null && variables.has("member_uid")) {
+                when (val rawUid = variables.stringOrNull("member_uid")?.toIntOrNull()) {
+                    0 -> updateCachedSession(null, expectedAuthVersion = requestAuthVersion)
+                    else -> if (rawUid != null && rawUid > 0) {
+                        parseSession(response)?.let { session ->
+                            updateCachedSession(session, expectedAuthVersion = requestAuthVersion)
+                        }
+                    }
+                }
             }
-            parseNoticeCounts(variables)?.let { counts ->
-                _noticeCounts.value = counts
+            if (authVersion == requestAuthVersion) {
+                parseNoticeCounts(variables)?.let { counts ->
+                    _noticeCounts.value = counts
+                }
             }
         }
     }

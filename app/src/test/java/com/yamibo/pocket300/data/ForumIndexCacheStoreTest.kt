@@ -4,6 +4,7 @@ import com.yamibo.pocket300.api.GUEST_AUTH_SCOPE_KEY
 import com.yamibo.pocket300.api.YamiboForum
 import com.yamibo.pocket300.api.YamiboForumCategory
 import com.yamibo.pocket300.api.YamiboForumIndex
+import java.util.concurrent.ConcurrentHashMap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -11,12 +12,12 @@ import org.junit.Test
 
 class ForumIndexCacheStoreTest {
 
-    private fun memoryStore(): Pair<MutableMap<String, String>, ForumIndexCacheStore> {
-        val storage = linkedMapOf<String, String>()
+    private fun memoryStore(): Pair<ConcurrentHashMap<String, String>, ForumIndexCacheStore> {
+        val storage = ConcurrentHashMap<String, String>()
         val store = ForumIndexCacheStore(
             read = { key -> storage[key] },
             write = { key, value -> storage[key] = value },
-            clearAuthScopes = { storage.keys.removeAll { it != GUEST_AUTH_SCOPE_KEY } },
+            removeKeysMatching = { predicate -> storage.keys.removeIf(predicate) },
         )
         return storage to store
     }
@@ -26,7 +27,7 @@ class ForumIndexCacheStoreTest {
         val (storage, store) = memoryStore()
         assertEquals(DEFAULT_FORUM_INDEX, store.loadOrDefault(GUEST_AUTH_SCOPE_KEY))
 
-        storage[GUEST_AUTH_SCOPE_KEY] = "   \n  "
+        storage[ForumIndexCacheStore.preferenceKey(GUEST_AUTH_SCOPE_KEY)] = "   \n  "
         assertEquals(DEFAULT_FORUM_INDEX, store.loadOrDefault(GUEST_AUTH_SCOPE_KEY))
     }
 
@@ -53,16 +54,18 @@ class ForumIndexCacheStoreTest {
             ),
         )
 
-        store.save("auth_user1", liveIndex)
-        val loaded = store.loadOrDefault("auth_user1")
+        store.save("uid_100", liveIndex, cookieAliasScopeKey = "auth_cookie1")
+        val loadedByUid = store.loadOrDefault("uid_100")
+        val loadedByCookieAlias = store.loadOrDefault("auth_cookie1")
 
-        assertEquals(2, loaded.categories.size)
-        assertEquals("庙堂", loaded.categories[0].name)
-        assertEquals(listOf(16), loaded.categories[0].forums.map(YamiboForum::id))
-        assertEquals("江湖", loaded.categories[1].name)
-        assertEquals(listOf(5, 49), loaded.categories[1].forums.map(YamiboForum::id))
-        assertEquals("文学", loaded.categories[1].forums[1].description)
-        loaded.categories.flatMap(YamiboForumCategory::forums).forEach { forum ->
+        assertEquals(loadedByUid, loadedByCookieAlias)
+        assertEquals(2, loadedByUid.categories.size)
+        assertEquals("庙堂", loadedByUid.categories[0].name)
+        assertEquals(listOf(16), loadedByUid.categories[0].forums.map(YamiboForum::id))
+        assertEquals("江湖", loadedByUid.categories[1].name)
+        assertEquals(listOf(5, 49), loadedByUid.categories[1].forums.map(YamiboForum::id))
+        assertEquals("文学", loadedByUid.categories[1].forums[1].description)
+        loadedByUid.categories.flatMap(YamiboForumCategory::forums).forEach { forum ->
             assertEquals(0, forum.postCount)
             assertEquals(0, forum.threadCount)
             assertEquals(0, forum.todayPostCount)
@@ -70,7 +73,7 @@ class ForumIndexCacheStoreTest {
     }
 
     @Test
-    fun isolatesCachesByAuthScopeAndClearsAuthenticatedCaches() {
+    fun isolatesGuestAndAuthCachesCapsAuthenticatedScopesAndClearsAuthCaches() {
         val (_, store) = memoryStore()
         val guestIndex = YamiboForumIndex(
             listOf(YamiboForumCategory(2, "江湖", listOf(YamiboForum(5, "動漫區", 0, 0, 0, "")))),
@@ -92,17 +95,22 @@ class ForumIndexCacheStoreTest {
         )
 
         store.save(GUEST_AUTH_SCOPE_KEY, guestIndex)
-        store.save("auth_a", userAIndex)
-        store.save("auth_b", userBIndex)
-
-        assertEquals(listOf(5), store.loadOrDefault(GUEST_AUTH_SCOPE_KEY).categories.single().forums.map(YamiboForum::id))
+        store.save("uid_1", userAIndex, cookieAliasScopeKey = "auth_a")
+        assertEquals(listOf(5, 49), store.loadOrDefault("uid_1").categories.single().forums.map(YamiboForum::id))
         assertEquals(listOf(5, 49), store.loadOrDefault("auth_a").categories.single().forums.map(YamiboForum::id))
+
+        // Saving user B replaces previous authenticated scope to avoid stale accumulation.
+        store.save("uid_2", userBIndex, cookieAliasScopeKey = "auth_b")
+        assertEquals(listOf(5), store.loadOrDefault(GUEST_AUTH_SCOPE_KEY).categories.single().forums.map(YamiboForum::id))
+        assertEquals(DEFAULT_FORUM_INDEX, store.loadOrDefault("uid_1"))
+        assertEquals(DEFAULT_FORUM_INDEX, store.loadOrDefault("auth_a"))
+        assertEquals(listOf(30), store.loadOrDefault("uid_2").categories.single().forums.map(YamiboForum::id))
         assertEquals(listOf(30), store.loadOrDefault("auth_b").categories.single().forums.map(YamiboForum::id))
 
         store.clearAuthenticatedCaches()
 
         assertEquals(listOf(5), store.loadOrDefault(GUEST_AUTH_SCOPE_KEY).categories.single().forums.map(YamiboForum::id))
-        assertEquals(DEFAULT_FORUM_INDEX, store.loadOrDefault("auth_a"))
+        assertEquals(DEFAULT_FORUM_INDEX, store.loadOrDefault("uid_2"))
         assertEquals(DEFAULT_FORUM_INDEX, store.loadOrDefault("auth_b"))
     }
 
@@ -220,12 +228,12 @@ class ForumIndexCacheStoreTest {
     fun doesNotOverwriteExistingCacheWithEmptyForumIndex() {
         val (storage, store) = memoryStore()
         store.save(GUEST_AUTH_SCOPE_KEY, DEFAULT_FORUM_INDEX)
-        val snapshot = storage[GUEST_AUTH_SCOPE_KEY]
+        val snapshot = storage[ForumIndexCacheStore.preferenceKey(GUEST_AUTH_SCOPE_KEY)]
         assertNotNull(snapshot)
 
         store.save(GUEST_AUTH_SCOPE_KEY, YamiboForumIndex(emptyList()))
         store.save(GUEST_AUTH_SCOPE_KEY, YamiboForumIndex(listOf(YamiboForumCategory(1, "空分区", emptyList()))))
 
-        assertEquals(snapshot, storage[GUEST_AUTH_SCOPE_KEY])
+        assertEquals(snapshot, storage[ForumIndexCacheStore.preferenceKey(GUEST_AUTH_SCOPE_KEY)])
     }
 }

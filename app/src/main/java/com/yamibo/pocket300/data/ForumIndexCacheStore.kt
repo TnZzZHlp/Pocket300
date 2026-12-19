@@ -8,6 +8,11 @@ import com.yamibo.pocket300.api.YamiboForum
 import com.yamibo.pocket300.api.YamiboForumCategory
 import com.yamibo.pocket300.api.YamiboForumIndex
 import com.yamibo.pocket300.logging.AppLogger
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -89,27 +94,22 @@ internal fun normalizeForumIndex(index: YamiboForumIndex): YamiboForumIndex? {
 internal class ForumIndexCacheStore(
     private val read: (String) -> String?,
     private val write: (String, String) -> Unit,
-    private val clearAuthScopes: () -> Unit = {},
+    private val removeKeysMatching: ((String) -> Boolean) -> Unit = {},
 ) {
     constructor(context: Context) : this(
         context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE),
     )
 
     private constructor(preferences: SharedPreferences) : this(
-        read = { scopeKey -> preferences.getString(preferenceKey(scopeKey), null) },
-        write = { scopeKey, value ->
+        read = { key -> preferences.getString(key, null) },
+        write = { key, value ->
             preferences.edit {
-                putString(preferenceKey(scopeKey), value)
-                // Clean up legacy unscoped key if present.
+                putString(key, value)
                 remove(LEGACY_KEY_CACHED_INDEX)
             }
         },
-        clearAuthScopes = {
-            val guestKey = preferenceKey(GUEST_AUTH_SCOPE_KEY)
-            val keysToRemove = preferences.all.keys.filter { key ->
-                key == LEGACY_KEY_CACHED_INDEX ||
-                    (key.startsWith(KEY_PREFIX) && key != guestKey)
-            }
+        removeKeysMatching = { predicate ->
+            val keysToRemove = preferences.all.keys.filter(predicate)
             if (keysToRemove.isNotEmpty()) {
                 preferences.edit {
                     keysToRemove.forEach(::remove)
@@ -119,34 +119,104 @@ internal class ForumIndexCacheStore(
     )
 
     fun loadOrDefault(scopeKey: String): YamiboForumIndex = runCatching {
-        val raw = read(scopeKey)?.takeIf(String::isNotBlank) ?: return@runCatching null
+        val effectiveScopeKey = resolveScopeKey(scopeKey)
+        val raw = read(preferenceKey(effectiveScopeKey))?.takeIf(String::isNotBlank)
+            ?: return@runCatching null
         decodeForumIndex(raw)
     }.onFailure { error ->
         AppLogger.warn(TAG, error) { "Invalid cached forum index for scope=$scopeKey; using defaults" }
     }.getOrNull() ?: DEFAULT_FORUM_INDEX
 
-    fun save(scopeKey: String, index: YamiboForumIndex) {
+    fun save(
+        scopeKey: String,
+        index: YamiboForumIndex,
+        cookieAliasScopeKey: String? = null,
+    ) {
         val normalized = normalizeForumIndex(index) ?: return
-        runCatching { write(scopeKey, encodeForumIndex(normalized)) }
-            .onFailure { error ->
-                AppLogger.warn(TAG, error) { "Failed to persist cached forum index for scope=$scopeKey" }
+        runCatching {
+            val dataKey = preferenceKey(scopeKey)
+            val aliasKey = cookieAliasScopeKey
+                ?.takeIf { it.startsWith(COOKIE_SCOPE_PREFIX) && scopeKey != GUEST_AUTH_SCOPE_KEY }
+                ?.let(::aliasPreferenceKey)
+
+            // Cap authenticated caches to the latest authenticated user to avoid stale accumulation.
+            if (scopeKey != GUEST_AUTH_SCOPE_KEY) {
+                val guestKey = preferenceKey(GUEST_AUTH_SCOPE_KEY)
+                removeKeysMatching { existingKey ->
+                    existingKey == LEGACY_KEY_CACHED_INDEX ||
+                        (existingKey.startsWith(KEY_PREFIX) && existingKey != guestKey && existingKey != dataKey) ||
+                        (existingKey.startsWith(ALIAS_PREFIX) && existingKey != aliasKey)
+                }
             }
+
+            write(dataKey, encodeForumIndex(normalized))
+            if (aliasKey != null) {
+                write(aliasKey, scopeKey)
+            }
+        }.onFailure { error ->
+            AppLogger.warn(TAG, error) { "Failed to persist cached forum index for scope=$scopeKey" }
+        }
     }
 
     fun clearAuthenticatedCaches() {
-        runCatching { clearAuthScopes() }
-            .onFailure { error ->
-                AppLogger.warn(TAG, error) { "Failed to clear authenticated forum index caches" }
+        runCatching {
+            val guestKey = preferenceKey(GUEST_AUTH_SCOPE_KEY)
+            removeKeysMatching { existingKey ->
+                existingKey == LEGACY_KEY_CACHED_INDEX ||
+                    (existingKey.startsWith(KEY_PREFIX) && existingKey != guestKey) ||
+                    existingKey.startsWith(ALIAS_PREFIX)
             }
+        }.onFailure { error ->
+            AppLogger.warn(TAG, error) { "Failed to clear authenticated forum index caches" }
+        }
     }
 
-    private companion object {
+    private fun resolveScopeKey(scopeKey: String): String {
+        if (!scopeKey.startsWith(COOKIE_SCOPE_PREFIX)) return scopeKey
+        val mapped = read(aliasPreferenceKey(scopeKey))?.trim().orEmpty()
+        return if (mapped.startsWith(UID_SCOPE_PREFIX)) mapped else scopeKey
+    }
+
+    internal companion object {
         const val TAG = "ForumIndexCache"
         const val PREFERENCES_NAME = "forum_index_cache"
         const val LEGACY_KEY_CACHED_INDEX = "cached_index"
         const val KEY_PREFIX = "cached_index_"
+        const val ALIAS_PREFIX = "scope_alias_"
+        const val COOKIE_SCOPE_PREFIX = "auth_"
+        const val UID_SCOPE_PREFIX = "uid_"
 
         fun preferenceKey(scopeKey: String): String = "$KEY_PREFIX$scopeKey"
+        fun aliasPreferenceKey(cookieScopeKey: String): String = "$ALIAS_PREFIX$cookieScopeKey"
+    }
+}
+
+internal class ForumIndexCacheCoordinator(
+    private val store: ForumIndexCacheStore,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    private val mutex = Mutex()
+
+    suspend fun loadOrDefault(scopeKey: String): YamiboForumIndex = mutex.withLock {
+        withContext(ioDispatcher) {
+            store.loadOrDefault(scopeKey)
+        }
+    }
+
+    suspend fun save(
+        scopeKey: String,
+        index: YamiboForumIndex,
+        cookieAliasScopeKey: String? = null,
+    ) = mutex.withLock {
+        withContext(ioDispatcher) {
+            store.save(scopeKey, index, cookieAliasScopeKey)
+        }
+    }
+
+    suspend fun clearAuthenticatedCaches() = mutex.withLock {
+        withContext(ioDispatcher) {
+            store.clearAuthenticatedCaches()
+        }
     }
 }
 
