@@ -35,17 +35,27 @@ fun parseForumIndex(variables: JSONObject): YamiboForumIndex {
     val forumList = variables.arrayOrNull("forumlist") ?: invalidResponse("百合会未返回板块首页数据")
     val categoryList = variables.arrayOrNull("catlist") ?: invalidResponse("百合会未返回板块首页数据")
     val forums = forumList.objects("百合会返回了无效的板块数据").map(::parseForum)
-    val byId = forums.associateBy(YamiboForum::id)
-    val categories = categoryList.objects("百合会返回了无效的板块分类数据").map { category ->
+    val byId = LinkedHashMap<Int, YamiboForum>(forums.size)
+    forums.forEach { forum -> byId.putIfAbsent(forum.id, forum) }
+    val seenCategoryIds = HashSet<Int>()
+    val seenForumIds = HashSet<Int>()
+    val categories = categoryList.objects("百合会返回了无效的板块分类数据").mapNotNull { category ->
         val ids = category.arrayOrNull("forums") ?: invalidResponse("百合会返回了无效的板块分类数据")
+        val categoryId = category.positiveInt("fid", "百合会板块分类数据")
+        val categoryName = category.requiredString("name", "百合会板块分类数据")
+        val resolvedForums = (0 until ids.length()).map { index ->
+            ids.optString(index, "").toIntOrNull()
+                ?.takeIf { it > 0 }
+                ?: invalidResponse("百合会板块分类包含无效的板块 ID")
+        }.mapNotNull { forumId ->
+            val forum = byId[forumId] ?: return@mapNotNull null
+            if (seenForumIds.add(forum.id)) forum else null
+        }
+        if (!seenCategoryIds.add(categoryId)) return@mapNotNull null
         YamiboForumCategory(
-            id = category.positiveInt("fid", "百合会板块分类数据"),
-            name = category.requiredString("name", "百合会板块分类数据"),
-            forums = (0 until ids.length()).map { index ->
-                ids.optString(index, "").toIntOrNull()
-                    ?.takeIf { it > 0 }
-                    ?: invalidResponse("百合会板块分类包含无效的板块 ID")
-            }.mapNotNull(byId::get),
+            id = categoryId,
+            name = categoryName,
+            forums = resolvedForums,
         )
     }
     return YamiboForumIndex(categories)

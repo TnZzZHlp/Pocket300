@@ -21,14 +21,33 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 const val YAMIBO_ORIGIN = "https://bbs.yamibo.com"
+internal const val GUEST_AUTH_SCOPE_KEY = "guest"
 
-internal fun hasDiscuzAuthCookie(cookies: List<Cookie>): Boolean = cookies.any { cookie ->
+internal fun hasDiscuzAuthCookie(cookies: List<Cookie>): Boolean = cookies.any(::isDiscuzAuthCookie)
+
+private fun isDiscuzAuthCookie(cookie: Cookie): Boolean =
     (cookie.name == "auth" || cookie.name.endsWith("_auth")) &&
         cookie.value.isNotBlank() &&
         !cookie.value.equals("deleted", ignoreCase = true)
+
+internal fun discuzAuthScopeKey(cookies: List<Cookie>): String {
+    val authCookies = cookies
+        .filter(::isDiscuzAuthCookie)
+        .sortedWith(compareBy<Cookie> { it.name }.thenBy { it.value })
+    if (authCookies.isEmpty()) return GUEST_AUTH_SCOPE_KEY
+    val digest = MessageDigest.getInstance("SHA-256")
+    authCookies.forEach { cookie ->
+        digest.update(cookie.name.toByteArray(Charsets.UTF_8))
+        digest.update(0)
+        digest.update(cookie.value.toByteArray(Charsets.UTF_8))
+        digest.update(0)
+    }
+    val hex = digest.digest().take(8).joinToString("") { byte -> "%02x".format(byte) }
+    return "auth_$hex"
 }
 
 enum class YamiboApiErrorCode { INVALID_RESPONSE, NETWORK_ERROR, SERVER_ERROR }
@@ -108,6 +127,22 @@ class YamiboClient(
     )
     val isAuthenticated: StateFlow<Boolean> = _isAuthenticated.asStateFlow()
 
+    private val _authScopeKey = MutableStateFlow(computeAuthScopeKey())
+    val authScopeKey: StateFlow<String> = _authScopeKey.asStateFlow()
+
+    private fun computeAuthScopeKey(authenticated: Boolean? = null, uid: Int? = null): String {
+        if (authenticated == false) return GUEST_AUTH_SCOPE_KEY
+        val cookieScope = runCatching {
+            discuzAuthScopeKey(cookieJar.loadForRequest(YAMIBO_ORIGIN.toHttpUrl()))
+        }.getOrDefault(GUEST_AUTH_SCOPE_KEY)
+        if (cookieScope != GUEST_AUTH_SCOPE_KEY) return cookieScope
+        return if (authenticated == true && uid != null && uid > 0) {
+            "uid_$uid"
+        } else {
+            GUEST_AUTH_SCOPE_KEY
+        }
+    }
+
     private val _noticeCounts = MutableStateFlow(YamiboNoticeCounts())
     val noticeCounts: StateFlow<YamiboNoticeCounts> = _noticeCounts.asStateFlow()
 
@@ -128,12 +163,16 @@ class YamiboClient(
             if (!authenticated) {
                 cachedSessionEntry = CachedSessionEntry(null, clockMillis())
                 _noticeCounts.value = YamiboNoticeCounts()
+                _authScopeKey.value = GUEST_AUTH_SCOPE_KEY
                 if (lastKnownUid != null || previousAuth) {
                     lastKnownUid = null
                     authVersion++
                 }
-            } else if (!previousAuth) {
-                authVersion++
+            } else {
+                _authScopeKey.value = computeAuthScopeKey(authenticated = true, uid = lastKnownUid)
+                if (!previousAuth) {
+                    authVersion++
+                }
             }
         }
     }
@@ -161,6 +200,7 @@ class YamiboClient(
             }
             cachedSessionEntry = CachedSessionEntry(merged, clockMillis())
             _isAuthenticated.value = nextAuth
+            _authScopeKey.value = computeAuthScopeKey(authenticated = nextAuth, uid = nextUid)
         }
     }
 

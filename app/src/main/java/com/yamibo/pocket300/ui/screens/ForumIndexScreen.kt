@@ -1,9 +1,14 @@
 package com.yamibo.pocket300.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +66,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,6 +78,7 @@ import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.ForumTopic
 import com.yamibo.pocket300.api.YamiboForum
 import com.yamibo.pocket300.api.YamiboForumIndex
+import com.yamibo.pocket300.ui.api
 import com.yamibo.pocket300.ui.tabContentPadding
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.theme.PocketMotion
@@ -89,14 +100,20 @@ internal fun ForumIndexScreen(
     onForum: (YamiboForum) -> Unit,
     onSearch: (() -> Unit)?,
 ) {
-    val context = LocalContext.current
-    val viewModel: ForumIndexViewModel = viewModel(
-        factory = ForumIndexViewModel.factory(context.applicationContext),
-    )
+    val applicationContext = LocalContext.current.applicationContext
+    val authScopeKey by api.auth.authScopeKey.collectAsState()
+    val viewModelFactory = remember(applicationContext) {
+        ForumIndexViewModel.factory(
+            context = applicationContext,
+            initialAuthStateVersion = authStateVersion,
+            initialAuthScopeKey = authScopeKey,
+        )
+    }
+    val viewModel: ForumIndexViewModel = viewModel(factory = viewModelFactory)
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
-    LaunchedEffect(authStateVersion) {
-        if (authStateVersion > 0) viewModel.refresh(showRefreshIndicator = false)
+    LaunchedEffect(authStateVersion, authScopeKey) {
+        viewModel.onAuthStateChanged(authStateVersion, authScopeKey)
     }
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger > 0) listState.animateScrollToItem(0)
@@ -112,7 +129,8 @@ internal fun ForumIndexScreen(
             index = viewModel.index,
             statsLoaded = viewModel.statsLoaded,
             loadError = viewModel.loadError,
-            onRetry = { viewModel.refresh(showRefreshIndicator = false) },
+            isRefreshing = viewModel.isRefreshing,
+            onRetry = { viewModel.refresh(showRefreshIndicator = true) },
             sharedTransitionScope = sharedTransitionScope,
             animatedVisibilityScope = animatedVisibilityScope,
             onForum = onForum,
@@ -160,6 +178,7 @@ private fun ForumIndexContent(
     index: YamiboForumIndex,
     statsLoaded: Boolean,
     loadError: String?,
+    isRefreshing: Boolean,
     onRetry: () -> Unit,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
@@ -171,59 +190,70 @@ private fun ForumIndexContent(
     val collapsedSet = remember(collapsedCategoryIds) { collapsedCategoryIds.toSet() }
     val reducedMotion = rememberReducedMotion()
     val placementSpec = if (reducedMotion) null else PocketMotion.offsetEnterTween()
-    LazyColumn(
-        state = listState,
-        modifier = modifier,
-        contentPadding = PaddingValues(horizontal = PocketSpacing.screen, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(PocketSpacing.itemGap),
-    ) {
-        if (loadError != null) {
-            item(key = "load-error") {
+    var displayedError by remember { mutableStateOf<String?>(null) }
+    if (loadError != null) displayedError = loadError
+    Column(modifier = modifier) {
+        AnimatedVisibility(
+            visible = loadError != null,
+            enter = fadeIn(PocketMotion.enterTween()) + expandVertically(PocketMotion.enterTween()),
+            exit = fadeOut(PocketMotion.exitTween()) + shrinkVertically(PocketMotion.exitTween()),
+        ) {
+            displayedError?.let { message ->
                 ForumIndexRefreshErrorBanner(
-                    message = loadError,
+                    message = message,
+                    retrying = isRefreshing,
                     onRetry = onRetry,
-                    modifier = Modifier.animateItem(
-                        fadeInSpec = PocketMotion.enterTween(),
-                        fadeOutSpec = PocketMotion.exitTween(),
-                        placementSpec = placementSpec,
+                    modifier = Modifier.padding(
+                        start = PocketSpacing.screen,
+                        top = 12.dp,
+                        end = PocketSpacing.screen,
                     ),
                 )
             }
         }
-        index.categories.forEachIndexed { categoryIndex, category ->
-            val collapsed = category.id in collapsedSet
-            item(key = "category-${category.id}") {
-                CategoryHeader(
-                    name = category.name,
-                    count = category.forums.size,
-                    collapsed = collapsed,
-                    onToggle = {
-                        collapsedCategoryIds = toggleCollapsedCategory(collapsedSet, category.id).toList()
-                    },
-                    modifier = Modifier
-                        .animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = placementSpec)
-                        .padding(top = if (categoryIndex == 0) 0.dp else 14.dp),
-                )
-            }
-            if (!collapsed) {
-                items(category.forums, key = { it.id }) { forum ->
-                    ForumCard(
-                        forum = forum,
-                        statsLoaded = statsLoaded,
-                        onClick = onForum,
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentPadding = PaddingValues(horizontal = PocketSpacing.screen, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(PocketSpacing.itemGap),
+        ) {
+            index.categories.forEachIndexed { categoryIndex, category ->
+                val collapsed = category.id in collapsedSet
+                item(key = "category-${category.id}") {
+                    CategoryHeader(
+                        name = category.name,
+                        count = category.forums.size,
+                        collapsed = collapsed,
+                        onToggle = {
+                            collapsedCategoryIds = toggleCollapsedCategory(collapsedSet, category.id).toList()
+                        },
                         modifier = Modifier
-                            .animateItem(
-                                fadeInSpec = PocketMotion.enterTween(),
-                                fadeOutSpec = PocketMotion.exitTween(),
-                                placementSpec = placementSpec,
-                            )
-                            .then(with(sharedTransitionScope) {
-                                Modifier.sharedBounds(
-                                    rememberSharedContentState("forum-${forum.id}"),
-                                    animatedVisibilityScope,
-                                )
-                            }),
+                            .animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = placementSpec)
+                            .padding(top = if (categoryIndex == 0) 0.dp else 14.dp),
                     )
+                }
+                if (!collapsed) {
+                    items(category.forums, key = { it.id }) { forum ->
+                        ForumCard(
+                            forum = forum,
+                            statsLoaded = statsLoaded,
+                            onClick = onForum,
+                            modifier = Modifier
+                                .animateItem(
+                                    fadeInSpec = PocketMotion.enterTween(),
+                                    fadeOutSpec = PocketMotion.exitTween(),
+                                    placementSpec = placementSpec,
+                                )
+                                .then(with(sharedTransitionScope) {
+                                    Modifier.sharedBounds(
+                                        rememberSharedContentState("forum-${forum.id}"),
+                                        animatedVisibilityScope,
+                                    )
+                                }),
+                        )
+                    }
                 }
             }
         }
@@ -233,11 +263,14 @@ private fun ForumIndexContent(
 @Composable
 private fun ForumIndexRefreshErrorBanner(
     message: String,
+    retrying: Boolean,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite },
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
@@ -258,6 +291,7 @@ private fun ForumIndexRefreshErrorBanner(
             )
             TextButton(
                 onClick = onRetry,
+                enabled = !retrying,
                 colors = ButtonDefaults.textButtonColors(
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 ),
@@ -378,6 +412,7 @@ private fun ForumCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                val statsLoadingDescription = stringResource(R.string.home_forum_stats_loading_description)
                 Text(
                     text = if (statsLoaded) {
                         stringResource(
@@ -386,7 +421,12 @@ private fun ForumCard(
                             formatCount(forum.postCount),
                         )
                     } else {
-                        stringResource(R.string.home_forum_stats, "--", "--")
+                        stringResource(R.string.home_forum_stats_placeholder)
+                    },
+                    modifier = if (statsLoaded) {
+                        Modifier
+                    } else {
+                        Modifier.semantics { contentDescription = statsLoadingDescription }
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
