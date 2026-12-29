@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.ui.screens
 
+import androidx.compose.runtime.saveable.SaverScope
 import com.yamibo.pocket300.api.YamiboThreadSearchType
 import com.yamibo.pocket300.data.CustomListQuickReaderMode
 import com.yamibo.pocket300.data.CustomListQuickReaderNavigation
@@ -11,6 +12,50 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BookshelfDetailFilterSheetTest {
+    @Test
+    fun commitsOnlyTheLatestValidPostIndexOnceEvenOnDismiss() {
+        val draft = QuickReaderPostIndexDraft(1)
+        val changes = mutableListOf<Int>()
+        draft.text = "2"
+        draft.text = "23"
+        draft.commit { changes += it }
+        draft.commit { changes += it }
+        for (text in listOf("", "0", "-3", "1a", "2147483648", " 023 ")) {
+            draft.text = text
+            draft.commit { changes += it }
+        }
+
+        assertEquals(listOf(23), changes)
+    }
+
+    @Test
+    fun preservesNewerInputWhenLastCommitArrivesAndAcceptsExternalChanges() {
+        val draft = QuickReaderPostIndexDraft(1)
+        draft.text = "4"
+        draft.commit { assertEquals(4, it) }
+        draft.text = "42"
+        draft.sync(4)
+        assertEquals("42", draft.text)
+
+        draft.sync(3)
+        assertEquals("3", draft.text)
+        draft.commit { error("External updates must not trigger a second write") }
+    }
+
+    @Test
+    fun restoresUncommittedPostIndexAfterStateRecreation() {
+        val draft = QuickReaderPostIndexDraft(2)
+        draft.text = " 21 "
+        val saved = with(QuickReaderPostIndexDraft.Saver) { SaverScope { true }.save(draft) }
+        val restored = requireNotNull(QuickReaderPostIndexDraft.Saver.restore(requireNotNull(saved)))
+        restored.sync(2)
+
+        assertEquals(" 21 ", restored.text)
+        val changes = mutableListOf<Int>()
+        restored.commit { changes += it }
+        assertEquals(listOf(21), changes)
+    }
+
     @Test
     fun detectsNonDefaultFilterAndSortState() {
         assertFalse(

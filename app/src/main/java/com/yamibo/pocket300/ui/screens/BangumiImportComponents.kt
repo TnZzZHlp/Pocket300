@@ -43,9 +43,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
+import kotlinx.coroutines.delay
 
 private val collectionFilters: List<Pair<Int?, Int>> = listOf(3, 1, 2, 4, 5).map {
     it to checkNotNull(bangumiCollectionStatusLabel(it))
@@ -73,20 +77,32 @@ private val subjectFilters = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BangumiImportTopBar(
-    query: String,
+    searchKeyword: String,
+    collectionQuery: String,
+    debounceCollections: Boolean,
     myCollections: Boolean,
     grid: Boolean,
     enabled: Boolean,
     searchEnabled: Boolean,
-    canClear: Boolean,
     onBack: () -> Unit,
-    onQueryChange: (String) -> Unit,
-    onSearch: () -> Unit,
-    onClear: () -> Unit,
+    onCollectionQueryChange: (String) -> Unit,
+    onSearch: (String) -> Unit,
     onToggleLayout: () -> Unit,
 ) {
+    var searchDraft by rememberSaveable { mutableStateOf(searchKeyword) }
+    var collectionDraft by rememberSaveable { mutableStateOf(collectionQuery) }
+    val query = if (myCollections) collectionDraft else searchDraft
+    val canClear = query.isNotEmpty() || (!myCollections && searchKeyword.isNotEmpty())
+    LaunchedEffect(collectionDraft, debounceCollections) {
+        if (collectionDraft == collectionQuery) return@LaunchedEffect
+        if (debounceCollections && collectionDraft.isNotBlank()) delay(120)
+        onCollectionQueryChange(collectionDraft)
+    }
     val focusManager = LocalFocusManager.current
     val colors = MaterialTheme.colorScheme
+    val bodyMedium = MaterialTheme.typography.bodyMedium
+    val textStyle = remember(bodyMedium, colors.onSurface) { bodyMedium.copy(color = colors.onSurface) }
+    val cursorBrush = remember(colors.primary) { SolidColor(colors.primary) }
     val searchLabel = stringResource(
         if (myCollections) R.string.bangumi_import_search_collections else R.string.bangumi_import_search_subjects,
     )
@@ -99,15 +115,15 @@ internal fun BangumiImportTopBar(
         title = {
             BasicTextField(
                 value = query,
-                onValueChange = onQueryChange,
+                onValueChange = { if (myCollections) collectionDraft = it else searchDraft = it },
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = searchLabel },
                 enabled = searchEnabled,
                 singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
-                cursorBrush = SolidColor(colors.primary),
+                textStyle = textStyle,
+                cursorBrush = cursorBrush,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
-                    onSearch()
+                    if (myCollections) onCollectionQueryChange(collectionDraft) else onSearch(searchDraft.trim())
                     focusManager.clearFocus()
                 }),
                 decorationBox = { innerTextField ->
@@ -131,7 +147,17 @@ internal fun BangumiImportTopBar(
                             innerTextField()
                         }
                         if (canClear) {
-                            IconButton(onClick = onClear, enabled = searchEnabled) {
+                            IconButton(
+                                onClick = {
+                                    if (myCollections) {
+                                        collectionDraft = ""
+                                    } else {
+                                        searchDraft = ""
+                                        onSearch("")
+                                    }
+                                },
+                                enabled = searchEnabled,
+                            ) {
                                 Icon(Icons.Rounded.Close, stringResource(R.string.bangumi_import_clear_search))
                             }
                         }
@@ -280,7 +306,7 @@ internal fun BangumiImportActions(
     allVisibleSelected: Boolean,
     onSelectVisible: () -> Unit,
     onClearSelection: () -> Unit,
-    progress: BangumiImportProgress?,
+    progress: State<BangumiImportProgress?>,
     onImport: () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
@@ -288,15 +314,16 @@ internal fun BangumiImportActions(
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (progress != null) {
+            val current = progress.value
+            if (current != null) {
                 Text(
-                    stringResource(R.string.bangumi_import_progress, progress.completed, progress.total),
+                    stringResource(R.string.bangumi_import_progress, current.completed, current.total),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 LinearProgressIndicator(
-                    progress = { progress.completed.toFloat() / progress.total },
+                    progress = { current.completed.toFloat() / current.total },
                     modifier = Modifier.weight(1f).padding(start = 12.dp),
                 )
             } else {

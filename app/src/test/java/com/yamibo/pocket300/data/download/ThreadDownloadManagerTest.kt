@@ -50,6 +50,28 @@ class ThreadDownloadManagerTest {
     }
 
     @Test
+    fun batchEnqueuesMissingKeysInOrderWithOneServiceStart() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val serviceController = FakeServiceController()
+        val manager = manager(scope, serviceController, ThreadPostsSource { _, _ -> error("Unexpected worker") })
+        try {
+            val first = testRequest(testThread(threadId = 20))
+            val second = testRequest(testThread(threadId = 10))
+            val result = manager.enqueueIfMissing(listOf(first, first, second))
+
+            assertEquals(2, result.queuedCount)
+            assertTrue(result.failures.isEmpty())
+            assertEquals(0, manager.enqueueIfMissing(listOf(second)).queuedCount)
+            assertEquals(listOf(first.key, second.key), manager.queueState.value.queuedKeys)
+            assertEquals(setOf(first.key, second.key), manager.statuses.value.keys)
+            assertEquals(1, serviceController.startCalls)
+        } finally {
+            manager.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun serviceStartRunsWorkAfterManagerHasPersistedIt() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val serviceController = FakeServiceController()

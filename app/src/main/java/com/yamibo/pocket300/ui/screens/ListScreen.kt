@@ -39,13 +39,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -86,11 +89,16 @@ import com.yamibo.pocket300.ui.load
 import com.yamibo.pocket300.ui.tabContentPadding
 import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.rememberReducedMotion
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val SYNC_OVERVIEW_LIMIT = 32
+private val savedCoverUrls = AtomicReference<Set<String>?>(null)
 
 @Immutable
 internal data class BulkRefreshProgress(val index: Int, val total: Int, val list: CustomThreadList)
@@ -149,7 +157,7 @@ internal fun ListScreen(
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     val readThreadIds = rememberReadingHistoryEntries().keys
-    val activeRefreshListId by CustomListRefreshEvents.activeListId.collectAsState()
+    val activeRefreshListId = CustomListRefreshEvents.activeListId.collectAsState()
     val downloadedThreadIds = rememberDownloadedThreadIds()
     var reload by remember { mutableIntStateOf(0) }
     var refreshingLists by remember { mutableStateOf(false) }
@@ -161,10 +169,12 @@ internal fun ListScreen(
     suspend fun loadOverview(): List<CustomListOverviewItem> = withContext(Dispatchers.IO) {
         val threadIdsByList = database.getThreadIdsByList()
         val lists = database.getLists()
-        coverCache?.maintainSavedCovers(
-            activeUrls = database::getActiveBangumiCoverUrls,
-            prefetchUrls = lists.mapNotNull { it.bangumi?.coverUrl },
-        )
+        if (coverCache != null) {
+            val urls = lists.mapNotNullTo(mutableSetOf()) { it.bangumi?.coverUrl }
+            if (savedCoverUrls.getAndSet(urls) != urls) {
+                coverCache.maintainSavedCovers(database::getActiveBangumiCoverUrls, urls)
+            }
+        }
         lists.map { list -> CustomListOverviewItem(list, threadIdsByList[list.id].orEmpty()) }
     }
 
@@ -186,7 +196,6 @@ internal fun ListScreen(
                         failed.joinToString("、") { it.bookshelfTitle() },
                     )
                 }
-                state = load { loadOverview() }
             } finally {
                 refreshingLists = false
                 bulkRefreshProgress = null
@@ -203,7 +212,6 @@ internal fun ListScreen(
         scope.launch {
             try {
                 repository.refresh(list)
-                state = load { loadOverview() }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -226,8 +234,9 @@ internal fun ListScreen(
         if (scrollToTopTrigger > 0) gridState.animateScrollToItem(0)
     }
     LaunchedEffect(Unit) {
-        CustomListRefreshEvents.refreshedListIds.collect {
-            if (!refreshingLists && refreshingSingleListId == null) reload++
+        CustomListRefreshEvents.refreshedListIds.collectLatest {
+            snapshotFlow { !refreshingLists && refreshingSingleListId == null }.first { it }
+            reload++
         }
     }
 
@@ -307,29 +316,21 @@ internal fun ListScreen(
             ) { lists ->
                 val filter = settings.filter
                 val sort = settings.sort
-                val filterReadIds = if (filter == BookshelfFilter.UNREAD) readThreadIds else emptySet()
-                val filterDownloadIds = if (filter == BookshelfFilter.DOWNLOADED) downloadedThreadIds else emptySet()
-                val unreadCounts = if (sort == CustomListOverviewSort.UNREAD_DESC) {
-                    remember(lists, readThreadIds) { BookshelfUnreadCounts(readThreadIds) }
-                } else null
-                val matching = remember(lists, filterReadIds, filterDownloadIds, filter, searchQuery, unreadCounts) {
-                    val filtered = filterBookshelfItems(lists, filterReadIds, filterDownloadIds, filter, unreadCounts)
-                    val matcher = LocalSearchMatcher(searchQuery)
-                    if (matcher.size == 0) filtered else filtered.filter { item ->
-                        val list = item.list
-                        val title = list.bookshelfTitle()
-                        (0 until matcher.size).all { index ->
-                            matcher.contains(list.name, index) ||
-                                (title !== list.name && matcher.contains(title, index)) ||
-                                matcher.contains(list.bangumi?.name.orEmpty(), index) ||
-                                list.keywords.any { matcher.contains(it, index) }
-                        }
-                    }
-                }
-                val visibleLists = remember(matching, unreadCounts, sort) {
-                    sortCustomListOverviewItems(matching, readThreadIds, sort, unreadCounts)
-                }
-                if (visibleLists.isEmpty()) {
+                val unreadCounts = remember(lists, readThreadIds) { BookshelfUnreadCounts(readThreadIds) }
+                val visibleLists = rememberVisibleBookshelves(
+                    items = lists,
+                    readThreadIds = readThreadIds,
+                    downloadedThreadIds = if (filter == BookshelfFilter.DOWNLOADED) downloadedThreadIds else emptySet(),
+                    filter = filter,
+                    sort = sort,
+                    query = searchQuery,
+                    unreadCounts = if (filter == BookshelfFilter.UNREAD || sort == CustomListOverviewSort.UNREAD_DESC) {
+                        unreadCounts
+                    } else null,
+                )
+                if (visibleLists == null) {
+                    CustomListOverviewLoadingSkeleton()
+                } else if (visibleLists.isEmpty()) {
                     val resetFilters = searchQuery.isNotBlank() || settings.filter != BookshelfFilter.ALL
                     val noMatches = lists.isNotEmpty()
                     ScrollableEmptyState(
@@ -376,14 +377,18 @@ internal fun ListScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(visibleLists, key = { it.list.id }) { item ->
+                        items(visibleLists, key = { it.list.id }, contentType = { settings.layoutMode }) { item ->
                             val list = item.list
-                            val unreadCount = unreadCounts?.count(item) ?: remember(item.threadIds, readThreadIds) {
-                                unreadCustomListThreadCount(item.threadIds, readThreadIds)
+                            val refreshing by remember(list.id, activeRefreshListId) {
+                                derivedStateOf { list.id == activeRefreshListId.value }
+                            }
+                            val unreadCount = if (settings.showUnreadBadge) unreadCounts.count(item) else 0
+                            val hasUnread = if (settings.showUnreadBadge) unreadCount > 0 else {
+                                remember(item.threadIds, unreadCounts) { item.threadIds.hasUnread(unreadCounts.readIds) }
                             }
                             val downloadedCount = if (settings.showDownloadedBadge && downloadedThreadIds.isNotEmpty()) {
                                 remember(item.threadIds, downloadedThreadIds) {
-                                    item.threadIds.count { it in downloadedThreadIds }
+                                    item.threadIds.downloadedCount(downloadedThreadIds)
                                 }
                             } else 0
                             BookshelfCoverCard(
@@ -392,8 +397,8 @@ internal fun ListScreen(
                                 unreadCount = unreadCount,
                                 downloadedCount = downloadedCount,
                                 placeholderIcon = placeholderIcon,
-                                refreshing = list.id == activeRefreshListId,
-                                refreshEnabled = canRefresh && list.id != activeRefreshListId,
+                                refreshing = refreshing,
+                                refreshEnabled = canRefresh && !refreshing,
                                 coverThumbnailWidth = coverThumbnailWidth,
                                 coverModifier = with(sharedTransitionScope) {
                                     Modifier.sharedElement(
@@ -407,12 +412,12 @@ internal fun ListScreen(
                                 onDownload = if (canModifyAndSync && item.threadIds.isNotEmpty()) {
                                     { onDownload(list) }
                                 } else null,
-                                onMarkAllRead = if (unreadCount > 0) {
+                                onMarkAllRead = if (hasUnread) {
                                     {
                                         scope.launch(Dispatchers.IO) {
-                                            val unread = database.getThreads(list.id)
-                                                .filter { it.threadId !in readThreadIds }
-                                            historyDatabase.markRead(unread)
+                                            val threads = database.getThreads(list.id)
+                                            val readIds = historyDatabase.entries.value.keys
+                                            historyDatabase.markRead(threads.filter { it.threadId !in readIds })
                                         }
                                     }
                                 } else null,
@@ -434,6 +439,39 @@ internal fun ListScreen(
             preferences.save(updated)
         }, onDismiss = { displaySheetOpen = false })
     }
+}
+
+@Composable
+private fun rememberVisibleBookshelves(
+    items: List<CustomListOverviewItem>,
+    readThreadIds: Set<Int>,
+    downloadedThreadIds: Set<Int>,
+    filter: BookshelfFilter,
+    sort: CustomListOverviewSort,
+    query: String,
+    unreadCounts: BookshelfUnreadCounts?,
+): List<CustomListOverviewItem>? {
+    val matching = remember(items, downloadedThreadIds, filter, query, unreadCounts) {
+        lazy {
+            val filtered = filterBookshelfItems(items, readThreadIds, downloadedThreadIds, filter, unreadCounts)
+            val matcher = LocalSearchMatcher(query)
+            if (matcher.size == 0) filtered else filtered.filter { item ->
+                val list = item.list
+                val title = list.bookshelfTitle()
+                (0 until matcher.size).all { index ->
+                    matcher.contains(list.name, index) ||
+                        (title !== list.name && matcher.contains(title, index)) ||
+                        matcher.contains(list.bangumi?.name.orEmpty(), index) ||
+                        list.keywords.any { matcher.contains(it, index) }
+                }
+            }
+        }
+    }
+    fun sorted() = sortCustomListOverviewItems(matching.value, readThreadIds, sort, unreadCounts)
+    if (items.size <= SYNC_OVERVIEW_LIMIT) return remember(matching, sort) { sorted() }
+    return produceState<List<CustomListOverviewItem>?>(null, matching, sort) {
+        value = withContext(Dispatchers.Default) { sorted() }
+    }.value
 }
 
 @Composable

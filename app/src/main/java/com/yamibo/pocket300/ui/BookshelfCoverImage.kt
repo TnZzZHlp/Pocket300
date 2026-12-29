@@ -14,6 +14,7 @@ import coil.fetch.Fetcher
 import coil.fetch.SourceResult
 import coil.imageLoader
 import coil.key.Keyer
+import coil.memory.MemoryCache
 import coil.request.ImageRequest
 import coil.request.Options
 import coil.size.Precision
@@ -54,21 +55,29 @@ internal fun rememberBookshelfCoverRequest(
     coverUrl: String,
     persist: Boolean = true,
     thumbnailWidth: Dp? = null,
-): Any {
-    if (!persist) return coverUrl
+): ImageRequest {
     val context = LocalContext.current
     val url = coverUrl.trim()
     val size = thumbnailWidth?.let { width ->
-        with(LocalDensity.current) { Size(width.roundToPx(), (width * 1.5f).roundToPx()) }
+        val density = LocalDensity.current
+        remember(width, density) {
+            with(density) { Size(width.roundToPx(), (width * 1.5f).roundToPx()) }
+        }
     }
-    return remember(context, url, size) {
-        val key = bookshelfCoverKey(url)
+    return remember(context, url, persist, size) {
         ImageRequest.Builder(context)
-            .data(BookshelfCoverModel(url))
-            .memoryCacheKey(key)
-            .placeholderMemoryCacheKey(key)
+            .apply {
+                if (persist) {
+                    val thumbKey = bookshelfCoverKey(url)
+                    data(BookshelfCoverModel(url))
+                    memoryCacheKey(if (size == null) fullCoverKey(thumbKey) else thumbKey)
+                    placeholderMemoryCacheKey(thumbKey)
+                } else {
+                    data(url)
+                }
+                if (size != null) size(size)
+            }
             .precision(Precision.INEXACT)
-            .apply { if (size != null) size(size) }
             .crossfade(false)
             .build()
     }
@@ -76,17 +85,20 @@ internal fun rememberBookshelfCoverRequest(
 
 internal fun evictBookshelfCoverMemory(context: Context, coverUrl: String) {
     val memoryCache = context.imageLoader.memoryCache ?: return
-    val key = bookshelfCoverKey(coverUrl)
-    memoryCache.keys.filter { it.key == key }.forEach { memoryCache.remove(it) }
+    val thumbKey = bookshelfCoverKey(coverUrl)
+    memoryCache.remove(MemoryCache.Key(thumbKey))
+    memoryCache.remove(MemoryCache.Key(fullCoverKey(thumbKey)))
 }
 
 internal fun evictAllBookshelfCoverMemory(context: Context) {
     val memoryCache = context.imageLoader.memoryCache ?: return
-    memoryCache.keys
-        .filter { it.key.startsWith(BOOKSHELF_COVER_KEY_PREFIX) }
-        .forEach { memoryCache.remove(it) }
+    memoryCache.keys.forEach { key ->
+        if (key.key.startsWith(BOOKSHELF_COVER_KEY_PREFIX)) memoryCache.remove(key)
+    }
 }
 
 private const val BOOKSHELF_COVER_KEY_PREFIX = "bookshelf_cover:"
 
 internal fun bookshelfCoverKey(url: String): String = "$BOOKSHELF_COVER_KEY_PREFIX${url.trim()}"
+
+private fun fullCoverKey(thumbKey: String): String = "$thumbKey#full"

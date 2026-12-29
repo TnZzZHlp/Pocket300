@@ -104,7 +104,7 @@ internal fun ScreenScaffold(
     onSearch: (() -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
     onTopBarDoubleClick: (() -> Unit)? = null,
-    transparentTopBar: Boolean = false,
+    transparentTopBar: () -> Boolean = { false },
     collapseTopBarOnScroll: Boolean = false,
     showTopBarDividerOnOverlap: Boolean = true,
     actions: @Composable RowScope.() -> Unit = {},
@@ -118,41 +118,42 @@ internal fun ScreenScaffold(
     } else {
         TopAppBarDefaults.pinnedScrollBehavior()
     }
-    val showTopBarDivider by remember(scrollBehavior, transparentTopBar) {
-        derivedStateOf {
-            shouldShowScreenTopBarDivider(
-                transparentTopBar = transparentTopBar,
-                overlappedFraction = scrollBehavior.state.overlappedFraction,
-                collapsedFraction = scrollBehavior.state.collapsedFraction,
-            )
-        }
-    }
-    val topBarContainerColor = screenTopBarContainerColor(
-        baseColor = MaterialTheme.colorScheme.surface,
-        transparent = transparentTopBar,
-    )
-    val topBarScrolledContainerColor = if (collapseTopBarOnScroll) {
-        topBarContainerColor
-    } else {
-        screenTopBarContainerColor(
-            baseColor = MaterialTheme.colorScheme.surfaceContainer,
-            transparent = transparentTopBar,
-        )
-    }
     val currentTopBarDoubleClick by rememberUpdatedState(onTopBarDoubleClick)
-    val topBarTitleAlpha = animateFloatAsState(
-        targetValue = if (transparentTopBar) 0f else 1f,
-        animationSpec = PocketMotion.enterTween(),
-        label = "topBarTitleAlpha",
-    )
-    val topBarDividerAlpha = animateFloatAsState(
-        targetValue = if (showTopBarDividerOnOverlap && showTopBarDivider) 1f else 0f,
-        animationSpec = PocketMotion.enterTween(PocketMotion.DurationFast),
-        label = "topBarDividerAlpha",
-    )
     Scaffold(
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
+            val transparent = transparentTopBar()
+            val showTopBarDivider by remember(scrollBehavior, transparent) {
+                derivedStateOf {
+                    shouldShowScreenTopBarDivider(
+                        transparentTopBar = transparent,
+                        overlappedFraction = scrollBehavior.state.overlappedFraction,
+                        collapsedFraction = scrollBehavior.state.collapsedFraction,
+                    )
+                }
+            }
+            val topBarContainerColor = screenTopBarContainerColor(
+                baseColor = MaterialTheme.colorScheme.surface,
+                transparent = transparent,
+            )
+            val topBarScrolledContainerColor = if (collapseTopBarOnScroll) {
+                topBarContainerColor
+            } else {
+                screenTopBarContainerColor(
+                    baseColor = MaterialTheme.colorScheme.surfaceContainer,
+                    transparent = transparent,
+                )
+            }
+            val topBarTitleAlpha = animateFloatAsState(
+                targetValue = if (transparent) 0f else 1f,
+                animationSpec = PocketMotion.enterTween(),
+                label = "topBarTitleAlpha",
+            )
+            val topBarDividerAlpha = animateFloatAsState(
+                targetValue = if (showTopBarDividerOnOverlap && showTopBarDivider) 1f else 0f,
+                animationSpec = PocketMotion.enterTween(PocketMotion.DurationFast),
+                label = "topBarDividerAlpha",
+            )
             Column(Modifier.fillMaxWidth()) {
                 TopAppBar(
                     modifier = if (onTopBarDoubleClick == null) {

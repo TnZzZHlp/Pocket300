@@ -200,6 +200,7 @@ class CustomListDatabase internal constructor(
         quickReaderNavigation: CustomListQuickReaderNavigation = CustomListQuickReaderNavigation.AUTO,
         now: Long = System.currentTimeMillis(),
         requireUnboundBangumiSubject: Boolean = false,
+        refreshCount: Boolean = true,
     ): Long = writableDatabase.transaction {
         if (requireUnboundBangumiSubject && bangumi != null && this.hasBangumiSubject(bangumi.subjectId)) {
             throw BangumiSubjectAlreadyBoundException()
@@ -222,10 +223,67 @@ class CustomListDatabase internal constructor(
         if (bangumi != null) upsertBangumiBinding(id, bangumi) else deleteBangumiBinding(id)
         id
     }.also { id ->
-        if (listId == null) {
+        if (listId == null && refreshCount) {
             refreshListCount()
             AppLogger.info(TAG) { "Created custom list $id" }
         }
+    }
+
+    internal fun importBangumiLists(items: List<BangumiListImport>): BangumiImportResult {
+        if (items.isEmpty()) return BangumiImportResult(0, 0, 0)
+        val result = try {
+            writableDatabase.transaction {
+                val bound = getBoundBangumiSubjectIds().toMutableSet()
+                var imported = 0
+                for (item in items) {
+                    if (!bound.add(item.binding.subjectId)) continue
+                    saveBangumiImport(item, requireUnbound = false)
+                    imported++
+                }
+                BangumiImportResult(imported, items.size - imported, 0)
+            }
+        } catch (error: Exception) {
+            AppLogger.warn(TAG, error) { "Batch import rolled back; retrying lists individually" }
+            var imported = 0
+            var skipped = 0
+            for (item in items) {
+                try {
+                    saveBangumiImport(item, requireUnbound = true)
+                    imported++
+                } catch (_: BangumiSubjectAlreadyBoundException) {
+                    skipped++
+                } catch (error: Exception) {
+                    AppLogger.warn(TAG, error) { "Could not import subject ${item.binding.subjectId}" }
+                }
+            }
+            BangumiImportResult(imported, skipped, items.size - imported - skipped)
+        }
+        if (result.importedCount > 0) {
+            try {
+                refreshListCount()
+            } catch (error: Exception) {
+                AppLogger.warn(TAG, error) { "Could not refresh list count after import" }
+            }
+        }
+        return result
+    }
+
+    private fun saveBangumiImport(item: BangumiListImport, requireUnbound: Boolean) {
+        saveList(
+            listId = null,
+            name = item.binding.nameCn.ifBlank { item.binding.name },
+            keywords = item.keywords,
+            searchType = YamiboThreadSearchType.TITLE,
+            autoRefreshIntervalHours = DEFAULT_CUSTOM_LIST_AUTO_REFRESH_INTERVAL_HOURS,
+            autoDownloadNewThreads = DEFAULT_CUSTOM_LIST_AUTO_DOWNLOAD_NEW_THREADS,
+            autoDeleteAfterImageReading = DEFAULT_CUSTOM_LIST_AUTO_DELETE_AFTER_IMAGE_READING,
+            bangumi = item.binding,
+            searchForumId = item.searchForumId,
+            searchForumName = item.searchForumName,
+            now = item.binding.metadataUpdatedAt,
+            requireUnboundBangumiSubject = requireUnbound,
+            refreshCount = false,
+        )
     }
 
     fun updateList(

@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.yamibo.pocket300.api.YamiboThreadSearchType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -92,6 +95,43 @@ class CustomListDatabaseTest {
                 bangumi = null,
             )
             assertNull(lists.getLists().single().bangumi)
+        }
+    }
+
+    @Test
+    fun batchImportSkipsDuplicatesPreservesOrderAndPublishesOneCount() = runBlocking {
+        CustomListDatabase(context, databaseName).use { lists ->
+            val existing = lists.createList("Existing", listOf("A"), YamiboThreadSearchType.TITLE)
+            lists.upsertBangumiBinding(existing, binding)
+            val first = BangumiListImport(binding.copy(subjectId = 42), listOf("B"), 7, "Forum")
+            val second = first.copy(binding = binding.copy(subjectId = 2))
+
+            val counts = mutableListOf<Int>()
+            val observer = launch(Dispatchers.Unconfined) { lists.listCount.collect { counts.add(it) } }
+            val result = try {
+                lists.importBangumiLists(listOf(first, first.copy(binding = binding), first, second))
+            } finally {
+                observer.cancel()
+            }
+
+            assertEquals(BangumiImportResult(2, 2, 0), result)
+            assertEquals(listOf(1, 3), counts)
+            assertEquals(listOf(123, 42, 2), lists.getLists().sortedBy { it.id }.map { it.bangumi?.subjectId })
+        }
+    }
+
+    @Test
+    fun failedBatchRetriesValidListsWithoutDuplicatingThem() {
+        CustomListDatabase(context, databaseName).use { lists ->
+            val first = BangumiListImport(binding, listOf("A"), null, null)
+            val invalid = first.copy(binding = binding.copy(subjectId = 2), searchForumId = -1)
+            val last = first.copy(binding = binding.copy(subjectId = 3))
+
+            val result = lists.importBangumiLists(listOf(first, invalid, last))
+
+            assertEquals(BangumiImportResult(2, 0, 1), result)
+            assertEquals(2, lists.listCount.value)
+            assertEquals(setOf(123, 3), lists.getBoundBangumiSubjectIds())
         }
     }
 

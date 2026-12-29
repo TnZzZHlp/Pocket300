@@ -200,6 +200,7 @@ class ThreadDownloadRepositoryTest {
 
             val refresh = testRequest(firstThread.copy(subject = "Refresh"), requestedAt = 20L)
             assertFalse(repository.enqueueIfMissing(refresh))
+            assertEquals(0, repository.enqueueIfMissing(listOf(refresh)).queuedCount)
 
             assertEquals(1, sourceCalls)
             assertEquals("First", repository.read(firstRequest.key)?.snapshot?.thread?.subject)

@@ -88,7 +88,15 @@ data class CustomListThread(
 ) {
     @Volatile
     internal var publicationRank: ItemRank? = null
+
+    @Volatile
+    internal var publicationDay: PublicationDay? = null
+
+    @Volatile
+    internal var lastMatchingQuery: String? = null
 }
+
+internal class PublicationDay(val epochDay: Long, val relativeTo: Long = Long.MIN_VALUE)
 
 internal fun parseCustomListSearchType(value: String): YamiboThreadSearchType =
     runCatching { YamiboThreadSearchType.valueOf(value.uppercase()) }

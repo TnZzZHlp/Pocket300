@@ -1,8 +1,13 @@
 package com.yamibo.pocket300.ui.screens
 
 import com.yamibo.pocket300.data.CustomListThread
+import com.yamibo.pocket300.data.download.ThreadDownloadKey
+import com.yamibo.pocket300.data.download.ThreadDownloadManager
 import com.yamibo.pocket300.data.download.ThreadDownloadPhase
+import com.yamibo.pocket300.data.download.ThreadDownloadRequest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal enum class CustomListBulkDownloadAction {
     SKIP,
@@ -42,9 +47,42 @@ internal fun customListBulkDownloadAction(
 internal fun selectedCustomListThreadsInDisplayOrder(
     displayedThreads: List<CustomListThread>,
     selectedThreadIds: Set<Int>,
-): List<CustomListThread> = displayedThreads
-    .filter { it.threadId in selectedThreadIds }
-    .distinctBy(CustomListThread::threadId)
+): List<CustomListThread> = displayedThreads.filter { it.threadId in selectedThreadIds }
+
+internal suspend fun enqueueCustomListThreadDownloads(
+    threads: List<CustomListThread>,
+    manager: ThreadDownloadManager,
+    onProgress: (completedCount: Int, totalCount: Int) -> Unit,
+    onFailure: (threadId: Int, failure: Exception) -> Unit,
+): CustomListBulkDownloadResult = withContext(Dispatchers.Default) {
+    manager.awaitInitialized()
+    val statuses = manager.statuses.value
+    val requests = ArrayList<ThreadDownloadRequest>(threads.size)
+    val prepared = enqueueCustomListThreadDownloads(
+        threads = threads,
+        actionFor = { id ->
+            val status = statuses[ThreadDownloadKey(id)]
+            customListBulkDownloadAction(status?.phase, status?.completed != null)
+        },
+        retry = { id -> statuses[ThreadDownloadKey(id)]?.request?.let(requests::add) ?: false },
+        enqueueIfMissing = { requests.add(ThreadDownloadRequest.create(it)) },
+        onProgress = { _, _ -> },
+        onFailure = onFailure,
+    )
+    onProgress(prepared.skippedCount + prepared.failedThreadIds.size, threads.size)
+    val batch = manager.enqueueIfMissing(requests)
+    val failed = prepared.failedThreadIds.toMutableSet()
+    for ((key, failure) in batch.failures) {
+        failed.add(key.threadId)
+        onFailure(key.threadId, failure)
+    }
+    onProgress(threads.size, threads.size)
+    CustomListBulkDownloadResult(
+        queuedCount = batch.queuedCount,
+        skippedCount = prepared.skippedCount + requests.size - batch.queuedCount - batch.failures.size,
+        failedThreadIds = failed,
+    )
+}
 
 internal suspend fun enqueueCustomListThreadDownloads(
     threads: List<CustomListThread>,

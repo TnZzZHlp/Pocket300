@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.ui.screens
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.Pocket300Application
 import com.yamibo.pocket300.R
@@ -71,10 +73,13 @@ import com.yamibo.pocket300.ui.evictBookshelfCoverMemory
 import com.yamibo.pocket300.ui.theme.PocketSpacing
 import com.yamibo.pocket300.ui.theme.pocketCardBorder
 import com.yamibo.pocket300.ui.theme.pocketCardColors
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private val refreshIntervalPresets = listOf(6, 12, 24, 48)
+private val editorNumberKeyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -134,9 +139,6 @@ internal fun CustomListEditorScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var confirmClearExclusions by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val parsedKeywords = remember(keywordText) { normalizeCustomListKeywords(keywordText) }
-    val parsedInterval = autoRefreshIntervalHours.trim().toIntOrNull()
-    val parsedQuickReaderPostIndex = quickReaderPostIndexText.trim().toIntOrNull()
 
     LaunchedEffect(listId) {
         if (listId != null && !initialized) {
@@ -250,263 +252,171 @@ internal fun CustomListEditorScreen(
                         },
                     )
 
-                    Card(
-                        shape = MaterialTheme.shapes.medium,
-                        colors = pocketCardColors(),
-                        border = pocketCardBorder(),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
+                    EditorSection(R.string.custom_list_rules_section, spacing = 14.dp) {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(stringResource(R.string.custom_list_name)) },
+                            isError = error == nameRequiredMessage && name.isBlank(),
+                            singleLine = true,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                stringResource(R.string.custom_list_rules_section),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                stringResource(R.string.custom_list_search_type),
+                                style = MaterialTheme.typography.labelLarge,
                             )
-                            OutlinedTextField(
-                                value = name,
-                                onValueChange = { name = it },
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
-                                label = { Text(stringResource(R.string.custom_list_name)) },
-                                isError = error == nameRequiredMessage && name.isBlank(),
-                                singleLine = true,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                YamiboThreadSearchType.entries.forEach { type ->
+                                    FilterChip(
+                                        selected = searchType == type,
+                                        onClick = { searchType = type },
+                                        label = { Text(stringResource(type.labelResource())) },
+                                    )
+                                }
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                stringResource(R.string.custom_list_search_scope),
+                                style = MaterialTheme.typography.labelLarge,
                             )
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    stringResource(R.string.custom_list_search_type),
-                                    style = MaterialTheme.typography.labelLarge,
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                FilterChip(
+                                    selected = searchForumId == null,
+                                    onClick = {
+                                        searchForumId = null
+                                        searchForumName = null
+                                        forumScopeTouched = true
+                                    },
+                                    label = { Text(stringResource(R.string.custom_list_search_scope_site)) },
                                 )
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    YamiboThreadSearchType.entries.forEach { type ->
-                                        FilterChip(
-                                            selected = searchType == type,
-                                            onClick = { searchType = type },
-                                            label = { Text(stringResource(type.labelResource())) },
+                                val selectedForumLabel = searchForumId?.let { id ->
+                                    searchForumName?.takeIf(String::isNotBlank)
+                                        ?: stringResource(R.string.custom_list_search_scope_forum_fallback, id)
+                                } ?: stringResource(R.string.custom_list_search_scope_forum_choose)
+                                FilterChip(
+                                    selected = searchForumId != null,
+                                    onClick = { showForumPicker = true },
+                                    label = { Text(selectedForumLabel) },
+                                )
+                            }
+                            Text(
+                                stringResource(R.string.custom_list_search_scope_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        OutlinedTextField(
+                            value = keywordText,
+                            onValueChange = { keywordText = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(stringResource(R.string.custom_list_search_values)) },
+                            isError = error == valuesRequiredMessage || error == invalidUserIdMessage,
+                            supportingText = {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(stringResource(searchType.hintResource()))
+                                    val keywordCount = remember(keywordText) {
+                                        normalizeCustomListKeywords(keywordText).size
+                                    }
+                                    if (keywordCount > 0) {
+                                        Text(
+                                            stringResource(
+                                                R.string.custom_list_parsed_count,
+                                                keywordCount,
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
                                         )
                                     }
                                 }
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    stringResource(R.string.custom_list_search_scope),
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    FilterChip(
-                                        selected = searchForumId == null,
-                                        onClick = {
-                                            searchForumId = null
-                                            searchForumName = null
-                                            forumScopeTouched = true
-                                        },
-                                        label = { Text(stringResource(R.string.custom_list_search_scope_site)) },
-                                    )
-                                    val selectedForumLabel = searchForumId?.let { id ->
-                                        searchForumName?.takeIf(String::isNotBlank)
-                                            ?: stringResource(R.string.custom_list_search_scope_forum_fallback, id)
-                                    } ?: stringResource(R.string.custom_list_search_scope_forum_choose)
-                                    FilterChip(
-                                        selected = searchForumId != null,
-                                        onClick = { showForumPicker = true },
-                                        label = { Text(selectedForumLabel) },
-                                    )
-                                }
-                                Text(
-                                    stringResource(R.string.custom_list_search_scope_hint),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            OutlinedTextField(
-                                value = keywordText,
-                                onValueChange = { keywordText = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text(stringResource(R.string.custom_list_search_values)) },
-                                isError = error == valuesRequiredMessage || error == invalidUserIdMessage,
-                                supportingText = {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(stringResource(searchType.hintResource()))
-                                        if (parsedKeywords.isNotEmpty()) {
-                                            Text(
-                                                stringResource(
-                                                    R.string.custom_list_parsed_count,
-                                                    parsedKeywords.size,
-                                                ),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.primary,
-                                            )
-                                        }
-                                    }
-                                },
-                                minLines = 4,
-                            )
-                        }
+                            },
+                            minLines = 4,
+                        )
                     }
 
-                    Card(
-                        shape = MaterialTheme.shapes.medium,
-                        colors = pocketCardColors(),
-                        border = pocketCardBorder(),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.custom_list_automation_section),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                listOf(6, 12, 24, 48).forEach { hours ->
-                                    FilterChip(
-                                        selected = parsedInterval == hours,
-                                        onClick = { autoRefreshIntervalHours = hours.toString() },
-                                        label = {
-                                            Text(
-                                                stringResource(
-                                                    R.string.custom_list_interval_preset_hours,
-                                                    hours,
-                                                ),
-                                            )
-                                        },
-                                    )
-                                }
-                            }
-                            OutlinedTextField(
-                                value = autoRefreshIntervalHours,
-                                onValueChange = { autoRefreshIntervalHours = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text(stringResource(R.string.custom_list_auto_refresh_interval)) },
-                                isError = error == invalidAutoRefreshIntervalMessage,
-                                supportingText = {
-                                    Text(stringResource(R.string.custom_list_auto_refresh_interval_hint))
-                                },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
-                            )
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            )
-                            EditorSwitchTile(
-                                title = stringResource(R.string.custom_list_auto_download_new_threads),
-                                subtitle = stringResource(R.string.custom_list_auto_download_new_threads_hint),
-                                checked = autoDownloadNewThreads,
-                                enabled = true,
-                                onCheckedChange = { enabled ->
-                                    autoDownloadNewThreads = enabled
-                                    if (!enabled) autoDeleteAfterImageReading = false
-                                },
-                            )
-                            EditorSwitchTile(
-                                title = stringResource(R.string.custom_list_auto_delete_after_image_reading),
-                                subtitle = stringResource(R.string.custom_list_auto_delete_after_image_reading_hint),
-                                checked = autoDeleteAfterImageReading,
-                                enabled = autoDownloadNewThreads,
-                                onCheckedChange = { autoDeleteAfterImageReading = it },
-                            )
-                        }
+                    EditorSection(R.string.custom_list_automation_section) {
+                        EditorNumberField(
+                            value = autoRefreshIntervalHours,
+                            onValueChange = { autoRefreshIntervalHours = it },
+                            presets = refreshIntervalPresets,
+                            presetLabel = R.string.custom_list_interval_preset_hours,
+                            label = R.string.custom_list_auto_refresh_interval,
+                            hint = R.string.custom_list_auto_refresh_interval_hint,
+                            isError = error == invalidAutoRefreshIntervalMessage,
+                        )
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        )
+                        EditorSwitchTile(
+                            title = stringResource(R.string.custom_list_auto_download_new_threads),
+                            subtitle = stringResource(R.string.custom_list_auto_download_new_threads_hint),
+                            checked = autoDownloadNewThreads,
+                            enabled = true,
+                            onCheckedChange = { enabled ->
+                                autoDownloadNewThreads = enabled
+                                if (!enabled) autoDeleteAfterImageReading = false
+                            },
+                        )
+                        EditorSwitchTile(
+                            title = stringResource(R.string.custom_list_auto_delete_after_image_reading),
+                            subtitle = stringResource(R.string.custom_list_auto_delete_after_image_reading_hint),
+                            checked = autoDeleteAfterImageReading,
+                            enabled = autoDownloadNewThreads,
+                            onCheckedChange = { autoDeleteAfterImageReading = it },
+                        )
                     }
 
-                    Card(
-                        shape = MaterialTheme.shapes.medium,
-                        colors = pocketCardColors(),
-                        border = pocketCardBorder(),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.bookshelf_quick_reader_section),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            QuickReaderModePicker(
-                                mode = quickReaderMode,
-                                effectiveMode = resolveEffectiveQuickReaderMode(
-                                    mode = quickReaderMode,
-                                    bangumiTags = binding?.tags,
-                                    searchForumName = searchForumName,
-                                    navigation = quickReaderNavigation,
-                                ),
-                                onModeChange = { quickReaderMode = it },
-                            )
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            )
-                            QuickReaderNavigationPicker(
-                                navigation = quickReaderNavigation,
-                                effectiveNavigation = resolveEffectiveQuickReaderNavigation(
-                                    navigation = quickReaderNavigation,
-                                    bangumiTags = binding?.tags,
-                                    searchForumName = searchForumName,
-                                    mode = quickReaderMode,
-                                ),
-                                onNavigationChange = { quickReaderNavigation = it },
-                            )
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                listOf(1, 2, 3).forEach { preset ->
-                                    FilterChip(
-                                        selected = parsedQuickReaderPostIndex == preset,
-                                        onClick = { quickReaderPostIndexText = preset.toString() },
-                                        label = {
-                                            Text(
-                                                stringResource(
-                                                    R.string.bookshelf_quick_reader_post_index_preset,
-                                                    preset,
-                                                ),
-                                            )
-                                        },
-                                    )
-                                }
-                            }
-                            OutlinedTextField(
-                                value = quickReaderPostIndexText,
-                                onValueChange = { quickReaderPostIndexText = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text(stringResource(R.string.bookshelf_quick_reader_post_index)) },
-                                isError = error == invalidQuickReaderPostIndexMessage,
-                                supportingText = {
-                                    Text(stringResource(R.string.bookshelf_quick_reader_post_index_hint))
-                                },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
-                            )
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            )
-                            EditorSwitchTile(
-                                title = stringResource(R.string.bookshelf_quick_reader_resume_last_floor),
-                                subtitle = stringResource(R.string.bookshelf_quick_reader_resume_last_floor_hint),
-                                checked = quickReaderResumeLastFloor,
-                                enabled = true,
-                                onCheckedChange = { quickReaderResumeLastFloor = it },
-                            )
+                    EditorSection(R.string.bookshelf_quick_reader_section) {
+                        val mode = quickReaderMode
+                        val navigation = quickReaderNavigation
+                        val tags = binding?.tags
+                        val effectiveMode = remember(mode, navigation, tags, searchForumName) {
+                            resolveEffectiveQuickReaderMode(mode, tags, searchForumName, navigation)
                         }
+                        val effectiveNavigation = remember(mode, navigation, tags, searchForumName) {
+                            resolveEffectiveQuickReaderNavigation(navigation, tags, searchForumName, mode)
+                        }
+                        QuickReaderModePicker(
+                            mode = mode,
+                            effectiveMode = effectiveMode,
+                            onModeChange = { quickReaderMode = it },
+                        )
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        )
+                        QuickReaderNavigationPicker(
+                            navigation = navigation,
+                            effectiveNavigation = effectiveNavigation,
+                            onNavigationChange = { quickReaderNavigation = it },
+                        )
+                        EditorNumberField(
+                            value = quickReaderPostIndexText,
+                            onValueChange = { quickReaderPostIndexText = it },
+                            presets = QUICK_READER_POST_INDEX_PRESETS,
+                            presetLabel = R.string.bookshelf_quick_reader_post_index_preset,
+                            label = R.string.bookshelf_quick_reader_post_index,
+                            hint = R.string.bookshelf_quick_reader_post_index_hint,
+                            isError = error == invalidQuickReaderPostIndexMessage,
+                        )
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        )
+                        EditorSwitchTile(
+                            title = stringResource(R.string.bookshelf_quick_reader_resume_last_floor),
+                            subtitle = stringResource(R.string.bookshelf_quick_reader_resume_last_floor_hint),
+                            checked = quickReaderResumeLastFloor,
+                            enabled = true,
+                            onCheckedChange = { quickReaderResumeLastFloor = it },
+                        )
                     }
 
                     error?.let { message ->
@@ -527,9 +437,9 @@ internal fun CustomListEditorScreen(
                     Button(
                         enabled = !saving && !refreshingBangumi && !listMissing,
                         onClick = {
-                            val keywords = parsedKeywords
-                            val intervalHours = parsedInterval
-                            val postIndex = parsedQuickReaderPostIndex
+                            val keywords = normalizeCustomListKeywords(keywordText)
+                            val intervalHours = autoRefreshIntervalHours.trim().toIntOrNull()
+                            val postIndex = quickReaderPostIndexText.trim().toIntOrNull()
                             when {
                                 name.isBlank() -> error = nameRequiredMessage
                                 keywords.isEmpty() -> error = valuesRequiredMessage
@@ -608,52 +518,36 @@ internal fun CustomListEditorScreen(
                     }
 
                     if (listId != null) {
-                        Card(
-                            shape = MaterialTheme.shapes.medium,
-                            colors = pocketCardColors(),
-                            border = pocketCardBorder(),
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                        EditorSection(R.string.custom_list_manage_section, spacing = 10.dp) {
+                            Text(
+                                stringResource(R.string.custom_list_excluded_summary, excludedCount),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                stringResource(R.string.custom_list_clear_exclusions_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Text(
-                                    stringResource(R.string.custom_list_manage_section),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                Text(
-                                    stringResource(R.string.custom_list_excluded_summary, excludedCount),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                                Text(
-                                    stringResource(R.string.custom_list_clear_exclusions_hint),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                OutlinedButton(
+                                    enabled = excludedCount > 0,
+                                    onClick = { confirmClearExclusions = true },
+                                    modifier = Modifier.weight(1f),
                                 ) {
-                                    OutlinedButton(
-                                        enabled = excludedCount > 0,
-                                        onClick = { confirmClearExclusions = true },
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        Text(stringResource(R.string.custom_list_clear_exclusions))
-                                    }
-                                    OutlinedButton(
-                                        enabled = !saving && !listMissing,
-                                        onClick = { confirmDelete = true },
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            contentColor = MaterialTheme.colorScheme.error,
-                                        ),
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        Text(stringResource(R.string.custom_list_delete))
-                                    }
+                                    Text(stringResource(R.string.custom_list_clear_exclusions))
+                                }
+                                OutlinedButton(
+                                    enabled = !saving && !listMissing,
+                                    onClick = { confirmDelete = true },
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.error,
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(stringResource(R.string.custom_list_delete))
                                 }
                             }
                         }
@@ -734,6 +628,68 @@ internal fun CustomListEditorScreen(
             },
         )
     }
+}
+
+@Composable
+private fun EditorSection(
+    @StringRes title: Int,
+    spacing: Dp = 12.dp,
+    content: @Composable () -> Unit,
+) {
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = pocketCardColors(),
+        border = pocketCardBorder(),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(spacing),
+        ) {
+            Text(
+                stringResource(title),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            content()
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditorNumberField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    presets: List<Int>,
+    @StringRes presetLabel: Int,
+    @StringRes label: Int,
+    @StringRes hint: Int,
+    isError: Boolean,
+) {
+    val parsedValue = value.trim().toIntOrNull()
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        presets.forEach { preset ->
+            FilterChip(
+                selected = parsedValue == preset,
+                onClick = { onValueChange(preset.toString()) },
+                label = { Text(stringResource(presetLabel, preset)) },
+            )
+        }
+    }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(stringResource(label)) },
+        isError = isError,
+        supportingText = { Text(stringResource(hint)) },
+        keyboardOptions = editorNumberKeyboardOptions,
+        singleLine = true,
+    )
 }
 
 @Composable

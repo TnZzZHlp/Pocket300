@@ -26,6 +26,7 @@ import coil.compose.AsyncImage
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.BangumiSubjectDetail
 import com.yamibo.pocket300.data.BangumiSubjectBinding
+import com.yamibo.pocket300.ui.rememberBookshelfCoverRequest
 import com.yamibo.pocket300.ui.theme.pocketCardBorder
 import com.yamibo.pocket300.ui.theme.pocketCardColors
 
@@ -108,7 +109,9 @@ internal fun BangumiSubjectRow(
 ) {
     Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         AsyncImage(
-            model = coverUrl,
+            model = coverUrl?.let {
+                rememberBookshelfCoverRequest(it, persist = false, thumbnailWidth = 48.dp)
+            },
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.size(width = 48.dp, height = 72.dp)
