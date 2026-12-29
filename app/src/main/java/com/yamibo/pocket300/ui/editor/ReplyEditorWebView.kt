@@ -52,10 +52,42 @@ internal data class ReplyEditorColors(
 }
 
 internal fun applyInitialEditorTheme(html: String, colors: ReplyEditorColors): String {
-    val scheme = if (colors.dark) "dark" else "light"
-    val rootRule = ":root { color-scheme: $scheme; --surface: ${colors.surface}; --ink: ${colors.ink}; " +
-        "--muted: ${colors.muted}; --accent: ${colors.accent}; --panel: ${colors.panel}; }"
+    val rootRule = formatInitialEditorRootRule(colors)
     return html.replaceFirst(EDITOR_ROOT_STYLE_REGEX, rootRule)
+}
+
+private fun formatInitialEditorRootRule(colors: ReplyEditorColors): String {
+    val scheme = if (colors.dark) "dark" else "light"
+    return ":root { color-scheme: $scheme; --surface: ${colors.surface}; --ink: ${colors.ink}; " +
+        "--muted: ${colors.muted}; --accent: ${colors.accent}; --panel: ${colors.panel}; }"
+}
+
+private class CachedEditorTemplate(val prefix: String, val suffix: String)
+
+@Volatile
+private var cachedEditorTemplate: CachedEditorTemplate? = null
+
+private fun loadThemedEditorTemplate(context: Context, colors: ReplyEditorColors): String {
+    val cached = cachedEditorTemplate ?: synchronized(EDITOR_ROOT_STYLE_REGEX) {
+        cachedEditorTemplate ?: run {
+            val raw = context.assets.open("reply_editor.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val match = EDITOR_ROOT_STYLE_REGEX.find(raw)
+            val parsed = if (match != null) {
+                CachedEditorTemplate(raw.substring(0, match.range.first), raw.substring(match.range.last + 1))
+            } else {
+                CachedEditorTemplate(raw, "")
+            }
+            cachedEditorTemplate = parsed
+            parsed
+        }
+    }
+    if (cached.suffix.isEmpty()) return cached.prefix
+    val rule = formatInitialEditorRootRule(colors)
+    return buildString(cached.prefix.length + rule.length + cached.suffix.length) {
+        append(cached.prefix)
+        append(rule)
+        append(cached.suffix)
+    }
 }
 
 internal data class ReplyFormat(
@@ -79,6 +111,11 @@ internal class ReplyEditorPage {
         private set
     private var webView: WebView? = null
     private var settings: String? = null
+    private var lastColors: ReplyEditorColors? = null
+    private var lastHint: String? = null
+    private var lastImageLabel: String? = null
+    private var lastEnabled: Boolean? = null
+    private var lastBackgroundColor: Int? = null
     private var smileys: Map<String, String>? = null
 
     fun command(name: String, value: String = "") = evaluate("command(${JSONObject.quote(name)},${JSONObject.quote(value)})")
@@ -100,13 +137,33 @@ internal class ReplyEditorPage {
         view.context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(view.windowToken, 0)
     }
 
-    fun update(colors: JSONObject, hint: String, imageLabel: String, enabled: Boolean, urls: Map<String, String>) {
-        val configuration = "window.replyEditor.setTheme($colors);" +
-            "window.replyEditor.configure(${JSONObject.quote(hint)},${JSONObject.quote(imageLabel)},$enabled);"
-        if (ready && configuration != settings) webView?.evaluateJavascript(configuration, null)
-        settings = configuration
+    fun update(
+        colors: ReplyEditorColors,
+        colorsJson: JSONObject,
+        hint: String,
+        imageLabel: String,
+        enabled: Boolean,
+        urls: Map<String, String>,
+    ) {
+        if (colors != lastColors || hint != lastHint || imageLabel != lastImageLabel || enabled != lastEnabled) {
+            lastColors = colors
+            lastHint = hint
+            lastImageLabel = imageLabel
+            lastEnabled = enabled
+            val configuration = "window.replyEditor.setTheme($colorsJson);" +
+                "window.replyEditor.configure(${JSONObject.quote(hint)},${JSONObject.quote(imageLabel)},$enabled);"
+            if (ready && configuration != settings) webView?.evaluateJavascript(configuration, null)
+            settings = configuration
+        }
         if (ready && urls != smileys && urls.isNotEmpty()) evaluate("hydrateSmilies(${JSONObject(urls)})")
         smileys = urls
+    }
+
+    fun updateBackgroundColor(view: WebView, backgroundColor: Int) {
+        if (lastBackgroundColor != backgroundColor) {
+            lastBackgroundColor = backgroundColor
+            view.setBackgroundColor(backgroundColor)
+        }
     }
 
     private fun evaluate(script: String) {
@@ -120,10 +177,12 @@ internal class ReplyEditorPage {
         initialColors: ReplyEditorColors,
         initialHtml: () -> String,
         onContent: (String?) -> Unit,
+        onHasContent: (Boolean) -> Unit = {},
     ): WebView {
         ready = false
         failed = false
         format = ReplyFormat()
+        lastBackgroundColor = backgroundColor
         return WebView(context).also { view ->
             webView = view
             view.setBackgroundColor(backgroundColor)
@@ -135,16 +194,13 @@ internal class ReplyEditorPage {
                 javaScriptCanOpenWindowsAutomatically = false
                 userAgentString = POCKET300_USER_AGENT
             }
-            view.addJavascriptInterface(Bridge(view, onContent), BRIDGE_NAME)
+            view.addJavascriptInterface(Bridge(view, onContent, onHasContent), BRIDGE_NAME)
             view.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
 
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = when {
                     request.isForMainFrame && request.url == editorUri -> {
-                        val template = context.assets.open("reply_editor.html").bufferedReader(Charsets.UTF_8).use {
-                            it.readText()
-                        }
-                        val themedHtml = applyInitialEditorTheme(template, initialColors)
+                        val themedHtml = loadThemedEditorTemplate(context, initialColors)
                         WebResourceResponse("text/html", "UTF-8", ByteArrayInputStream(themedHtml.toByteArray(Charsets.UTF_8)))
                     }
                     !request.isForMainFrame && request.method == "GET" &&
@@ -204,7 +260,16 @@ internal class ReplyEditorPage {
         }
     }
 
-    private inner class Bridge(private val view: WebView, private val onContent: (String?) -> Unit) {
+    private inner class Bridge(
+        private val view: WebView,
+        private val onContent: (String?) -> Unit,
+        private val onHasContent: (Boolean) -> Unit,
+    ) {
+        @JavascriptInterface
+        fun hasContentChanged(hasContent: Boolean) {
+            view.post { if (webView === view) onHasContent(hasContent) }
+        }
+
         @JavascriptInterface
         fun contentChanged(html: String, original: Boolean) {
             view.post { if (webView === view) onContent(html.takeUnless { original }) }
@@ -242,12 +307,14 @@ internal fun ReplyEditorWebView(
     page: ReplyEditorPage,
     initialHtml: () -> String,
     onContent: (String?) -> Unit,
+    onHasContent: (Boolean) -> Unit = {},
     enabled: Boolean,
     smileys: Map<String, String>,
     modifier: Modifier = Modifier,
 ) {
     val currentInitialHtml = rememberUpdatedState(initialHtml)
     val currentOnContent = rememberUpdatedState(onContent)
+    val currentOnHasContent = rememberUpdatedState(onHasContent)
     val scheme = MaterialTheme.colorScheme
     val editorColors = remember(scheme) {
         ReplyEditorColors(
@@ -272,11 +339,12 @@ internal fun ReplyEditorWebView(
                 initialColors = editorColors,
                 initialHtml = { currentInitialHtml.value() },
                 onContent = { currentOnContent.value(it) },
+                onHasContent = { currentOnHasContent.value(it) },
             )
         },
         update = { view ->
-            view.setBackgroundColor(surfaceArgb)
-            page.update(colorsJson, hint, imageLabel, enabled, smileys)
+            page.updateBackgroundColor(view, surfaceArgb)
+            page.update(editorColors, colorsJson, hint, imageLabel, enabled, smileys)
         },
         onRelease = page::release,
     )

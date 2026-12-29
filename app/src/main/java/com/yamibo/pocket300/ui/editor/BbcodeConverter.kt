@@ -16,7 +16,6 @@ object BbcodeConverter {
     fun extractAttachmentIds(bbcode: String): List<Int> = scanAttachmentIds(bbcode)
 }
 
-private val smileyCode = Pattern.compile("""\{:[^{}:\s]+:\}""")
 private const val HEX_DIGITS = "0123456789abcdef"
 private val unicodeRgbColor = Pattern.compile(
     """rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)""",
@@ -102,10 +101,37 @@ internal fun editorHttpUrl(value: String): String? {
 }
 
 private fun String.isSimpleEditorUrl(start: Int = 0, end: Int = length): Boolean {
-    if (end - start <= YAMIBO_ORIGIN.length || !startsWith("$YAMIBO_ORIGIN/", start)) return false
-    for (i in start + YAMIBO_ORIGIN.length + 1 until end) {
+    val hostStart = when {
+        end - start > 8 && startsWith("https://", start, ignoreCase = true) -> start + 8
+        end - start > 7 && startsWith("http://", start, ignoreCase = true) -> start + 7
+        else -> return false
+    }
+    var i = hostStart
+    var prevDot = true
+    var hasHostAlphaNum = false
+    while (i < end && this[i] != '/' && this[i] != '?') {
+        val c = this[i]
+        when {
+            c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' -> {
+                hasHostAlphaNum = true
+                prevDot = false
+            }
+            c == '.' -> {
+                if (prevDot) return false
+                prevDot = true
+            }
+            c == '-' -> {
+                if (prevDot) return false
+            }
+            else -> return false
+        }
+        i++
+    }
+    if (!hasHostAlphaNum || prevDot || this[i - 1] == '-') return false
+    while (i < end) {
         when (this[i]) {
-            in 'a'..'z', in 'A'..'Z', in '0'..'9', '/', '.', '_', '-' -> continue
+            in 'a'..'z', in 'A'..'Z', in '0'..'9',
+            '/', '.', '_', '-', '?', '=', '+', '~', ',', ':', ';', '!', '$', '(', ')', '*' -> i++
             else -> return false
         }
     }
@@ -114,7 +140,16 @@ private fun String.isSimpleEditorUrl(start: Int = 0, end: Int = length): Boolean
 
 internal fun bbcodeUrl(value: String): String? = if ('[' in value || ']' in value) null else editorHttpUrl(value)
 
-internal fun isSmiley(value: String): Boolean = value.startsWith("{:") && smileyCode.matcher(value).matches()
+internal fun isSmiley(value: String): Boolean {
+    if (value.length < 5 || value[0] != '{' || value[1] != ':' ||
+        value[value.length - 2] != ':' || value[value.length - 1] != '}'
+    ) return false
+    for (i in 2 until value.length - 2) {
+        val c = value[i]
+        if (c == '{' || c == '}' || c == ':' || c.isWhitespace()) return false
+    }
+    return true
+}
 
 private class BbcodeHtml(
     private val source: String,
@@ -361,33 +396,44 @@ private class BbcodeHtml(
     private fun StringBuilder.appendText(fromIndex: Int, end: Int) {
         val value = source
         if (nextSmiley >= 0 && nextSmiley < fromIndex) nextSmiley = value.indexOf("{:", fromIndex)
-        val opening = nextSmiley
+        var opening = nextSmiley
         if (opening < 0 || opening >= end) {
             appendEscapedHtml(value, fromIndex, end, lineBreaks = true)
             return
         }
-        val matcher = smileyCode.matcher(value).region(opening, end)
         var start = fromIndex
-        while (matcher.find()) {
-            val from = matcher.start()
-            val to = matcher.end()
-            appendEscapedHtml(value, start, from, lineBreaks = true)
-            val url = smileys[matcher.group()]?.let(::editorHttpUrl)
-            if (url == null) {
-                append("<span data-smiley-pending=\"")
-                appendEscapedHtml(value, from, to)
-                append("\">")
-                appendEscapedHtml(value, from, to)
-                append("</span>")
-            } else {
-                append("<img class=\"smiley\" data-smiley=\"")
-                appendEscapedHtml(value, from, to)
-                append("\" src=\"")
-                appendEscapedHtml(url)
-                append("\">")
+        while (opening in start until end) {
+            var cursor = opening + 2
+            while (cursor < end) {
+                val c = value[cursor]
+                if (c == '{' || c == '}' || c == ':' || c.isWhitespace()) break
+                cursor++
             }
-            start = to
+            if (cursor > opening + 2 && cursor + 1 < end && value[cursor] == ':' && value[cursor + 1] == '}') {
+                val to = cursor + 2
+                appendEscapedHtml(value, start, opening, lineBreaks = true)
+                val code = value.substring(opening, to)
+                val url = smileys[code]?.let(::editorHttpUrl)
+                if (url == null) {
+                    append("<span data-smiley-pending=\"")
+                    appendEscapedHtml(value, opening, to)
+                    append("\">")
+                    appendEscapedHtml(value, opening, to)
+                    append("</span>")
+                } else {
+                    append("<img class=\"smiley\" data-smiley=\"")
+                    appendEscapedHtml(value, opening, to)
+                    append("\" src=\"")
+                    appendEscapedHtml(url)
+                    append("\">")
+                }
+                start = to
+                opening = value.indexOf("{:", to)
+            } else {
+                opening = value.indexOf("{:", opening + 2)
+            }
         }
+        nextSmiley = opening
         appendEscapedHtml(value, start, end, lineBreaks = true)
     }
 }

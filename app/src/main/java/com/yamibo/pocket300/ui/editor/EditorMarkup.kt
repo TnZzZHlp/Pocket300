@@ -151,14 +151,16 @@ internal class BbcodeTokens(private val source: String) {
     fun consumeRaw(raw: BbRawTag): Int {
         val bit = 1 shl raw.ordinal
         if ((missingRawEnds and bit) != 0) return -1
-        val closing = raw.closing
-        val lastStart = source.length - closing.length
+        val tagName = raw.tag
+        val closingLen = tagName.length + 3
+        val lastStart = source.length - closingLen
         var candidate = source.indexOf('[', end)
         while (candidate >= 0 && candidate <= lastStart) {
-            if (source[candidate + 1] == '/' && (source.startsWith(closing, candidate) ||
-                    source.startsWith(closing, candidate, ignoreCase = true))
+            if (source[candidate + 1] == '/' &&
+                source[candidate + closingLen - 1] == ']' &&
+                source.asciiMatches(candidate + 2, tagName)
             ) {
-                end = candidate + closing.length
+                end = candidate + closingLen
                 return candidate
             }
             candidate = source.indexOf('[', candidate + 1)
@@ -212,6 +214,7 @@ private class AttachmentSpans(source: String, val bounds: IntArray) : WeakRefere
 private var lastAttachmentSpans: AttachmentSpans? = null
 
 private fun attachmentBounds(bbcode: String): IntArray {
+    if ('[' !in bbcode) return emptyIds
     val previous = lastAttachmentSpans
     if (previous != null && previous.get() === bbcode) return previous.bounds
     val tokens = BbcodeTokens(bbcode)

@@ -1,8 +1,13 @@
 package com.yamibo.pocket300.ui.components
 
-private val whitespace = Regex("\\s")
-private val unicodeSpaces = whitespace.matches("\u00a0")
-private val nextLineSeparator = whitespace.matches("\u0085")
+private val unicodeSpaces: Boolean
+private val nextLineSeparator: Boolean
+
+private val whitespaceFlagsInit = run {
+    val whitespace = Regex("\\s")
+    unicodeSpaces = whitespace.matches("\u00a0")
+    nextLineSeparator = whitespace.matches("\u0085")
+}
 
 private fun Char.isSearchTermSeparator(): Boolean = when (this) {
     ' ', in '\t'..'\r' -> true
@@ -51,13 +56,16 @@ internal fun matchesLocalSearch(query: String, vararg values: String): Boolean {
 }
 
 internal class LocalSearchMatcher(val query: String) {
-    private val terms = ArrayList<SearchTerm>(3)
+    private val terms: List<SearchTerm>
     val size: Int get() = terms.size
 
     init {
+        var list: ArrayList<SearchTerm>? = null
         query.forEachSearchTerm { start, length ->
-            terms.add(SearchTerm(query.substring(start, start + length)))
+            val target = list ?: ArrayList<SearchTerm>(3).also { list = it }
+            target.add(SearchTerm(query.substring(start, start + length)))
         }
+        terms = list ?: emptyList()
     }
 
     inline fun <T> filter(items: List<T>, match: LocalSearchMatcher.(T) -> Boolean): List<T> {
@@ -98,7 +106,12 @@ private class SearchTerm(val text: String) {
 
     fun matches(value: String): Boolean {
         if (value.length < text.length) return false
-        if (exact) return value.indexOf(text) >= 0
+        if (exact) {
+            if (text.length != 2) return value.indexOf(text, 0, false) >= 0
+            val start = value.indexOf(initial, 0, false)
+            if (start < 0 || start + 1 == value.length) return false
+            return value[start + 1] == text[1] || value.indexOf(text, start + 1, false) >= 0
+        }
         if (ascii) return matchesFrom(value, initial) || matchesFrom(value, (initial.code xor 32).toChar())
         if (initial.isUncased()) return matchesFrom(value, initial)
         return value.contains(text, ignoreCase = true)

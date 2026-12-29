@@ -273,14 +273,19 @@ internal fun filterLogEntries(
     entryLoop@ while (iterator.hasPrevious()) {
         val entry = iterator.previous()
         if (selectedLevel != null && entry.level != selectedLevel) continue
-        if (entry.fullSearchMask() and required != required) continue
         val available = entry.searchMask()
+        val stackTrace = entry.stackTrace
+        if (stackTrace == null) {
+            if (available and required != required) continue
+        } else if (entry.fullSearchMask() and required != required) {
+            continue
+        }
         for (index in matcher.size - 1 downTo 0) {
             if (available and masks[index] == masks[index] &&
                 (matcher.contains(entry.message, index) || matcher.contains(entry.component, index))
             ) continue
 
-            val stackTrace = entry.stackTrace ?: continue@entryLoop
+            if (stackTrace == null) continue@entryLoop
             if (stackTrace !== lastStackTraces[index]) {
                 lastStackTraces[index] = stackTrace
                 lastStackMatches[index] = matcher.contains(stackTrace, index)

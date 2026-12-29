@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.collection.IntIntMap
 import androidx.collection.MutableIntIntMap
+import androidx.collection.emptyIntIntMap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -705,7 +706,11 @@ internal fun filterAndSortDownloads(
     downloads: List<DownloadListItem>,
     query: String,
     queueOrder: List<ThreadDownloadKey> = emptyList(),
-): List<DownloadListItem> = filterAndSortDownloads(downloads, query, buildQueuedPositions(queueOrder))
+): List<DownloadListItem> = filterAndSortDownloads(
+    downloads,
+    query,
+    if (queueOrder.isEmpty()) emptyIntIntMap() else buildQueuedPositions(queueOrder),
+)
 
 private fun filterAndSortDownloads(
     downloads: List<DownloadListItem>,
@@ -715,14 +720,25 @@ private fun filterAndSortDownloads(
     val matcher = LocalSearchMatcher(query)
     val items = ArrayList<DownloadListItem>(downloads.size)
     val queued = if (queueIndexes.isEmpty()) null else arrayOfNulls<DownloadListItem>(queueIndexes.size + 1)
+    var queuedCount = 0
     for (item in downloads) {
         if (matcher.size != 0 && !matcher.matches(item.subject, item.author)) continue
-        val position = queueIndexes.getOrDefault(item.key.threadId, -1)
-        if (queued != null && position >= 0) queued[position] = item else items.add(item)
+        if (queued != null) {
+            val position = queueIndexes.getOrDefault(item.key.threadId, -1)
+            if (position >= 0) {
+                if (queued[position] == null) queuedCount++
+                queued[position] = item
+                continue
+            }
+        }
+        items.add(item)
     }
-    items.sortWith(downloadRecencyOrder)
-    if (queued != null) items.addAll(0, queued.filterNotNull())
-    return items
+    if (items.size > 1) items.sortWith(downloadRecencyOrder)
+    if (queued == null || queuedCount == 0) return items
+    val result = ArrayList<DownloadListItem>(queuedCount + items.size)
+    for (item in queued) if (item != null) result.add(item)
+    result.addAll(items)
+    return result
 }
 
 internal fun formatDownloadSize(

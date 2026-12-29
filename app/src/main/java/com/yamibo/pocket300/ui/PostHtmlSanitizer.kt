@@ -59,8 +59,17 @@ private fun stripBlocks(html: String, only: HiddenBlock?): String {
         val content = open + 1 + block.prefix.length
         val close = if (block == HiddenBlock.Comment) {
             val end = html.indexOf(closing, content)
-            if (only == null && (end < 0 || html.indexOf('<', content) in content until end)) {
-                return stripInOrder(html)
+            if (only == null) {
+                if (end < 0) return stripInOrder(html)
+                var inner = html.indexOf('<', content)
+                while (inner in content until end) {
+                    val c = html[inner + 1]
+                    if (c == 's' || c == 'S' || c == '\u017f' || c == 'n' || c == 'N') {
+                        val nested = html.blockAt(inner + 1)
+                        if (nested != null && nested.ordinal < block.ordinal) return stripInOrder(html)
+                    }
+                    inner = html.indexOf('<', inner + 1)
+                }
             }
             end
         } else {
@@ -68,7 +77,13 @@ private fun stripBlocks(html: String, only: HiddenBlock?): String {
             if (tagEnd < 0) break
             var next = html.indexOf('<', content)
             while (next >= 0 && (next < tagEnd || !html.matchesAt(next, closing))) {
-                if (only == null) return stripInOrder(html)
+                if (only == null && block != HiddenBlock.Style && next + 1 < html.length) {
+                    val c = html[next + 1]
+                    if (c == 's' || c == 'S' || c == '\u017f') {
+                        val nested = html.blockAt(next + 1)
+                        if (nested != null && nested.ordinal < block.ordinal) return stripInOrder(html)
+                    }
+                }
                 next = html.indexOf('<', next + 1)
             }
             next

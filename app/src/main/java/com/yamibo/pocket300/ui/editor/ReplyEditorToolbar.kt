@@ -58,6 +58,7 @@ internal fun ReplyEditorToolbar(
 ) {
     val format = page.format
     val color = normalizedColor(format.color)
+    val currentSize = format.size
     val alignment = alignChoices.firstOrNull { it.value == format.align } ?: alignChoices.first()
     val list = listChoices.firstOrNull { it.value == format.list }
     val icons = Icons.Rounded
@@ -67,18 +68,18 @@ internal fun ReplyEditorToolbar(
         EditorToggle(icons.FormatUnderlined, R.string.reply_editor_underline, format.underline, enabled) { page.command("underline") }
         EditorToggle(icons.FormatStrikethrough, R.string.reply_editor_strike, format.strike, enabled) { page.command("strikeThrough") }
         EditorMenu(icons.FormatColorText, R.string.reply_editor_color, enabled) { close ->
-            colorChoices.forEach { (hex, label) ->
+            colorChoices.forEach { choice ->
                 DropdownMenuItem(
-                    text = { Text(stringResource(label)) },
+                    text = { Text(stringResource(choice.label)) },
                     leadingIcon = {
                         Box(
                             Modifier.size(20.dp)
-                                .background(Color(0xff000000 or hex.drop(1).toLong(16)), CircleShape)
+                                .background(choice.color, CircleShape)
                                 .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
                         )
                     },
-                    trailingIcon = { if (color == hex) ActiveChoice() },
-                    onClick = { close(); page.command("foreColor", hex) },
+                    trailingIcon = { if (color == choice.hex) ActiveChoice() },
+                    onClick = { close(); page.command("foreColor", choice.hex) },
                 )
             }
         }
@@ -86,7 +87,7 @@ internal fun ReplyEditorToolbar(
             (1..7).forEach { size ->
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.reply_editor_size_choice, size)) },
-                    trailingIcon = { if (size == format.size) ActiveChoice() },
+                    trailingIcon = { if (size == currentSize) ActiveChoice() },
                     onClick = { close(); page.command("fontSize", size.toString()) },
                 )
             }
@@ -134,8 +135,10 @@ private fun EditorMenu(
     var expanded by remember { mutableStateOf(false) }
     Box {
         EditorButton(icon, label, enabled) { expanded = true }
-        DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
-            content { expanded = false }
+        if (expanded && enabled) {
+            DropdownMenu(expanded = true, onDismissRequest = { expanded = false }) {
+                content { expanded = false }
+            }
         }
     }
 }
@@ -159,15 +162,17 @@ private fun ActiveChoice() {
     Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
 }
 
+private data class ColorChoice(val hex: String, val color: Color, @param:StringRes val label: Int)
+
 private val colorChoices = listOf(
-    "#222222" to R.string.reply_editor_color_black,
-    "#ffffff" to R.string.reply_editor_color_white,
-    "#c62828" to R.string.reply_editor_color_red,
-    "#c25e00" to R.string.reply_editor_color_orange,
-    "#237946" to R.string.reply_editor_color_green,
-    "#2463bd" to R.string.reply_editor_color_blue,
-    "#7a3eb1" to R.string.reply_editor_color_purple,
-    "#b72567" to R.string.reply_editor_color_pink,
+    ColorChoice("#222222", Color(0xFF222222), R.string.reply_editor_color_black),
+    ColorChoice("#ffffff", Color(0xFFFFFFFF), R.string.reply_editor_color_white),
+    ColorChoice("#c62828", Color(0xFFC62828), R.string.reply_editor_color_red),
+    ColorChoice("#c25e00", Color(0xFFC25E00), R.string.reply_editor_color_orange),
+    ColorChoice("#237946", Color(0xFF237946), R.string.reply_editor_color_green),
+    ColorChoice("#2463bd", Color(0xFF2463BD), R.string.reply_editor_color_blue),
+    ColorChoice("#7a3eb1", Color(0xFF7A3EB1), R.string.reply_editor_color_purple),
+    ColorChoice("#b72567", Color(0xFFB72567), R.string.reply_editor_color_pink),
 )
 
 private val alignChoices = listOf(

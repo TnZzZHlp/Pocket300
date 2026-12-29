@@ -64,7 +64,10 @@ import com.yamibo.pocket300.api.YamiboPostsApi
 import com.yamibo.pocket300.api.YamiboSmiley
 import com.yamibo.pocket300.ui.icons.FormatQuote
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal class VisualReplyDraft(initialText: String = "", initialPreviews: Map<Int, String> = emptyMap()) {
     var text by mutableStateOf(initialText)
@@ -119,12 +122,31 @@ internal fun VisualReplyEditor(
     var smileyGroups by remember { mutableStateOf<List<List<YamiboSmiley>>?>(null) }
     var smileyLoadFailed by remember { mutableStateOf(false) }
     var smileyLoadAttempt by remember { mutableIntStateOf(0) }
-    val smileyUrls = remember(smileyGroups) { smileyGroups.orEmpty().flatten().associate { it.code to it.imageUrl } }
-    val verificationVisible by Pocket300Application.wafGate.interactiveVerificationVisible.collectAsState()
-    val imeVisible = WindowInsets.isImeVisible
+    val smileyUrls = remember(smileyGroups) {
+        buildMap {
+            smileyGroups.orEmpty().forEach { group ->
+                group.forEach { smiley ->
+                    if (editorHttpUrl(smiley.imageUrl) != null) put(smiley.code, smiley.imageUrl)
+                }
+            }
+        }
+    }
+    var visualHasContent by remember { mutableStateOf(draft.text.isNotBlank()) }
+    val contentSyncJob = remember { arrayOfNulls<Job>(1) }
+    var precomputedInitialHtml by remember { mutableStateOf<Pair<String, String>?>(null) }
     val busy = uploading || submitting || syncing
     val editable = forumId > 0 && !threadClosed && editorEnabled && !submitting
-    val hasDraftContent by remember(draft) { derivedStateOf(structuralEqualityPolicy()) { draft.text.isNotBlank() } }
+    val hasSourceContent by remember(draft) { derivedStateOf(structuralEqualityPolicy()) { draft.text.isNotBlank() } }
+    val hasDraftContent = if (sourceMode) hasSourceContent else visualHasContent
+
+    LaunchedEffect(visualEntryText, sourceMode, smileyUrls, draft.previews) {
+        if (sourceMode) return@LaunchedEffect
+        val sourceText = visualEntryText
+        val html = withContext(Dispatchers.Default) {
+            BbcodeConverter.bbcodeToHtml(sourceText, smileyUrls, draft.previews)
+        }
+        precomputedInitialHtml = sourceText to html
+    }
 
     LaunchedEffect(posts, smileyLoadAttempt, threadClosed) {
         if (threadClosed) return@LaunchedEffect
@@ -193,10 +215,23 @@ internal fun VisualReplyEditor(
             next(draft.text)
         } else {
             syncing = true
+            contentSyncJob[0]?.cancel()
+            contentSyncJob[0] = null
             page.snapshot { html ->
-                draft.text = html?.let(BbcodeConverter::htmlToBbcode) ?: visualEntryText
-                syncing = false
-                next(draft.text)
+                scope.launch {
+                    try {
+                        val converted = if (html == null) {
+                            visualEntryText
+                        } else {
+                            withContext(Dispatchers.Default) { BbcodeConverter.htmlToBbcode(html) }
+                        }
+                        draft.text = converted
+                        visualHasContent = converted.isNotBlank()
+                        next(converted)
+                    } finally {
+                        syncing = false
+                    }
+                }
             }
         }
     }
@@ -206,13 +241,12 @@ internal fun VisualReplyEditor(
         onDismiss()
     }
 
-    BackHandler(enabled = !verificationVisible) {
-        when {
-            imeVisible -> hideKeyboard()
-            smileysOpen -> smileysOpen = false
-            else -> dismiss()
-        }
-    }
+    VisualEditorBackHandler(
+        smileysOpen = smileysOpen,
+        onCloseSmileys = { smileysOpen = false },
+        onHideKeyboard = ::hideKeyboard,
+        onDismiss = ::dismiss,
+    )
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.statusBarsPadding().displayCutoutPadding().navigationBarsPadding().imePadding()) {
@@ -227,7 +261,10 @@ internal fun VisualReplyEditor(
                 onToggle = {
                     reviewVisualContent {
                         hideKeyboard()
-                        if (sourceMode) visualEntryText = draft.text
+                        if (sourceMode) {
+                            visualEntryText = draft.text
+                            visualHasContent = draft.text.isNotBlank()
+                        }
                         sourceMode = !sourceMode
                         smileysOpen = false
                     }
@@ -236,7 +273,12 @@ internal fun VisualReplyEditor(
                     reviewVisualContent { text ->
                         if (text.isNotBlank()) {
                             hideKeyboard()
-                            onSubmit(text, BbcodeConverter.extractAttachmentIds(text))
+                            scope.launch {
+                                val attachmentIds = withContext(Dispatchers.Default) {
+                                    BbcodeConverter.extractAttachmentIds(text)
+                                }
+                                onSubmit(text, attachmentIds)
+                            }
                         }
                     }
                 },
@@ -291,19 +333,36 @@ internal fun VisualReplyEditor(
                 threadClosed -> Box(Modifier.fillMaxWidth().weight(1f).padding(16.dp)) {
                     Text(stringResource(R.string.thread_reply_closed), color = MaterialTheme.colorScheme.error)
                 }
-                sourceMode -> OutlinedTextField(
-                    value = draft.text,
-                    onValueChange = { draft.text = it },
-                    placeholder = { Text(stringResource(R.string.thread_reply_hint)) },
-                    modifier = Modifier.fillMaxWidth().weight(1f).padding(12.dp),
+                sourceMode -> VisualSourceEditorField(
+                    draft = draft,
                     enabled = editable,
+                    modifier = Modifier.fillMaxWidth().weight(1f).padding(12.dp),
                 )
                 else -> {
                     Box(Modifier.fillMaxWidth().weight(1f)) {
                         ReplyEditorWebView(
                             page = page,
-                            initialHtml = { BbcodeConverter.bbcodeToHtml(visualEntryText, smileyUrls, draft.previews) },
-                            onContent = { html -> draft.text = html?.let(BbcodeConverter::htmlToBbcode) ?: visualEntryText },
+                            initialHtml = {
+                                val cached = precomputedInitialHtml
+                                if (cached != null && cached.first == visualEntryText) cached.second
+                                else BbcodeConverter.bbcodeToHtml(visualEntryText, smileyUrls, draft.previews)
+                            },
+                            onHasContent = { visualHasContent = it },
+                            onContent = { html ->
+                                contentSyncJob[0]?.cancel()
+                                if (html == null) {
+                                    draft.text = visualEntryText
+                                    visualHasContent = visualEntryText.isNotBlank()
+                                } else {
+                                    contentSyncJob[0] = scope.launch {
+                                        val converted = withContext(Dispatchers.Default) {
+                                            BbcodeConverter.htmlToBbcode(html)
+                                        }
+                                        draft.text = converted
+                                        visualHasContent = converted.isNotBlank()
+                                    }
+                                }
+                            },
                             enabled = editable,
                             smileys = smileyUrls,
                             modifier = Modifier.fillMaxSize(),
@@ -344,10 +403,14 @@ internal fun VisualReplyEditor(
                         pickImage.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
                     },
                 )
-                if (smileysOpen && !imeVisible && editable) {
-                    ReplySmileyPanel(threadId, smileyGroups, smileyLoadFailed, { smileyLoadAttempt++ }) { smiley ->
-                        page.insertImage("smiley", smiley.code, smiley.imageUrl)
-                    }
+                if (smileysOpen && editable) {
+                    VisualSmileyPanelHost(
+                        threadId = threadId,
+                        smileyGroups = smileyGroups,
+                        smileyLoadFailed = smileyLoadFailed,
+                        onRetry = { smileyLoadAttempt++ },
+                        onPick = { smiley -> page.insertImage("smiley", smiley.code, smiley.imageUrl) },
+                    )
                 }
             }
         }
@@ -357,6 +420,54 @@ internal fun VisualReplyEditor(
             linkOpen = false
             page.command("link", url)
         }
+    }
+}
+
+@Composable
+private fun VisualSourceEditorField(
+    draft: VisualReplyDraft,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedTextField(
+        value = draft.text,
+        onValueChange = { draft.text = it },
+        placeholder = { Text(stringResource(R.string.thread_reply_hint)) },
+        modifier = modifier,
+        enabled = enabled,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VisualEditorBackHandler(
+    smileysOpen: Boolean,
+    onCloseSmileys: () -> Unit,
+    onHideKeyboard: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val verificationVisible by Pocket300Application.wafGate.interactiveVerificationVisible.collectAsState()
+    val imeVisible = WindowInsets.isImeVisible
+    BackHandler(enabled = !verificationVisible) {
+        when {
+            imeVisible -> onHideKeyboard()
+            smileysOpen -> onCloseSmileys()
+            else -> onDismiss()
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VisualSmileyPanelHost(
+    threadId: Int,
+    smileyGroups: List<List<YamiboSmiley>>?,
+    smileyLoadFailed: Boolean,
+    onRetry: () -> Unit,
+    onPick: (YamiboSmiley) -> Unit,
+) {
+    if (!WindowInsets.isImeVisible) {
+        ReplySmileyPanel(threadId, smileyGroups, smileyLoadFailed, onRetry, onPick)
     }
 }
 

@@ -2,6 +2,7 @@ package com.yamibo.pocket300.perf
 
 import com.yamibo.pocket300.api.BangumiSubjectSearchItem
 import com.yamibo.pocket300.api.YAMIBO_ORIGIN
+import com.yamibo.pocket300.api.resolveYamiboAvatarUrl
 import com.yamibo.pocket300.api.YamiboFavoriteThread
 import com.yamibo.pocket300.api.YamiboForum
 import com.yamibo.pocket300.api.YamiboPost
@@ -25,7 +26,9 @@ import com.yamibo.pocket300.ui.CustomListOverviewSort
 import com.yamibo.pocket300.ui.components.matchesLocalSearch
 import com.yamibo.pocket300.ui.decodePostHtmlEntities
 import com.yamibo.pocket300.ui.editor.BbcodeConverter
+import com.yamibo.pocket300.ui.normalizePostHtmlForParsing
 import com.yamibo.pocket300.ui.normalizePostImageUrl
+import com.yamibo.pocket300.ui.parsePostContentSegments
 import com.yamibo.pocket300.ui.reader.ReaderNextFloorPullState
 import com.yamibo.pocket300.ui.reader.updateReaderNextFloorPullOnPostScroll
 import com.yamibo.pocket300.ui.resolvePostLink
@@ -42,6 +45,8 @@ import com.yamibo.pocket300.ui.screens.filterBookshelfItems
 import com.yamibo.pocket300.ui.screens.filterFavoriteThreads
 import com.yamibo.pocket300.ui.screens.filterLogEntries
 import com.yamibo.pocket300.ui.screens.filterReadingHistoryEntries
+import com.yamibo.pocket300.ui.screens.floorContentsPreview
+import com.yamibo.pocket300.ui.screens.formatCount
 import com.yamibo.pocket300.ui.screens.formatDownloadTime
 import com.yamibo.pocket300.ui.screens.forumIconFor
 import com.yamibo.pocket300.ui.screens.mergeLocalFirstThreadContent
@@ -374,6 +379,47 @@ class UiPerformanceBenchmarkTest {
 
             results += measure("m7_bbcodeToHtml", "M7:editor/BbcodeConverter", 150, 9, 120) {
                 BbcodeConverter.bbcodeToHtml(richBbcode, smileyMap, attachmentMap).length.toLong()
+            }
+        }
+
+        // ==================== Extended Hot-Path Benchmarks ====================
+        if (shouldRun("ext_")) {
+            val htmlBatch = buildComplexPostHtmlBatch(30)
+            results += measure("ext_parsePostContentSegments", "M1:ui/PostSpecialBlocks", 150, 9, 80) {
+                var acc = 0L
+                for (html in htmlBatch) acc += parsePostContentSegments(html).size
+                acc
+            }
+            results += measure("ext_normalizePostHtml", "M1:ui/PostHtmlRenderer", 150, 9, 80) {
+                var acc = 0L
+                for (html in htmlBatch) acc += normalizePostHtmlForParsing(html).length
+                acc
+            }
+            val avatarInputs = List(200) { i ->
+                when (i % 4) {
+                    0 -> "$YAMIBO_ORIGIN/uc_server/avatar.php?uid=${10000 + i}&size=middle"
+                    1 -> "uc_server/avatar.php?uid=${20000 + i}&size=small"
+                    2 -> "$YAMIBO_ORIGIN/uc_server/data/avatar/000/01/23/45_avatar_middle.jpg"
+                    else -> "https://bbs.yamibo.com/uc_server/avatar.php?uid=${30000 + i}"
+                }
+            }
+            results += measure("ext_resolveYamiboAvatarUrl", "M1:api/YamiboAvatarUrl", 150, 9, 150) {
+                var acc = 0L
+                for (url in avatarInputs) {
+                    acc += resolveYamiboAvatarUrl(url).length
+                }
+                acc
+            }
+            results += measure("ext_floorContentsPreview", "M3:screens/ReaderFloorContents", 150, 9, 80) {
+                var acc = 0L
+                for (html in htmlBatch) acc += floorContentsPreview(html).length
+                acc
+            }
+            val forumCounts = IntArray(500) { i -> (i + 1) * 12345 }
+            results += measure("ext_formatForumCount", "M5:screens/ForumIndexScreen", 150, 9, 200) {
+                var acc = 0L
+                for (c in forumCounts) acc += formatCount(c).length
+                acc
             }
         }
 

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -20,14 +21,15 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -47,6 +49,9 @@ internal fun ReplySmileyPanel(
     HorizontalDivider()
     if (!groups.isNullOrEmpty()) {
         val selected = group.coerceIn(groups.indices)
+        val gridState = rememberLazyGridState()
+        val smileySizePx = with(LocalDensity.current) { 30.dp.roundToPx() }
+        LaunchedEffect(selected) { gridState.scrollToItem(0) }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
             groups.indices.forEach { index ->
                 Tab(
@@ -56,20 +61,19 @@ internal fun ReplySmileyPanel(
                 )
             }
         }
-        key(selected) {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 48.dp),
-                modifier = Modifier.fillMaxWidth().height(144.dp),
-            ) {
-                items(groups[selected]) { smiley ->
-                    IconButton(onClick = { onPick(smiley) }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                        AsyncImage(
-                            model = rememberPostImageRequest(smiley.imageUrl, threadId),
-                            contentDescription = stringResource(R.string.reply_editor_smiley_item, smiley.code),
-                            modifier = Modifier.size(30.dp),
-                            contentScale = ContentScale.Fit,
-                        )
-                    }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 48.dp),
+            state = gridState,
+            modifier = Modifier.fillMaxWidth().height(144.dp),
+        ) {
+            items(groups[selected], key = { it.code }, contentType = { "smiley" }) { smiley ->
+                IconButton(onClick = { onPick(smiley) }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                    AsyncImage(
+                        model = rememberPostImageRequest(smiley.imageUrl, threadId, sizePx = smileySizePx),
+                        contentDescription = stringResource(R.string.reply_editor_smiley_item, smiley.code),
+                        modifier = Modifier.size(30.dp),
+                        contentScale = ContentScale.Fit,
+                    )
                 }
             }
         }
