@@ -369,9 +369,12 @@ private fun PagedImageReader(
     }
 }
 
-private class ReaderImageDimensions {
-    var viewport = IntSize.Zero
-    var imageSize = Size.Unspecified
+private class ReaderViewportSize {
+    var value = IntSize.Zero
+}
+
+private class ReaderImageSize {
+    var value = Size.Unspecified
 }
 
 @Composable
@@ -388,12 +391,12 @@ private fun ZoomableReaderImage(
     notifyWhenLoaded: Boolean,
     onLoaded: () -> Unit,
 ) {
-    val dimensions = remember { ReaderImageDimensions() }
-    remember(imageUrl) { dimensions.imageSize = Size.Unspecified }
+    val viewport = remember { ReaderViewportSize() }
+    val imageSize = remember(imageUrl) { ReaderImageSize() }
     val gestures = Modifier.readerZoomGestures(zoom, mode, tapNavigation, onTapAction) { centroid, scale, pan ->
-        zoom.transformFitScreen(dimensions.viewport, dimensions.imageSize, centroid, scale, pan)
+        zoom.transformFitScreen(viewport.value, imageSize.value, centroid, scale, pan)
     }
-    Box(Modifier.fillMaxSize().onSizeChanged { dimensions.viewport = it }.clipToBounds().then(gestures)) {
+    Box(Modifier.fillMaxSize().onSizeChanged { viewport.value = it }.clipToBounds().then(gestures)) {
         ReaderPageImage(
             imageUrl = imageUrl,
             threadId = threadId,
@@ -410,7 +413,7 @@ private fun ZoomableReaderImage(
             },
             notifyWhenLoaded = notifyWhenLoaded,
             onLoaded = onLoaded,
-            onImageSize = { dimensions.imageSize = it },
+            onImageSize = { imageSize.value = it },
         )
     }
 }

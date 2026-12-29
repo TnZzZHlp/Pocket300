@@ -142,6 +142,9 @@ internal class ReaderFontManager private constructor(
     fun cachedFontFamily(font: ReaderFont, weight: ReaderFontWeight): FontFamily? =
         weightedFamilies[font to weight]
 
+    fun isFontStateDownloaded(font: ReaderFont): Boolean =
+        _states.value[font] is ReaderFontDownloadState.Downloaded
+
     fun resolveFontFamily(font: ReaderFont, weight: ReaderFontWeight): FontFamily {
         if (!font.isDownloadable) return fallbackFontFamilyFor(font)
         cachedFontFamily(font, weight)?.let { return it }
@@ -309,7 +312,7 @@ internal fun rememberReaderFontFamily(
     return key(manager, font) {
         val isDownloaded = remember(manager, font) {
             manager.states.map { it[font] is ReaderFontDownloadState.Downloaded }.distinctUntilChanged()
-        }.collectAsState(initial = manager.states.value[font] is ReaderFontDownloadState.Downloaded).value
+        }.collectAsState(initial = remember(manager, font) { manager.isFontStateDownloaded(font) }).value
         manager.cachedFontFamily(font, weight) ?: key(weight, isDownloaded) {
             produceState(initialValue = fallbackFontFamilyFor(font), font, weight, isDownloaded) {
                 value = withContext(Dispatchers.IO) {

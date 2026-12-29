@@ -1181,7 +1181,7 @@ private fun ReaderDownloadActionButton(
     val status = key(downloadKey) {
         remember(downloadRepository, downloadKey) {
             downloadRepository.statuses.map { it[downloadKey] }.distinctUntilChanged()
-        }.collectAsState(initial = downloadRepository.statuses.value[downloadKey]).value
+        }.collectAsState(initial = remember(downloadRepository, downloadKey) { downloadRepository.currentStatus(downloadKey) }).value
     }
     when (status?.phase) {
         ThreadDownloadPhase.QUEUED,

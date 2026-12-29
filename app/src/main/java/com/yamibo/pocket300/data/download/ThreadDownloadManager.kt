@@ -31,6 +31,8 @@ class ThreadDownloadManager internal constructor(
     val queueState: StateFlow<ThreadDownloadQueueState> = repository.queueState
     val isInitialized: Boolean get() = repository.isInitialized
 
+    internal fun currentStatus(key: ThreadDownloadKey): ThreadDownloadStatus? = statuses.value[key]
+
     @Volatile
     private var serviceRequested = false
     private val serviceLifecycleMutex = Mutex()

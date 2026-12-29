@@ -1621,7 +1621,7 @@ private fun ThreadDownloadActionButton(
     val downloadFailedMessage = stringResource(R.string.reader_download_failed)
     val downloadStatus = remember(downloadRepository, downloadKey) {
         downloadRepository.statuses.map { it[downloadKey] }.distinctUntilChanged()
-    }.collectAsState(initial = downloadRepository.statuses.value[downloadKey]).value
+    }.collectAsState(initial = remember(downloadRepository, downloadKey) { downloadRepository.currentStatus(downloadKey) }).value
     when (downloadStatus?.phase) {
         null,
         ThreadDownloadPhase.FAILED,
