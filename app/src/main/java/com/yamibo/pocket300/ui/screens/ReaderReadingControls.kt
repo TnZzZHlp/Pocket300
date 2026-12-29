@@ -21,6 +21,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +34,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -85,15 +87,18 @@ internal fun ReaderTextProgressSlider(
 ) {
     val scope = rememberCoroutineScope()
     var scrubbing by remember(scroll) { mutableStateOf<Float?>(null) }
-    val progress = scrubbing ?: scroll.readerFraction
+    var scrollJob by remember(scroll) { mutableStateOf<Job?>(null) }
+    val percentage by remember(scroll) { derivedStateOf { (scroll.readerFraction * 100).roundToInt() } }
+    val progress = scrubbing ?: (percentage / 100f)
     val description = stringResource(R.string.reader_scroll_progress, (progress * 100).roundToInt())
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Slider(
             value = progress,
             onValueChange = { value ->
+                if (scrubbing == null) onScrub()
                 scrubbing = value
-                onScrub()
-                scope.launch { scroll.scrollTo((value * scroll.maxValue).roundToInt()) }
+                scrollJob?.cancel()
+                scrollJob = scope.launch { scroll.scrollTo((value * scroll.maxValue).roundToInt()) }
             },
             onValueChangeFinished = { scrubbing = null },
             enabled = scroll.maxValue in 1 until Int.MAX_VALUE,
@@ -109,13 +114,14 @@ internal fun ReaderTextProgressSlider(
 
 @Composable
 internal fun ReaderCompactStatus(floor: Int, scroll: ScrollState) {
+    val percentage by remember(scroll) { derivedStateOf { (scroll.readerFraction * 100).roundToInt() } }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         shape = RoundedCornerShape(18.dp),
     ) {
         Text(
-            stringResource(R.string.reader_text_compact_progress, floor, (scroll.readerFraction * 100).roundToInt()),
+            stringResource(R.string.reader_text_compact_progress, floor, percentage),
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
             style = MaterialTheme.typography.labelMedium,
         )

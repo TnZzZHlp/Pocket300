@@ -22,6 +22,30 @@ class ReaderProgressStoreTest {
     }
 
     @Test
+    fun readsPositionsOnceAndServesUpdatesFromMemory() {
+        var reads = 0
+        val writes = mutableListOf<String>()
+        val store = ReaderProgressStore(
+            read = {
+                reads++
+                "1:7:0.5:3"
+            },
+            write = { writes.add(it) },
+        )
+
+        repeat(3) { assertEquals(ReaderProgress(0.5f, 3), store.load(1, 7)) }
+        assertEquals(0, writes.size)
+
+        store.saveImage(1, 7, 4)
+        store.saveText(1, 7, 0.75f)
+        store.saveImage(1, 7, 4)
+
+        assertEquals(ReaderProgress(0.75f, 4), store.load(1, 7))
+        assertEquals(1, reads)
+        assertEquals(listOf("1:7:0.5:4", "1:7:0.75:4"), writes)
+    }
+
+    @Test
     fun evictsLeastRecentlyUsedPositionAcrossRestarts() {
         var saved: String? = null
         val store = ReaderProgressStore({ saved }, { saved = it }, capacity = 2)

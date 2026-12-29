@@ -36,6 +36,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,15 +51,19 @@ import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.ui.theme.DarkColors
 
+private val ImageReaderBlackColors by lazy(LazyThreadSafetyMode.NONE) {
+    DarkColors.copy(background = ImageReaderBackground.BLACK.color, surface = Color(0xFF141414), onSurface = Color.White)
+}
+
+private val ImageReaderGrayColors by lazy(LazyThreadSafetyMode.NONE) {
+    DarkColors.copy(background = ImageReaderBackground.GRAY.color, surface = Color(0xFF292A2D), onSurface = Color.White)
+}
+
 @Composable
 internal fun ImageReaderChrome(background: ImageReaderBackground?, content: @Composable () -> Unit) {
     if (background?.isDark == true) {
         MaterialTheme(
-            colorScheme = DarkColors.copy(
-                background = background.color,
-                surface = if (background == ImageReaderBackground.BLACK) Color(0xFF141414) else Color(0xFF292A2D),
-                onSurface = Color.White,
-            ),
+            colorScheme = if (background == ImageReaderBackground.BLACK) ImageReaderBlackColors else ImageReaderGrayColors,
             content = content,
         )
     } else {
@@ -65,7 +73,7 @@ internal fun ImageReaderChrome(background: ImageReaderBackground?, content: @Com
 
 @Composable
 internal fun ImageReaderBottomBar(
-    currentPage: Int,
+    selection: ImageReaderSelection,
     pageCount: Int,
     preferences: ImageReaderPreferences,
     onCurrentPageChange: (Int) -> Unit,
@@ -73,7 +81,8 @@ internal fun ImageReaderBottomBar(
     onScaleTypeChange: (ImageReaderScaleType) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val page = currentPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+    var scrubbingPage by remember(pageCount) { mutableStateOf<Int?>(null) }
+    val page = scrubbingPage ?: selection.index.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
     val isRightToLeft = preferences.mode == ImageReaderMode.RIGHT_TO_LEFT
     val isVertical = preferences.mode == ImageReaderMode.VERTICAL ||
         preferences.mode == ImageReaderMode.WEBTOON
@@ -123,11 +132,13 @@ internal fun ImageReaderBottomBar(
             ) {
                 Slider(
                     value = page.toFloat(),
-                    onValueChange = {
-                        onCurrentPageChange(imageReaderPageFromSlider(it, pageCount))
+                    onValueChange = { scrubbingPage = imageReaderPageFromSlider(it, pageCount) },
+                    onValueChangeFinished = {
+                        scrubbingPage?.let(onCurrentPageChange)
+                        scrubbingPage = null
                     },
                     valueRange = 0f..(pageCount - 1).coerceAtLeast(0).toFloat(),
-                    steps = (pageCount - 2).coerceAtLeast(0),
+                    steps = if (pageCount in 2..20) pageCount - 2 else 0,
                     enabled = pageCount > 1,
                     modifier = Modifier
                         .weight(1f)

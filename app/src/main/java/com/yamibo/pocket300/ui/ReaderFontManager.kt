@@ -4,12 +4,13 @@ import android.content.Context
 import android.graphics.Typeface
 import android.os.Build
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import com.yamibo.pocket300.api.SharedHttpClients
 import com.yamibo.pocket300.logging.AppLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -18,9 +19,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
+import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
@@ -46,24 +49,40 @@ internal fun fallbackFontFamilyFor(font: ReaderFont): FontFamily = when (font) {
     -> FontFamily.SansSerif
 }
 
-internal class ReaderFontManager internal constructor(
-    private val fontsDir: File,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+internal class ReaderFontManager private constructor(
+    fontsDirProvider: () -> File,
+    private val scope: CoroutineScope,
     private val downloader: ((ReaderFont, File) -> Unit)? = null,
 ) {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    internal constructor(
+        fontsDir: File,
+        scope: CoroutineScope = newScope(),
+        downloader: ((ReaderFont, File) -> Unit)? = null,
+    ) : this({ fontsDir }, scope, downloader)
+
+    private val fontsDir by lazy(fontsDirProvider)
+    private val client by lazy {
+        SharedHttpClients.base.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
 
     private val fileLock = Any()
     private val baseTypefaces = ConcurrentHashMap<ReaderFont, Typeface>()
     private val weightedFamilies = ConcurrentHashMap<Pair<ReaderFont, ReaderFontWeight>, FontFamily>()
     private val activeDownloads = ConcurrentHashMap<ReaderFont, Boolean>()
 
-    private val _states = MutableStateFlow(initialStates())
+    private val _states = MutableStateFlow<Map<ReaderFont, ReaderFontDownloadState>>(emptyMap())
     val states: StateFlow<Map<ReaderFont, ReaderFontDownloadState>> = _states.asStateFlow()
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            val initial = initialStates()
+            _states.update { current -> initial + current }
+        }
+    }
 
     private fun initialStates(): Map<ReaderFont, ReaderFontDownloadState> =
         ReaderFont.entries.associateWith { font ->
@@ -120,8 +139,12 @@ internal class ReaderFontManager internal constructor(
         deleted
     }
 
+    fun cachedFontFamily(font: ReaderFont, weight: ReaderFontWeight): FontFamily? =
+        weightedFamilies[font to weight]
+
     fun resolveFontFamily(font: ReaderFont, weight: ReaderFontWeight): FontFamily {
         if (!font.isDownloadable) return fallbackFontFamilyFor(font)
+        cachedFontFamily(font, weight)?.let { return it }
         return synchronized(fileLock) {
             if (!isDownloaded(font)) return@synchronized fallbackFontFamilyFor(font)
             weightedFamilies.getOrPut(font to weight) {
@@ -260,11 +283,17 @@ internal class ReaderFontManager internal constructor(
         @Volatile
         private var instance: ReaderFontManager? = null
 
+        private fun newScope() = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
         fun getInstance(context: Context): ReaderFontManager =
             instance ?: synchronized(this) {
-                instance ?: ReaderFontManager(
-                    File(context.applicationContext.filesDir, DIRECTORY_NAME),
-                ).also { instance = it }
+                instance ?: run {
+                    val appContext = context.applicationContext
+                    ReaderFontManager(
+                        fontsDirProvider = { File(appContext.filesDir, DIRECTORY_NAME) },
+                        scope = newScope(),
+                    ).also { instance = it }
+                }
             }
     }
 }
@@ -274,16 +303,27 @@ internal fun rememberReaderFontFamily(
     font: ReaderFont,
     weight: ReaderFontWeight,
 ): FontFamily {
+    if (!font.isDownloadable) return fallbackFontFamilyFor(font)
     val context = LocalContext.current
     val manager = remember(context) { ReaderFontManager.getInstance(context) }
-    val states by manager.states.collectAsState()
-    val downloadState = states[font]
-    LaunchedEffect(font, downloadState) {
-        if (font.isDownloadable && downloadState is ReaderFontDownloadState.NotDownloaded) {
-            manager.ensureDownloaded(font)
+    return key(manager, font) {
+        val isDownloaded = remember(manager, font) {
+            manager.states.map { it[font] is ReaderFontDownloadState.Downloaded }.distinctUntilChanged()
+        }.collectAsState(initial = manager.states.value[font] is ReaderFontDownloadState.Downloaded).value
+        manager.cachedFontFamily(font, weight) ?: key(weight, isDownloaded) {
+            produceState(initialValue = fallbackFontFamilyFor(font), font, weight, isDownloaded) {
+                value = withContext(Dispatchers.IO) {
+                    if (isDownloaded) {
+                        manager.resolveFontFamily(font, weight)
+                    } else {
+                        val state = manager.states.value[font]
+                        if (state == null || state is ReaderFontDownloadState.NotDownloaded) {
+                            manager.ensureDownloaded(font)
+                        }
+                        fallbackFontFamilyFor(font)
+                    }
+                }
+            }.value
         }
-    }
-    return remember(font, weight, downloadState) {
-        manager.resolveFontFamily(font, weight)
     }
 }

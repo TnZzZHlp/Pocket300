@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.ui
 
+import android.content.Context
 import android.graphics.Typeface
 import android.text.Html
 import android.text.Spanned
@@ -474,23 +475,26 @@ internal fun rememberPostImageRequest(
 ): ImageRequest {
     val context = LocalContext.current
     return remember(context, url, threadId, retryKey, sizePx) {
-        ImageRequest.Builder(context)
-            .data(url)
-            .crossfade(false)
-            .apply {
-                if (sizePx > 0) size(sizePx)
-                if (retryKey > 0) setParameter("retry", retryKey, memoryCacheKey = null)
-                if (url.startsWith("http://") || url.startsWith("https://")) {
-                    addHeader(
-                        "Referer",
-                        threadId?.let { "$YAMIBO_ORIGIN/forum.php?mod=viewthread&tid=$it" } ?: "$YAMIBO_ORIGIN/",
-                    )
-                    addHeader("User-Agent", POCKET300_USER_AGENT)
-                }
-            }
-            .build()
+        postImageRequestBuilder(context, url, threadId).apply {
+            if (sizePx > 0) size(sizePx)
+            if (retryKey > 0) setParameter("retry", retryKey, memoryCacheKey = null)
+        }.build()
     }
 }
+
+internal fun postImageRequestBuilder(context: Context, url: String, threadId: Int?): ImageRequest.Builder =
+    ImageRequest.Builder(context)
+        .data(url)
+        .crossfade(false)
+        .apply {
+            if (url.startsWith("http://") || url.startsWith("https://")) {
+                addHeader(
+                    "Referer",
+                    threadId?.let { "$YAMIBO_ORIGIN/forum.php?mod=viewthread&tid=$it" } ?: "$YAMIBO_ORIGIN/",
+                )
+                addHeader("User-Agent", POCKET300_USER_AGENT)
+            }
+        }
 
 private fun isSmileyImage(source: String): Boolean = normalizePostImageUrl(source)
     .substringAfter(YAMIBO_ORIGIN)

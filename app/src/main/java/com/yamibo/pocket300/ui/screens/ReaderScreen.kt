@@ -126,6 +126,7 @@ import com.yamibo.pocket300.ui.reader.ImageReaderMode
 import com.yamibo.pocket300.ui.reader.ImageReaderPageRequest
 import com.yamibo.pocket300.ui.reader.ImageReaderPreferences
 import com.yamibo.pocket300.ui.reader.ImageReaderPreferencesStore
+import com.yamibo.pocket300.ui.reader.ImageReaderSelection
 import com.yamibo.pocket300.ui.reader.ImageReaderSettingsSheet
 import com.yamibo.pocket300.ui.reader.ReaderNextFooterLabels
 import com.yamibo.pocket300.ui.resolvePostImageSource
@@ -133,11 +134,15 @@ import com.yamibo.pocket300.ui.resolvePostLink
 import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -210,7 +215,6 @@ internal fun ReaderScreen(
     val customListDatabase = remember(context) { CustomListDatabase.getInstance(context) }
     val historyDatabase = remember(context) { ReadingHistoryDatabase.getInstance(context) }
     val downloadRepository = remember(context) { ThreadDownloadManager.getInstance(context) }
-    val downloadStatuses by downloadRepository.statuses.collectAsState()
     var activeThreadId by rememberSaveable(threadId, postId, bookshelfListId) { mutableIntStateOf(threadId) }
     var activeTargetFloor by rememberSaveable(threadId, postId, bookshelfListId, initialFloor) {
         mutableIntStateOf(initialFloor)
@@ -222,7 +226,6 @@ internal fun ReaderScreen(
     val targetFloor = activeTargetFloor
     val targetPostIndex = activeTargetPostIndex
     val downloadKey = remember(currentThreadId) { ThreadDownloadKey(currentThreadId) }
-    val downloadStatus = downloadStatuses[downloadKey]
     val preferencesStore = remember(context) { ReaderPreferencesStore(context) }
     val imagePreferencesStore = remember(context) { ImageReaderPreferencesStore(context) }
     val progressStore = remember(context) { ReaderProgressStore(context) }
@@ -268,7 +271,7 @@ internal fun ReaderScreen(
     var deleteDownloadVisible by remember(currentThreadId) { mutableStateOf(false) }
     var autoDeleteAttempted by remember(currentThreadId) { mutableStateOf(false) }
     var imageReadingCompleted by remember(currentThreadId, resolvedPostId) { mutableStateOf(false) }
-    var engagementState by remember(currentThreadId) { mutableStateOf(ReadingEngagementState()) }
+    val engagementState = remember(currentThreadId) { MutableStateFlow(ReadingEngagementState()) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsState()
     val isForeground = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
@@ -279,7 +282,6 @@ internal fun ReaderScreen(
     var readerMode by rememberSaveable(threadId, postId, bookshelfListId, initialMode) {
         mutableStateOf(openingContent?.initialMode ?: initialMode ?: preferencesStore.loadMode())
     }
-    var selectedImageIndex by remember(currentThreadId, resolvedPostId) { mutableStateOf<Int?>(null) }
     var imagePageRequest by remember(currentThreadId, resolvedPostId) { mutableStateOf<ImageReaderPageRequest?>(null) }
     val savedImageIndex = remember(currentThreadId, resolvedPostId) {
         if (resolvedPostId > 0) progressStore.load(currentThreadId, resolvedPostId).imageIndex else 0
@@ -287,14 +289,21 @@ internal fun ReaderScreen(
     val scrollState = key(currentThreadId, resolvedPostId) { rememberScrollState() }
     val coroutineScope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
+    val openLink: (String) -> Unit = remember(uriHandler, onForum, onThread) {
+        { url ->
+            when (val target = resolvePostLink(url)) {
+                is PostLinkTarget.Forum -> onForum(target.id)
+                is PostLinkTarget.Thread -> onThread(target)
+                is PostLinkTarget.External -> uriHandler.openUri(target.url)
+            }
+        }
+    }
     val view = LocalView.current
     val window = LocalActivity.current?.window
     val insetsController = remember(window, view) { window?.let { WindowCompat.getInsetsController(it, view) } }
     val postNotFoundMessage = stringResource(R.string.reader_post_not_found)
     val offlineUnavailableMessage = stringResource(R.string.downloads_content_unavailable_message)
     val offlineUnavailableTitle = stringResource(R.string.downloads_content_unavailable)
-    val downloadStartedMessage = stringResource(R.string.reader_download_started)
-    val downloadFailedMessage = stringResource(R.string.reader_download_failed)
     val deleteFailedMessage = stringResource(R.string.downloads_delete_failed)
     val autoDeleteSucceededMessage = stringResource(R.string.reader_download_auto_deleted)
 
@@ -433,38 +442,34 @@ internal fun ReaderScreen(
         )
         if (reconciled != state) state = reconciled
     }
-    LaunchedEffect(lifecycleOwner, currentThreadId, readyContent != null, engagementState.engaged) {
-        if (readyContent == null || engagementState.engaged) return@LaunchedEffect
+    LaunchedEffect(lifecycleOwner, currentThreadId, readyContent != null) {
+        if (readyContent == null || engagementState.value.engaged) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (engagementState.value.engaged) return@repeatOnLifecycle
             delay(READER_READ_ENGAGEMENT_DWELL_MS)
-            engagementState = engagementState.onDwellElapsed()
+            engagementState.update { it.onDwellElapsed() }
         }
     }
-    LaunchedEffect(
-        currentThreadId,
-        readyContent?.post?.id,
-        isForeground,
-        engagementState.engaged,
-        engagementState.allowProgressDowngrade,
-        engagementState.writeEpoch,
-    ) {
+    LaunchedEffect(currentThreadId, readyContent?.post?.id, isForeground) {
         val current = readyContent ?: return@LaunchedEffect
-        val expectedEpoch = engagementState.writeEpoch
-        val existingFloor = historyDatabase.entries.value[currentThreadId]?.lastReadFloor
-        if (
-            !engagementState.canCommitFloor(
-                floor = current.post.number,
-                expectedEpoch = expectedEpoch,
-                isForeground = isForeground,
-                existingLastReadFloor = existingFloor,
-            )
-        ) {
-            return@LaunchedEffect
+        if (!isForeground) return@LaunchedEffect
+        engagementState.collect { engagement ->
+            if (activePostId != requestedPostId || activeThreadId != currentThreadId) return@collect
+            val existingFloor = historyDatabase.entries.value[currentThreadId]?.lastReadFloor
+            if (
+                engagement.canCommitFloor(
+                    floor = current.post.number,
+                    expectedEpoch = engagement.writeEpoch,
+                    isForeground = isForeground,
+                    existingLastReadFloor = existingFloor,
+                )
+            ) {
+                withContext(Dispatchers.IO) {
+                    historyDatabase.record(current.thread, current.post.number)
+                }
+                engagementState.update { it.markCommitted(current.post.number) }
+            }
         }
-        withContext(Dispatchers.IO) {
-            historyDatabase.record(current.thread, current.post.number)
-        }
-        engagementState = engagementState.markCommitted(current.post.number)
     }
     val attachments = readyContent?.post?.attachments
     val readerAttachmentUrls = remember(attachments) {
@@ -548,7 +553,7 @@ internal fun ReaderScreen(
     fun openFloor(post: YamiboPost, page: YamiboThreadPostsPage?) {
         val current = readyContent ?: return
         if (post.id == resolvedPostId) return
-        engagementState = engagementState.onExplicitInteraction()
+        engagementState.update { it.onExplicitInteraction() }
         if (page != null) {
             cachedPage = page
             lastHandledReload = reload
@@ -597,40 +602,48 @@ internal fun ReaderScreen(
     fun openBookThread(target: CustomListThread) {
         val list = bookQueue?.list ?: return
         if (switchingFloor || target.threadId == currentThreadId) return
+        val lastReadFloor = historyDatabase.entries.value[target.threadId]?.lastReadFloor
+        val readerTarget = resolveQuickReaderTarget(list, lastReadFloor)
         switchingFloor = true
-        coroutineScope.launch {
-            try {
-                val lastReadFloor = withContext(Dispatchers.IO) {
-                    historyDatabase.entries.value[target.threadId]?.lastReadFloor
-                }
-                val readerTarget = resolveQuickReaderTarget(list, lastReadFloor)
-                activeInitialContent = null
-                cachedPage = null
-                activePostId = 0
-                activePage = 1
-                selectedImageIndex = null
-                imagePageRequest = null
-                imageReadingCompleted = false
-                autoDeleteAttempted = false
-                activeTargetFloor = readerTarget.targetFloor
-                activeTargetPostIndex = readerTarget.targetPostIndex
-                readerMode = readerTarget.mode
-                activeThreadId = target.threadId
-            } finally {
-                switchingFloor = false
-            }
-        }
+        activeInitialContent = null
+        cachedPage = null
+        activePostId = 0
+        activePage = 1
+        imagePageRequest = null
+        imageReadingCompleted = false
+        autoDeleteAttempted = false
+        activeTargetFloor = readerTarget.targetFloor
+        activeTargetPostIndex = readerTarget.targetPostIndex
+        readerMode = readerTarget.mode
+        activeThreadId = target.threadId
     }
 
     val nextFloorNumber = if (isThreadNavigation) null else {
         (nextFloorTarget as? AdjacentFloorTarget.PostInMemory)?.post?.number
     }
     val floorNavigationReady = !bookQueueLoading && (isThreadNavigation || navigationPosts.isNotEmpty())
-    val onLoadNextFloor: (() -> Unit)? = when {
-        bookQueueLoading -> null
-        isThreadNavigation -> nextBookThread?.let { target -> { openBookThread(target) } }
-        else -> nextFloorTarget?.let { target -> { navigateToFloor(target) } }
-    }
+    val onLoadNextFloor = rememberReaderAction(
+        when {
+            bookQueueLoading -> null
+            isThreadNavigation -> nextBookThread?.let { target -> { openBookThread(target) } }
+            else -> nextFloorTarget?.let { target -> { navigateToFloor(target) } }
+        },
+    )
+    val onPrevious = rememberReaderAction(
+        when {
+            bookQueueLoading -> null
+            isThreadNavigation -> previousBookThread?.let { target -> { openBookThread(target) } }
+            else -> previousFloorTarget?.let { target -> { navigateToFloor(target) } }
+        },
+    )
+    val onContents = rememberReaderAction(
+        when {
+            bookQueueLoading -> null
+            isThreadNavigation -> ({ threadContentsVisible = true })
+            readyContent != null -> ({ floorContentsVisible = true })
+            else -> null
+        },
+    )
     val nextThreadTitle = nextBookThread?.subject?.takeIf(String::isNotBlank)
     val nextFooterLabels = if (isThreadNavigation) {
         ReaderNextFooterLabels(
@@ -649,18 +662,16 @@ internal fun ReaderScreen(
         resolvedPostId,
         effectiveImageMode,
         readyContent != null,
-        engagementState.engaged,
         readerScrollThresholdPx,
     ) {
-        if (effectiveImageMode || readyContent == null || engagementState.engaged) return@LaunchedEffect
+        if (effectiveImageMode || readyContent == null || engagementState.value.engaged) return@LaunchedEffect
         var scrollBaseline: Int? = null
-        snapshotFlow { scrollState.isScrollInProgress to scrollState.value }.collect { (scrolling, offset) ->
-            if (!scrolling) return@collect
+        snapshotFlow { if (scrollState.isScrollInProgress) scrollState.value else -1 }.first { offset ->
+            if (offset < 0) return@first false
             val baseline = scrollBaseline ?: offset.also { scrollBaseline = it }
-            if (hasReaderScrollEngagement(baseline, offset, readerScrollThresholdPx)) {
-                engagementState = engagementState.onUserScrollEngaged()
-            }
+            engagementState.value.engaged || hasReaderScrollEngagement(baseline, offset, readerScrollThresholdPx)
         }
+        engagementState.update { if (it.engaged) it else it.onUserScrollEngaged() }
     }
     var controlsBottomHeightPx by remember { mutableIntStateOf(0) }
     val initialImageIndex = if (readerImages.isEmpty()) 0 else {
@@ -671,8 +682,8 @@ internal fun ReaderScreen(
             resolveInitialReaderImageIndex(readerImages, clickedUrl, localImageUrls, allowRemoteImages, savedImageIndex)
         }
     }
-    val imageIndex = if (readerImages.isEmpty()) 0 else {
-        selectedImageIndex?.coerceIn(0, readerImages.lastIndex) ?: initialImageIndex
+    val selection = remember(currentThreadId, resolvedPostId, readerImages.isNotEmpty()) {
+        ImageReaderSelection(initialImageIndex)
     }
     val updatePreferences: (ReaderPreferences) -> Unit = {
         preferences = it
@@ -812,14 +823,14 @@ internal fun ReaderScreen(
                             ImageReader(
                                 images = readerImages,
                                 threadId = currentThreadId,
-                                currentPage = imageIndex,
+                                selection = selection,
                                 pageRequest = imagePageRequest,
                                 preferences = imagePreferences,
                                 controlsVisible = controlsVisible,
                                 onCurrentPageChange = {
-                                    selectedImageIndex = it
+                                    selection.index = it
                                     if (hasReaderImagePageEngagement(initialImageIndex, it)) {
-                                        engagementState = engagementState.onExplicitInteraction()
+                                        engagementState.update { state -> state.onExplicitInteraction() }
                                     }
                                     progressStore.saveImage(currentThreadId, content.post.id, it)
                                 },
@@ -845,17 +856,11 @@ internal fun ReaderScreen(
                                 scrollState = scrollState,
                                 progressStore = progressStore,
                                 attachmentUrls = readerAttachmentUrls,
-                                onLink = { url ->
-                                    when (val target = resolvePostLink(url)) {
-                                        is PostLinkTarget.Forum -> onForum(target.id)
-                                        is PostLinkTarget.Thread -> onThread(target)
-                                        is PostLinkTarget.External -> uriHandler.openUri(target.url)
-                                    }
-                                },
+                                onLink = openLink,
                                 onImageClick = if (readerImages.isNotEmpty()) {
                                     { clickedUrl ->
-                                        engagementState = engagementState.onExplicitInteraction()
-                                        selectedImageIndex = resolveInitialReaderImageIndex(
+                                        engagementState.update { it.onExplicitInteraction() }
+                                        selection.index = resolveInitialReaderImageIndex(
                                             readerImages = readerImages,
                                             clickedUrl = clickedUrl,
                                             localImageUrls = content.localImageUrls,
@@ -954,173 +959,83 @@ internal fun ReaderScreen(
                             },
                             actions = {
                                 val content = (state as? LoadState.Ready)?.value
-                                val downloadProgressDescription = downloadStatus
-                                    ?.takeIf {
-                                        it.phase == ThreadDownloadPhase.QUEUED ||
-                                            it.phase == ThreadDownloadPhase.FETCHING_PAGES ||
-                                            it.phase == ThreadDownloadPhase.DOWNLOADING_IMAGES
-                                    }
-                                    ?.let {
-                                        when (it.phase) {
-                                            ThreadDownloadPhase.FETCHING_PAGES -> stringResource(
-                                                R.string.thread_download_pages_progress,
-                                                it.progress.completedPages,
-                                                it.progress.totalPages,
-                                            )
-                                            ThreadDownloadPhase.DOWNLOADING_IMAGES ->
-                                                if (it.progress.totalImages > 0) {
-                                                    stringResource(
-                                                        R.string.reader_download_progress,
-                                                        it.progress.completedImages,
-                                                        it.progress.totalImages,
-                                                    )
-                                                } else {
-                                                    stringResource(R.string.reader_download_saving)
-                                                }
-                                            else -> stringResource(R.string.reader_download_saving)
-                                        }
-                                    }
                                 if (content != null) {
-                                    when (downloadStatus?.phase) {
-                                        ThreadDownloadPhase.QUEUED,
-                                        ThreadDownloadPhase.FETCHING_PAGES,
-                                        ThreadDownloadPhase.DOWNLOADING_IMAGES,
-                                        -> IconButton(onClick = {}, enabled = false) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier
-                                                    .size(22.dp)
-                                                    .semantics {
-                                                        contentDescription =
-                                                            requireNotNull(downloadProgressDescription)
-                                                    },
-                                                strokeWidth = 2.dp,
-                                            )
-                                        }
-
-                                        ThreadDownloadPhase.COMPLETED -> IconButton(
-                                            onClick = { deleteDownloadVisible = true },
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.DownloadDone,
-                                                stringResource(R.string.reader_remove_download),
-                                            )
-                                        }
-
-                                        ThreadDownloadPhase.FAILED,
-                                        null,
-                                        -> IconButton(
-                                            onClick = {
-                                                coroutineScope.launch {
-                                                    try {
-                                                        val queued = if (
-                                                            downloadStatus?.phase ==
-                                                            ThreadDownloadPhase.FAILED
-                                                        ) {
-                                                            downloadRepository.retry(downloadKey)
-                                                        } else {
-                                                            false
-                                                        }
-                                                        if (!queued) {
-                                                            downloadRepository.enqueue(
-                                                                ThreadDownloadRequest.create(
-                                                                    thread = content.thread,
-                                                                ),
-                                                            )
-                                                        }
-                                                        Toast.makeText(
-                                                            context,
-                                                            downloadStartedMessage,
-                                                            Toast.LENGTH_SHORT,
-                                                        ).show()
-                                                    } catch (error: CancellationException) {
-                                                        throw error
-                                                    } catch (_: Exception) {
-                                                        Toast.makeText(
-                                                            context,
-                                                            downloadFailedMessage,
-                                                            Toast.LENGTH_SHORT,
-                                                        ).show()
-                                                    }
-                                                }
-                                            },
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.Download,
-                                                stringResource(R.string.reader_download_post),
-                                            )
-                                        }
-                                    }
+                                    ReaderDownloadActionButton(
+                                        downloadRepository = downloadRepository,
+                                        downloadKey = downloadKey,
+                                        thread = content.thread,
+                                        coroutineScope = coroutineScope,
+                                        onDelete = { deleteDownloadVisible = true },
+                                    )
                                 }
                                 val effectiveMode = if (readerImages.isNotEmpty()) readerMode else ReaderMode.TEXT
                                 if (effectiveMode == ReaderMode.IMAGES && readerImages.isNotEmpty()) {
-                                    val activeImageUrl = readerImages.getOrNull(imageIndex)
-                                    if (!activeImageUrl.isNullOrBlank()) {
-                                        IconButton(
-                                            enabled = !savingImage,
-                                            onClick = {
-                                                if (savingImage) return@IconButton
-                                                val targetUrl = activeImageUrl
-                                                val targetIndex = imageIndex
-                                                val targetThreadId = currentThreadId
-                                                val targetLocal = localImageUrls[targetUrl]
-                                                val performSave: () -> Unit = {
-                                                    if (!savingImage) {
-                                                        savingImage = true
-                                                        coroutineScope.launch {
-                                                            try {
-                                                                GalleryImageSaver.saveToGallery(
-                                                                    context = context,
-                                                                    sourceUrl = targetUrl,
-                                                                    threadId = targetThreadId,
-                                                                    imageIndex = targetIndex,
-                                                                    localPath = targetLocal,
-                                                                )
-                                                                Toast.makeText(
-                                                                    context,
-                                                                    resources.getString(R.string.reader_save_image_success),
-                                                                    Toast.LENGTH_SHORT,
-                                                                ).show()
-                                                            } catch (error: CancellationException) {
-                                                                throw error
-                                                            } catch (error: Exception) {
-                                                                Toast.makeText(
-                                                                    context,
-                                                                    resources.getString(
-                                                                        R.string.reader_save_image_failed,
-                                                                        error.message ?: error::class.java.simpleName,
-                                                                    ),
-                                                                    Toast.LENGTH_LONG,
-                                                                ).show()
-                                                            } finally {
-                                                                savingImage = false
-                                                            }
+                                    IconButton(
+                                        enabled = !savingImage,
+                                        onClick = {
+                                            if (savingImage) return@IconButton
+                                            val targetIndex = selection.index.coerceIn(readerImages.indices)
+                                            val targetUrl = readerImages[targetIndex]
+                                            if (targetUrl.isBlank()) return@IconButton
+                                            val targetThreadId = currentThreadId
+                                            val targetLocal = localImageUrls[targetUrl]
+                                            val performSave: () -> Unit = {
+                                                if (!savingImage) {
+                                                    savingImage = true
+                                                    coroutineScope.launch {
+                                                        try {
+                                                            GalleryImageSaver.saveToGallery(
+                                                                context = context,
+                                                                sourceUrl = targetUrl,
+                                                                threadId = targetThreadId,
+                                                                imageIndex = targetIndex,
+                                                                localPath = targetLocal,
+                                                            )
+                                                            Toast.makeText(
+                                                                context,
+                                                                resources.getString(R.string.reader_save_image_success),
+                                                                Toast.LENGTH_SHORT,
+                                                            ).show()
+                                                        } catch (error: CancellationException) {
+                                                            throw error
+                                                        } catch (error: Exception) {
+                                                            Toast.makeText(
+                                                                context,
+                                                                resources.getString(
+                                                                    R.string.reader_save_image_failed,
+                                                                    error.message ?: error::class.java.simpleName,
+                                                                ),
+                                                                Toast.LENGTH_LONG,
+                                                            ).show()
+                                                        } finally {
+                                                            savingImage = false
                                                         }
                                                     }
                                                 }
-                                                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-                                                    ContextCompat.checkSelfPermission(
-                                                        context,
-                                                        Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                                                    ) != PackageManager.PERMISSION_GRANTED
-                                                ) {
-                                                    pendingSaveAction = performSave
-                                                    storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                                                } else {
-                                                    performSave()
-                                                }
-                                            },
-                                        ) {
-                                            if (savingImage) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(18.dp),
-                                                    strokeWidth = 2.dp,
-                                                )
-                                            } else {
-                                                Icon(
-                                                    Icons.Rounded.Download,
-                                                    contentDescription = stringResource(R.string.reader_save_image),
-                                                )
                                             }
+                                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                                                ContextCompat.checkSelfPermission(
+                                                    context,
+                                                    Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                                                ) != PackageManager.PERMISSION_GRANTED
+                                            ) {
+                                                pendingSaveAction = performSave
+                                                storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                                            } else {
+                                                performSave()
+                                            }
+                                        },
+                                    ) {
+                                        if (savingImage) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                            )
+                                        } else {
+                                            Icon(
+                                                Icons.Rounded.Download,
+                                                contentDescription = stringResource(R.string.reader_save_image),
+                                            )
                                         }
                                     }
                                 }
@@ -1201,13 +1116,13 @@ internal fun ReaderScreen(
                             HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
                             if (effectiveImageMode) {
                                 ImageReaderBottomBar(
-                                    currentPage = imageIndex,
+                                    selection = selection,
                                     pageCount = readerImageCount,
                                     preferences = imagePreferences,
                                     onCurrentPageChange = { page ->
-                                        selectedImageIndex = page
+                                        selection.index = page
                                         if (hasReaderImagePageEngagement(initialImageIndex, page)) {
-                                            engagementState = engagementState.onExplicitInteraction()
+                                            engagementState.update { it.onExplicitInteraction() }
                                         }
                                         imagePageRequest = ImageReaderPageRequest(page)
                                     },
@@ -1221,24 +1136,15 @@ internal fun ReaderScreen(
                                     scroll = scrollState,
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                                     onScrub = {
-                                        engagementState = engagementState.onExplicitInteraction()
+                                        engagementState.update { it.onExplicitInteraction() }
                                     },
                                 )
                             }
                             ReaderFloorBar(
                                 switchingFloor = switchingFloor,
-                                onPrevious = when {
-                                    bookQueueLoading -> null
-                                    isThreadNavigation -> previousBookThread?.let { target -> { openBookThread(target) } }
-                                    else -> previousFloorTarget?.let { target -> { navigateToFloor(target) } }
-                                },
+                                onPrevious = onPrevious,
                                 onNext = onLoadNextFloor,
-                                onContents = when {
-                                    bookQueueLoading -> null
-                                    isThreadNavigation -> ({ threadContentsVisible = true })
-                                    readyContent != null -> ({ floorContentsVisible = true })
-                                    else -> null
-                                },
+                                onContents = onContents,
                                 previousLabel = stringResource(
                                     if (isThreadNavigation) R.string.reader_previous_thread else R.string.reader_previous_floor,
                                 ),
@@ -1253,6 +1159,75 @@ internal fun ReaderScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun rememberReaderAction(action: (() -> Unit)?): (() -> Unit)? {
+    val latest by rememberUpdatedState(action)
+    return if (action == null) null else remember<() -> Unit> { { latest?.invoke() } }
+}
+
+@Composable
+private fun ReaderDownloadActionButton(
+    downloadRepository: ThreadDownloadManager,
+    downloadKey: ThreadDownloadKey,
+    thread: YamiboThreadDetails,
+    coroutineScope: CoroutineScope,
+    onDelete: () -> Unit,
+) {
+    val context = LocalContext.current
+    val status = key(downloadKey) {
+        remember(downloadRepository, downloadKey) {
+            downloadRepository.statuses.map { it[downloadKey] }.distinctUntilChanged()
+        }.collectAsState(initial = downloadRepository.statuses.value[downloadKey]).value
+    }
+    when (status?.phase) {
+        ThreadDownloadPhase.QUEUED,
+        ThreadDownloadPhase.FETCHING_PAGES,
+        ThreadDownloadPhase.DOWNLOADING_IMAGES,
+        -> {
+            val description = when {
+                status.phase == ThreadDownloadPhase.FETCHING_PAGES -> stringResource(
+                    R.string.thread_download_pages_progress,
+                    status.progress.completedPages,
+                    status.progress.totalPages,
+                )
+                status.phase == ThreadDownloadPhase.DOWNLOADING_IMAGES && status.progress.totalImages > 0 ->
+                    stringResource(
+                        R.string.reader_download_progress,
+                        status.progress.completedImages,
+                        status.progress.totalImages,
+                    )
+                else -> stringResource(R.string.reader_download_saving)
+            }
+            IconButton(onClick = {}, enabled = false) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp).semantics { contentDescription = description },
+                    strokeWidth = 2.dp,
+                )
+            }
+        }
+        ThreadDownloadPhase.COMPLETED -> IconButton(onClick = onDelete) {
+            Icon(Icons.Rounded.DownloadDone, stringResource(R.string.reader_remove_download))
+        }
+        ThreadDownloadPhase.FAILED, null -> IconButton(
+            onClick = {
+                coroutineScope.launch {
+                    try {
+                        val queued = status?.phase == ThreadDownloadPhase.FAILED && downloadRepository.retry(downloadKey)
+                        if (!queued) downloadRepository.enqueue(ThreadDownloadRequest.create(thread = thread))
+                        Toast.makeText(context, R.string.reader_download_started, Toast.LENGTH_SHORT).show()
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        Toast.makeText(context, R.string.reader_download_failed, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+        ) {
+            Icon(Icons.Rounded.Download, stringResource(R.string.reader_download_post))
         }
     }
 }

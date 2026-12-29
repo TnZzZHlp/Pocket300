@@ -7,7 +7,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -40,6 +39,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,6 +51,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -59,25 +62,39 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
-import coil.compose.SubcomposeAsyncImageContent
+import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.Disposable
+import coil.size.Dimension
+import coil.size.Scale
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.ui.ImageCascadeRetryState
+import com.yamibo.pocket300.ui.postImageRequestBuilder
 import com.yamibo.pocket300.ui.rememberPostImageRequest
 import com.yamibo.pocket300.ui.theme.PocketMotion
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+
+@Stable
+internal class ImageReaderSelection(initialPage: Int) {
+    var index by mutableIntStateOf(initialPage)
+
+    fun initialPage(pageCount: Int): Int = Snapshot.withoutReadObservation { index.coerceIn(0, pageCount - 1) }
+}
 
 @Composable
 internal fun ImageReader(
     images: List<String>,
     threadId: Int,
-    currentPage: Int,
+    selection: ImageReaderSelection,
     pageRequest: ImageReaderPageRequest?,
     preferences: ImageReaderPreferences,
     controlsVisible: Boolean,
@@ -96,11 +113,11 @@ internal fun ImageReader(
 ) {
     if (images.isEmpty()) return
 
-    val page = currentPage.coerceIn(images.indices)
     val retryState = remember(preferences.mode, images, threadId) { ImageCascadeRetryState() }
     CompositionLocalProvider(LocalContentColor provides preferences.background.contentColor) {
         Box(modifier.fillMaxSize().background(preferences.background.color)) {
             key(preferences.mode) {
+                val page = remember(selection) { selection.initialPage(images.size) }
                 if (preferences.mode == ImageReaderMode.WEBTOON) {
                     WebtoonImageReader(
                         images = images,
@@ -148,7 +165,11 @@ internal fun ImageReader(
                     shape = RoundedCornerShape(18.dp),
                 ) {
                     Text(
-                        text = stringResource(R.string.reader_image_compact_progress, page + 1, images.size),
+                        text = stringResource(
+                            R.string.reader_image_compact_progress,
+                            selection.index.coerceIn(images.indices) + 1,
+                            images.size,
+                        ),
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                         style = MaterialTheme.typography.labelMedium,
                     )
@@ -210,6 +231,36 @@ private fun PagedImageReader(
         )
     }
 
+    val prefetch = remember(images, preferences.scaleType, threadId) { mutableMapOf<Int, Disposable>() }
+    DisposableEffect(images, preferences.scaleType, threadId) {
+        onDispose {
+            prefetch.values.forEach { it.dispose() }
+            prefetch.clear()
+        }
+    }
+    LaunchedEffect(pager, images, preferences.scaleType, threadId) {
+        val viewport = snapshotFlow { pager.layoutInfo.viewportSize }.first { it.width > 0 && it.height > 0 }
+        val fitWidth = preferences.scaleType == ImageReaderScaleType.FIT_WIDTH
+        val height = if (fitWidth) Dimension.Undefined else Dimension.Pixels(viewport.height)
+        snapshotFlow { pager.currentPage }.distinctUntilChanged().collect { current ->
+            val upcoming = (current + 1)..minOf(current + 2, images.lastIndex)
+            prefetch.entries.removeAll { (page, request) ->
+                if (page in upcoming) false else {
+                    request.dispose()
+                    true
+                }
+            }
+            for (page in upcoming) {
+                prefetch.getOrPut(page) {
+                    val request = postImageRequestBuilder(context, images[page], threadId)
+                        .size(Dimension.Pixels(viewport.width), height)
+                        .scale(if (fitWidth) Scale.FILL else Scale.FIT)
+                        .build()
+                    context.imageLoader.enqueue(request)
+                }
+            }
+        }
+    }
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.collect { reportPage(it) }
     }
@@ -219,7 +270,7 @@ private fun PagedImageReader(
 
     @Composable
     fun Page(page: Int) {
-        val isCurrentPage = page == pager.currentPage
+        val isCurrentPage by remember(page, pager) { derivedStateOf { page == pager.currentPage } }
         val zoom = remember(preferences.scaleType) { ReaderZoom() }
         LaunchedEffect(isCurrentPage, zoom.isZoomed) {
             if (isCurrentPage) zoomedPage = if (zoom.isZoomed) page else -1
@@ -270,14 +321,16 @@ private fun PagedImageReader(
         }
     }
 
+    val pagerScrollEnabled by remember(pager) { derivedStateOf { zoomedPage != pager.currentPage } }
+    val isAtUnzoomedFinalPage by remember(pager, images.size) { derivedStateOf { atUnzoomedFinalPage() } }
     val layoutDirection = if (vertical) LocalLayoutDirection.current else LayoutDirection.Ltr
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
-        Box(Modifier.fillMaxSize().nestedScroll(pullController.nestedScrollConnection)) {
+        Box(Modifier.fillMaxSize().nestedScroll(pullController)) {
             if (vertical) {
                 VerticalPager(
                     state = pager,
-                    userScrollEnabled = zoomedPage != pager.currentPage,
-                    beyondViewportPageCount = 2,
+                    userScrollEnabled = pagerScrollEnabled,
+                    beyondViewportPageCount = 1,
                     key = { imageReaderPageKey(it, images[it]) },
                     modifier = Modifier.fillMaxSize(),
                 ) { Page(it) }
@@ -285,8 +338,8 @@ private fun PagedImageReader(
                 HorizontalPager(
                     state = pager,
                     reverseLayout = direction == PagedImageNextPullDirection.RIGHT,
-                    userScrollEnabled = zoomedPage != pager.currentPage,
-                    beyondViewportPageCount = 2,
+                    userScrollEnabled = pagerScrollEnabled,
+                    beyondViewportPageCount = 1,
                     key = { imageReaderPageKey(it, images[it]) },
                     modifier = Modifier.fillMaxSize(),
                 ) { Page(it) }
@@ -303,17 +356,22 @@ private fun PagedImageReader(
                 }
             }
             AnimatedVisibility(
-                visible = atUnzoomedFinalPage() && (switchingFloor || pullController.state.pullDistancePx > 0f),
+                visible = isAtUnzoomedFinalPage && (switchingFloor || pullController.isPulling),
                 enter = fadeIn(PocketMotion.enterTween(PocketMotion.DurationFast)),
                 exit = fadeOut(PocketMotion.exitTween(PocketMotion.DurationExit)),
                 modifier = position.padding(12.dp),
             ) {
                 PagedImageNextEdgeIndicator(
-                    direction, pullController.state, hasNextFloor, switchingFloor, labels,
+                    direction, pullController, hasNextFloor, switchingFloor, labels,
                 )
             }
         }
     }
+}
+
+private class ReaderImageDimensions {
+    var viewport = IntSize.Zero
+    var imageSize = Size.Unspecified
 }
 
 @Composable
@@ -330,12 +388,12 @@ private fun ZoomableReaderImage(
     notifyWhenLoaded: Boolean,
     onLoaded: () -> Unit,
 ) {
-    var viewport by remember { mutableStateOf(IntSize.Zero) }
-    var imageSize by remember(imageUrl) { mutableStateOf(Size.Unspecified) }
+    val dimensions = remember { ReaderImageDimensions() }
+    remember(imageUrl) { dimensions.imageSize = Size.Unspecified }
     val gestures = Modifier.readerZoomGestures(zoom, mode, tapNavigation, onTapAction) { centroid, scale, pan ->
-        zoom.transformFitScreen(viewport, imageSize, centroid, scale, pan)
+        zoom.transformFitScreen(dimensions.viewport, dimensions.imageSize, centroid, scale, pan)
     }
-    Box(Modifier.fillMaxSize().onSizeChanged { viewport = it }.clipToBounds().then(gestures)) {
+    Box(Modifier.fillMaxSize().onSizeChanged { dimensions.viewport = it }.clipToBounds().then(gestures)) {
         ReaderPageImage(
             imageUrl = imageUrl,
             threadId = threadId,
@@ -352,7 +410,7 @@ private fun ZoomableReaderImage(
             },
             notifyWhenLoaded = notifyWhenLoaded,
             onLoaded = onLoaded,
-            onImageSize = { imageSize = it },
+            onImageSize = { dimensions.imageSize = it },
         )
     }
 }
@@ -375,25 +433,25 @@ private fun FitWidthReaderImage(
     val gestures = Modifier.readerZoomGestures(zoom, mode, tapNavigation, onTapAction, fitWidth = true) { centroid, scale, pan ->
         zoom.transformFitWidth(list, centroid, scale, pan)
     }
-    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().then(gestures)) {
-        val viewportHeight = constraints.maxHeight
-        val viewportHeightDp = maxHeight
-        LazyColumn(Modifier.fillMaxSize(), state = list) {
-            item {
-                ReaderPageImage(
-                    imageUrl = imageUrl,
-                    threadId = threadId,
-                    page = page,
-                    retryState = retryState,
-                    contentDescription = contentDescription,
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier.fillMaxWidth(),
-                    imageModifier = Modifier.fitWidthReaderZoom(zoom, viewportHeight),
-                    placeholderMinHeight = viewportHeightDp,
-                    notifyWhenLoaded = notifyWhenLoaded,
-                    onLoaded = onLoaded,
-                )
-            }
+    var viewportHeight by remember { mutableIntStateOf(0) }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().onSizeChanged { viewportHeight = it.height }.clipToBounds().then(gestures),
+        state = list,
+    ) {
+        item {
+            ReaderPageImage(
+                imageUrl = imageUrl,
+                threadId = threadId,
+                page = page,
+                retryState = retryState,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.FillWidth,
+                modifier = Modifier.fillMaxWidth(),
+                imageModifier = Modifier.fitWidthReaderZoom(zoom, viewportHeight),
+                placeholderMinHeight = with(LocalDensity.current) { viewportHeight.toDp() },
+                notifyWhenLoaded = notifyWhenLoaded,
+                onLoaded = onLoaded,
+            )
         }
     }
 }
@@ -438,9 +496,10 @@ private fun WebtoonImageReader(
                     layout.visibleItemsInfo.lastOrNull { it.index in images.indices }?.index ?: -1
                 else -> mostVisibleItemIndex(layout, images.size)
             }
-            scrolling to page
-        }.collect { (scrolling, page) ->
-            if (scrolling) selectedPage = -1
+            (page shl 1) or (if (scrolling) 1 else 0)
+        }.distinctUntilChanged().collect { packed ->
+            val page = packed shr 1
+            if (packed and 1 != 0) selectedPage = -1
             if (page >= 0 && page != visiblePage) {
                 visiblePage = page
                 reportPage(page)
@@ -473,10 +532,14 @@ private fun WebtoonImageReader(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .nestedScroll(pullController.nestedScrollConnection),
+                .nestedScroll(pullController),
             state = list,
         ) {
-            items(count = images.size, key = { imageReaderPageKey(it, images[it]) }) { page ->
+            items(
+                count = images.size,
+                key = { imageReaderPageKey(it, images[it]) },
+                contentType = { "webtoon-image" },
+            ) { page ->
                 ReaderPageImage(
                     imageUrl = images[page],
                     threadId = threadId,
@@ -486,17 +549,17 @@ private fun WebtoonImageReader(
                     contentScale = ContentScale.FillWidth,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
                     imageModifier = Modifier.fitWidthReaderZoom(zoom),
-                    notifyWhenLoaded = page == visiblePage && imageReaderAtFinalPage(page, images.size),
+                    notifyWhenLoaded = imageReaderAtFinalPage(page, images.size) && page == visiblePage,
                     onLoaded = onImageReadingComplete,
                 )
             }
             if (floorNavigationReady || switchingFloor) {
-                item(key = "next_floor_footer") {
+                item(key = "next_floor_footer", contentType = "next-floor-footer") {
                     ReaderNextFloorFooter(
                         hasNextFloor = hasNextFloor,
                         nextFloorNumber = nextFloorNumber,
                         switchingFloor = switchingFloor,
-                        pullState = pullController.pullState,
+                        readyToTrigger = pullController.readyToTrigger,
                         onLoadNextFloor = onLoadNextFloor,
                         labels = nextFooterLabels,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
@@ -546,6 +609,12 @@ private fun ReaderPageImage(
     }
 }
 
+private enum class ReaderImageState { LOADING, ERROR, LOADED }
+
+private class ReaderImageLoadNotification {
+    var notified = false
+}
+
 @Composable
 private fun ReaderImage(
     imageUrl: String,
@@ -566,50 +635,80 @@ private fun ReaderImage(
 ) {
     val contentColor = LocalContentColor.current
     val request = rememberPostImageRequest(imageUrl, threadId, retryCount)
-    val placeholder = Modifier.fillMaxWidth().height(maxOf(160.dp, placeholderMinHeight))
-    key(retryCount) {
-        SubcomposeAsyncImage(
-            model = request,
-            contentDescription = contentDescription,
-            contentScale = contentScale,
-            modifier = modifier,
-            onLoading = { onLoadStart() },
-            onSuccess = { onLoadSuccess() },
-            onError = { onLoadError() },
-            loading = {
-                Box(placeholder, contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = contentColor)
+    val currentNotifyWhenLoaded by rememberUpdatedState(notifyWhenLoaded)
+    val currentOnLoaded by rememberUpdatedState(onLoaded)
+    key(request, retryCount) {
+        var state by remember { mutableStateOf(ReaderImageState.LOADING) }
+        val completion = remember { ReaderImageLoadNotification() }
+        if (notifyWhenLoaded && state == ReaderImageState.LOADED && !completion.notified) {
+            SideEffect {
+                if (!completion.notified) {
+                    completion.notified = true
+                    currentOnLoaded()
                 }
-            },
-            error = {
-                Box(placeholder, contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Rounded.BrokenImage, contentDescription = null)
-                        Text(stringResource(R.string.reader_image_load_error), style = MaterialTheme.typography.bodyMedium)
-                        TextButton(
-                            onClick = onRetry,
-                            colors = ButtonDefaults.textButtonColors(contentColor = contentColor),
-                        ) { Text(stringResource(R.string.action_retry)) }
+            }
+        }
+        Box(modifier, contentAlignment = Alignment.Center, propagateMinConstraints = true) {
+            AsyncImage(
+                model = request,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = imageModifier.fillMaxWidth(),
+                onLoading = {
+                    state = ReaderImageState.LOADING
+                    onLoadStart()
+                },
+                onSuccess = { success ->
+                    onLoadSuccess()
+                    onImageSize(success.painter.intrinsicSize)
+                    state = ReaderImageState.LOADED
+                    if (currentNotifyWhenLoaded && !completion.notified) {
+                        completion.notified = true
+                        currentOnLoaded()
+                    }
+                },
+                onError = {
+                    state = ReaderImageState.ERROR
+                    onLoadError()
+                },
+            )
+            if (state == ReaderImageState.LOADING || state == ReaderImageState.ERROR) {
+                Box(
+                    Modifier.fillMaxWidth().height(maxOf(160.dp, placeholderMinHeight)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (state == ReaderImageState.LOADING) {
+                        CircularProgressIndicator(color = contentColor)
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Rounded.BrokenImage, contentDescription = null)
+                            Text(stringResource(R.string.reader_image_load_error), style = MaterialTheme.typography.bodyMedium)
+                            TextButton(
+                                onClick = onRetry,
+                                colors = ButtonDefaults.textButtonColors(contentColor = contentColor),
+                            ) { Text(stringResource(R.string.action_retry)) }
+                        }
                     }
                 }
-            },
-            success = { success ->
-                val size = success.painter.intrinsicSize
-                LaunchedEffect(size, notifyWhenLoaded) {
-                    onImageSize(size)
-                    if (notifyWhenLoaded) onLoaded()
-                }
-                SubcomposeAsyncImageContent(modifier = imageModifier)
-            },
-        )
+            }
+        }
     }
 }
 
-private fun mostVisibleItemIndex(layout: LazyListLayoutInfo, imageCount: Int): Int =
-    layout.visibleItemsInfo
-        .filter { it.index in 0 until imageCount }
-        .maxByOrNull { item ->
-            val visibleStart = maxOf(item.offset, layout.viewportStartOffset)
-            val visibleEnd = minOf(item.offset + item.size, layout.viewportEndOffset)
-            (visibleEnd - visibleStart).coerceAtLeast(0)
-        }?.index ?: -1
+private fun mostVisibleItemIndex(layout: LazyListLayoutInfo, imageCount: Int): Int {
+    val items = layout.visibleItemsInfo
+    var bestIndex = -1
+    var bestHeight = -1
+    for (i in items.indices) {
+        val item = items[i]
+        if (item.index !in 0 until imageCount) continue
+        val visibleStart = maxOf(item.offset, layout.viewportStartOffset)
+        val visibleEnd = minOf(item.offset + item.size, layout.viewportEndOffset)
+        val height = (visibleEnd - visibleStart).coerceAtLeast(0)
+        if (height > bestHeight) {
+            bestHeight = height
+            bestIndex = item.index
+        }
+    }
+    return bestIndex
+}

@@ -1,6 +1,6 @@
 package com.yamibo.pocket300.ui.screens
 
-import android.text.Html
+import androidx.collection.LruCache
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,13 +44,13 @@ import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.YamiboPost
 import com.yamibo.pocket300.api.YamiboThreadPostsPage
+import com.yamibo.pocket300.html.readEntity
 import com.yamibo.pocket300.ui.LoadState
-import com.yamibo.pocket300.ui.decodePostHtmlEntities
 import com.yamibo.pocket300.ui.load
-import com.yamibo.pocket300.ui.sanitizePostHtml
 import kotlin.math.roundToInt
 
-private val floorPreviewWhitespace = Regex("[\\s\\uFFFC]+")
+private const val FLOOR_PREVIEW_LENGTH = 120
+private const val FLOOR_PREVIEW_HTML_LIMIT = 4000
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,6 +66,7 @@ internal fun ReaderFloorContents(
     onSelect: (YamiboPost, YamiboThreadPostsPage?) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val previews = remember(currentPost.threadId) { LruCache<Int, String>(256) }
     var pageNumber by remember { mutableIntStateOf(initialPage) }
     var totalPages by remember { mutableIntStateOf(cachedPage?.pagination?.totalPages ?: 1) }
     var retry by remember { mutableIntStateOf(0) }
@@ -116,8 +117,11 @@ internal fun ReaderFloorContents(
                         }
                         val list = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
                         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp), state = list) {
-                            items(visiblePosts, key = { it.id }) { post ->
-                                FloorContentsEntry(post, selected = post.id == currentPost.id) {
+                            items(visiblePosts, key = { it.id }, contentType = { "floor" }) { post ->
+                                val preview = previews[post.id] ?: floorContentsPreview(post.html).also {
+                                    previews.put(post.id, it)
+                                }
+                                FloorContentsEntry(post, preview, selected = post.id == currentPost.id) {
                                     onSelect(post, loadedPage.takeIf { downloadedPosts == null })
                                 }
                             }
@@ -165,13 +169,85 @@ private fun FloorContentsPagination(page: Int, totalPages: Int, onPageChange: (I
     }
 }
 
-@Composable
-private fun FloorContentsEntry(post: YamiboPost, selected: Boolean, onSelect: () -> Unit) {
-    val preview = remember(post.html) {
-        decodePostHtmlEntities(
-            Html.fromHtml(sanitizePostHtml(post.html.take(4000)), Html.FROM_HTML_MODE_COMPACT).toString(),
-        ).replace(floorPreviewWhitespace, " ").trim().take(120)
+internal fun floorContentsPreview(html: String): String {
+    val limit = minOf(html.length, FLOOR_PREVIEW_HTML_LIMIT)
+    val preview = StringBuilder(FLOOR_PREVIEW_LENGTH)
+    var cursor = 0
+    while (cursor < limit && preview.length < FLOOR_PREVIEW_LENGTH) {
+        var code = html.codePointAt(cursor)
+        cursor += Character.charCount(code)
+        if (cursor > limit) break
+        if (code == '<'.code && cursor < limit) {
+            if (html.startsWith("!--", cursor)) {
+                cursor = html.skipPreviewBlock(cursor + 3, limit, "-->")
+                continue
+            }
+            val first = html[cursor]
+            if (first.isLetter() || first == '/' || first == '!' || first == '?') {
+                val closing = first == '/'
+                if (closing) cursor++
+                val start = cursor
+                while (cursor < limit && html[cursor].isLetterOrDigit()) cursor++
+                val length = cursor - start
+                fun tag(name: String) = length == name.length && html.startsWith(name, start, ignoreCase = true)
+                cursor = html.skipPreviewTag(cursor, limit)
+                when {
+                    !closing && tag("script") -> cursor = html.skipPreviewBlock(cursor, limit, "</script>")
+                    !closing && tag("style") -> cursor = html.skipPreviewBlock(cursor, limit, "</style>")
+                    !closing && tag("noscript") -> cursor = html.skipPreviewBlock(cursor, limit, "</noscript>")
+                    tag("br") || tag("img") || tag("p") || tag("div") || tag("blockquote") ||
+                        tag("ul") || tag("ol") || tag("li") ||
+                        (length == 2 && html[start].equals('h', ignoreCase = true) && html[start + 1] in '1'..'6') ->
+                        preview.appendPreviewSpace()
+                }
+                continue
+            }
+        } else if (code == '&'.code) {
+            for (pass in 1..3) {
+                val entity = readEntity(html, cursor, limit, post = true)
+                if (entity.code < 0) break
+                cursor = entity.end
+                code = entity.code
+                if (code != '&'.code) break
+            }
+        }
+        if (code == 0xfffc || Character.isWhitespace(code) || Character.isSpaceChar(code)) {
+            preview.appendPreviewSpace()
+        } else {
+            if (preview.length + Character.charCount(code) > FLOOR_PREVIEW_LENGTH) break
+            preview.appendCodePoint(code)
+        }
     }
+    if (preview.lastOrNull() == ' ') preview.setLength(preview.length - 1)
+    return preview.toString()
+}
+
+private fun StringBuilder.appendPreviewSpace() {
+    if (isNotEmpty() && last() != ' ') append(' ')
+}
+
+private fun String.skipPreviewTag(start: Int, limit: Int): Int {
+    var quote = '\u0000'
+    for (i in start until limit) {
+        val c = this[i]
+        when {
+            quote != '\u0000' -> if (c == quote) quote = '\u0000'
+            c == '\'' || c == '"' -> quote = c
+            c == '>' -> return i + 1
+        }
+    }
+    return limit
+}
+
+private fun String.skipPreviewBlock(start: Int, limit: Int, closing: String): Int {
+    for (i in start..limit - closing.length) {
+        if (this[i] == closing[0] && startsWith(closing, i, ignoreCase = true)) return i + closing.length
+    }
+    return limit
+}
+
+@Composable
+private fun FloorContentsEntry(post: YamiboPost, preview: String, selected: Boolean, onSelect: () -> Unit) {
     Surface(
         onClick = onSelect,
         modifier = Modifier.fillMaxWidth(),

@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.ui.screens
 
+import androidx.collection.MutableIntIntMap
 import com.yamibo.pocket300.data.CustomListQuickReaderNavigation
 import com.yamibo.pocket300.data.CustomListThread
 import com.yamibo.pocket300.data.CustomThreadList
@@ -15,11 +16,14 @@ internal class ReaderBookQueue(
         readFilter = ThreadReadFilter.ALL,
         publicationOrder = ThreadPublicationOrder.OLDEST_FIRST,
     )
-    private val navigation = resolveEffectiveQuickReaderNavigation(list)
+    private val threadIndexes = if (resolveEffectiveQuickReaderNavigation(list) == CustomListQuickReaderNavigation.THREAD) {
+        MutableIntIntMap(orderedThreads.size).apply {
+            orderedThreads.forEachIndexed { index, thread -> getOrPut(thread.threadId) { index } }
+        }
+    } else null
 
     fun navigationFor(threadId: Int): ReaderBookThreadNavigation? {
-        if (navigation != CustomListQuickReaderNavigation.THREAD) return null
-        val index = orderedThreads.indexOfFirst { it.threadId == threadId }
+        val index = threadIndexes?.getOrDefault(threadId, -1) ?: return null
         if (index < 0) return null
         return ReaderBookThreadNavigation(
             index = index,

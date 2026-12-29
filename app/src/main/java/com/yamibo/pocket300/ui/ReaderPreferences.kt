@@ -1,9 +1,12 @@
 package com.yamibo.pocket300.ui
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.edit
+import com.yamibo.pocket300.data.DebouncedReaderWrite
 import com.yamibo.pocket300.logging.AppLogger
+import java.util.IdentityHashMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -75,20 +78,26 @@ internal data class ReaderPreferences(
     val opOnly: Boolean = true,
 ) {
     fun normalized() = copy(
-        fontSizeSp = fontSizeSp.coerceInOrDefault(14f..26f, 18f),
-        lineHeightMultiplier = lineHeightMultiplier.coerceInOrDefault(1.35f..2.2f, 1.65f),
-        horizontalPaddingDp = horizontalPaddingDp.coerceInOrDefault(12f..36f, 22f),
-        paragraphSpacingDp = paragraphSpacingDp.coerceInOrDefault(4f..32f, 16f),
+        fontSizeSp = fontSizeSp.coerceInOrDefault(14f, 26f, 18f),
+        lineHeightMultiplier = lineHeightMultiplier.coerceInOrDefault(1.35f, 2.2f, 1.65f),
+        horizontalPaddingDp = horizontalPaddingDp.coerceInOrDefault(12f, 36f, 22f),
+        paragraphSpacingDp = paragraphSpacingDp.coerceInOrDefault(4f, 32f, 16f),
     )
 }
 
-private fun Float.coerceInOrDefault(range: ClosedFloatingPointRange<Float>, default: Float): Float =
-    if (isFinite()) coerceIn(range) else default
+private fun Float.coerceInOrDefault(min: Float, max: Float, default: Float): Float =
+    if (isFinite()) coerceIn(min, max) else default
 
 internal class ReaderPreferencesStore(context: Context) {
     private val preferences = context.getSharedPreferences("reader_preferences", Context.MODE_PRIVATE)
 
-    fun load() = ReaderPreferences(
+    private val cache = synchronized(caches) { caches.getOrPut(preferences) { Cache() } }
+
+    fun load(): ReaderPreferences = synchronized(cache) {
+        cache.value ?: readPreferences().also { cache.value = it }
+    }
+
+    private fun readPreferences() = ReaderPreferences(
         fontSizeSp = preferences.getFloat("font_size_sp", 18f),
         lineHeightMultiplier = preferences.getFloat("line_height_multiplier", 1.65f),
         horizontalPaddingDp = preferences.getFloat("horizontal_padding_dp", 22f),
@@ -103,43 +112,53 @@ internal class ReaderPreferencesStore(context: Context) {
     ).normalized()
 
     fun save(value: ReaderPreferences) {
-        synchronized(preferenceLock) {
-            preferences.edit {
-                putFloat("font_size_sp", value.fontSizeSp)
-                putFloat("line_height_multiplier", value.lineHeightMultiplier)
-                putString("tone", value.tone.name)
-                putString("font", value.font.name)
-                putString("font_weight", value.fontWeight.name)
-                putString("content_width", value.contentWidth.name)
-                putFloat("horizontal_padding_dp", value.horizontalPaddingDp)
-                putFloat("paragraph_spacing_dp", value.paragraphSpacingDp)
-                putBoolean("tap_navigation", value.tapNavigation)
-                putBoolean("keep_screen_on", value.keepScreenOn)
-                putBoolean("op_only_v2", value.opOnly)
-            }
+        val normalized = value.normalized()
+        synchronized(cache) {
+            cache.value = normalized
+            cache.writer.schedule { persist(normalized) }
             _revision.update { it + 1L }
+        }
+    }
+
+    private fun persist(value: ReaderPreferences) {
+        preferences.edit {
+            putFloat("font_size_sp", value.fontSizeSp)
+            putFloat("line_height_multiplier", value.lineHeightMultiplier)
+            putString("tone", value.tone.name)
+            putString("font", value.font.name)
+            putString("font_weight", value.fontWeight.name)
+            putString("content_width", value.contentWidth.name)
+            putFloat("horizontal_padding_dp", value.horizontalPaddingDp)
+            putFloat("paragraph_spacing_dp", value.paragraphSpacingDp)
+            putBoolean("tap_navigation", value.tapNavigation)
+            putBoolean("keep_screen_on", value.keepScreenOn)
+            putBoolean("op_only_v2", value.opOnly)
         }
     }
 
     /**
-     * Atomically resets only the font field to [ReaderFont.SYSTEM_SANS] if the persisted font
+     * Atomically resets only the font field to [ReaderFont.SYSTEM_SANS] if the latest font
      * is in [deletedFonts], preserving all other concurrently modified reader settings.
      */
     fun resetFontIfIn(deletedFonts: Set<ReaderFont>): Boolean {
         if (deletedFonts.isEmpty()) return false
-        return synchronized(preferenceLock) {
-            val currentFont = enumPreference("font", ReaderFont.SYSTEM_SANS)
-            if (currentFont !in deletedFonts) return@synchronized false
-            preferences.edit { putString("font", ReaderFont.SYSTEM_SANS.name) }
-            _revision.update { it + 1L }
+        return synchronized(cache) {
+            val current = load()
+            if (current.font !in deletedFonts) return@synchronized false
+            save(current.copy(font = ReaderFont.SYSTEM_SANS))
             true
         }
     }
 
-    fun loadMode(): ReaderMode = enumPreference("mode", ReaderMode.TEXT)
+    fun loadMode(): ReaderMode = synchronized(cache) {
+        cache.mode ?: enumPreference("mode", ReaderMode.TEXT).also { cache.mode = it }
+    }
 
     fun saveMode(value: ReaderMode) {
-        preferences.edit { putString("mode", value.name) }
+        synchronized(cache) {
+            cache.mode = value
+            cache.modeWriter.schedule { preferences.edit { putString("mode", value.name) } }
+        }
     }
 
     private inline fun <reified T : Enum<T>> enumPreference(key: String, fallback: T): T = runCatching {
@@ -149,9 +168,16 @@ internal class ReaderPreferencesStore(context: Context) {
         fallback
     }
 
+    private class Cache {
+        var value: ReaderPreferences? = null
+        var mode: ReaderMode? = null
+        val writer = DebouncedReaderWrite()
+        val modeWriter = DebouncedReaderWrite()
+    }
+
     internal companion object {
         private const val TAG = "Preferences"
-        private val preferenceLock = Any()
+        private val caches = IdentityHashMap<SharedPreferences, Cache>()
         private val _revision = MutableStateFlow(0L)
         val revision: StateFlow<Long> = _revision.asStateFlow()
     }
