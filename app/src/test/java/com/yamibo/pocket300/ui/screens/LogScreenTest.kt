@@ -42,6 +42,31 @@ class LogScreenTest {
     }
 
     @Test
+    fun boundsSharedTextAndKeepsNewestEntries() {
+        val first = AppLogEntry(1, 0, LogLevel.WARN, "Old", "x".repeat(70_000), null)
+        val latest = AppLogEntry(2, 1, LogLevel.ERROR, "New", "failure", "y".repeat(70_000))
+        val text = formatSharedLogs(listOf(first, latest))
+
+        assertTrue(text.length <= 64 * 1024)
+        assertTrue(text.contains("ERROR [New] failure"))
+    }
+
+    @Test
+    fun formatsMillisecondsBeforeEpochWithoutChangingMinuteBuffer() {
+        val utc = ZoneId.of("UTC")
+        assertEquals("1969-12-31 23:59", formatDownloadTime(-1L, utc))
+        assertEquals("12-31 23:59:59.999", formatLogTimestamp(-1L, utc))
+        assertEquals("01-01 00:00:00.001", formatLogTimestamp(1L, utc))
+        assertEquals("1970-01-01 00:00", formatDownloadTime(1L, utc))
+    }
+
+    @Test
+    fun matchesTermsSplitBetweenMessageAndStackTrace() {
+        val entry = AppLogEntry(1, 0, LogLevel.ERROR, "Api", "connection lost", "ReadTimeout")
+        assertEquals(listOf(entry), filterLogEntries(listOf(entry), null, "lost timeout"))
+    }
+
+    @Test
     fun omitsStackTraceLineWhenThereIsNoThrowable() {
         val entry = AppLogEntry(
             id = 1,

@@ -60,6 +60,21 @@ internal class LocalSearchMatcher(val query: String) {
         }
     }
 
+    inline fun <T> filter(items: List<T>, match: LocalSearchMatcher.(T) -> Boolean): List<T> {
+        if (items !is RandomAccess) return items.filter { match(it) }
+        for (index in items.indices) {
+            if (match(items[index])) continue
+            val result = ArrayList<T>(index)
+            for (i in 0 until index) result.add(items[i])
+            for (i in index + 1 until items.size) {
+                val item = items[i]
+                if (match(item)) result.add(item)
+            }
+            return result
+        }
+        return items
+    }
+
     fun term(index: Int): String = terms[index].text
 
     fun contains(value: String, index: Int): Boolean = terms[index].matches(value)
@@ -83,12 +98,7 @@ private class SearchTerm(val text: String) {
 
     fun matches(value: String): Boolean {
         if (value.length < text.length) return false
-        if (exact) {
-            if (text.length != 2) return value.indexOf(text, 0, false) >= 0
-            val start = value.indexOf(initial, 0, false)
-            if (start < 0 || start + 1 == value.length) return false
-            return value[start + 1] == text[1] || value.indexOf(text, start + 1, false) >= 0
-        }
+        if (exact) return value.indexOf(text) >= 0
         if (ascii) return matchesFrom(value, initial) || matchesFrom(value, (initial.code xor 32).toChar())
         if (initial.isUncased()) return matchesFrom(value, initial)
         return value.contains(text, ignoreCase = true)

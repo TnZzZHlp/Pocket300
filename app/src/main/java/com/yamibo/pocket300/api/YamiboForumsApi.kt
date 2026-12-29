@@ -42,16 +42,19 @@ class YamiboForumsApi(private val client: YamiboClient) {
                 "登录状态已变化，请重试",
                 serverCode = "auth_changed",
             )
-        if (
-            !client.isAuthVersionValid(operationAuthVersion, allowColdStartContinuation = true) ||
-            !client.isAuthVersionValid(acceptedVersion)
-        ) {
-            throw YamiboApiException(
-                YamiboApiErrorCode.SERVER_ERROR,
-                "登录状态已变化，请重试",
-                serverCode = "auth_changed",
-            )
+        fun checkAuthVersion() {
+            if (
+                !client.isAuthVersionValid(operationAuthVersion, allowColdStartContinuation = true) ||
+                !client.isAuthVersionValid(acceptedVersion)
+            ) {
+                throw YamiboApiException(
+                    YamiboApiErrorCode.SERVER_ERROR,
+                    "登录状态已变化，请重试",
+                    serverCode = "auth_changed",
+                )
+            }
         }
+        checkAuthVersion()
         val serverCode = response.message?.code?.takeIf(String::isNotBlank) ?: response.error
         if (serverCode != null) {
             throw YamiboApiException(
@@ -66,6 +69,7 @@ class YamiboForumsApi(private val client: YamiboClient) {
             0 -> GUEST_AUTH_SCOPE_KEY
             else -> "uid_$uid"
         }
+        val index = withContext(Dispatchers.Default) { parseForumIndex(variables) }
         val cookieScopeAfter = withContext(Dispatchers.IO) { client.readCookieScopeKey() }
         val cookieAliasScopeKey = if (
             resolvedScopeKey != null &&
@@ -77,8 +81,9 @@ class YamiboForumsApi(private val client: YamiboClient) {
         } else {
             null
         }
+        checkAuthVersion()
         return YamiboForumIndexResponse(
-            index = parseForumIndex(variables),
+            index = index,
             resolvedScopeKey = resolvedScopeKey,
             cookieAliasScopeKey = cookieAliasScopeKey,
         )

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -30,6 +31,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,7 +81,7 @@ internal fun FavoritesScreen(
     val coroutineScope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     var searchActive by rememberSaveable { mutableStateOf(false) }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val searchQuery = rememberSaveable { mutableStateOf("") }
     var state: LoadState<List<YamiboFavoriteThread>> by remember {
         mutableStateOf(
             api.favorites.peekFavoriteThreads()?.let { LoadState.Ready(it) } ?: LoadState.Loading,
@@ -87,12 +90,11 @@ internal fun FavoritesScreen(
 
     fun closeSearch() {
         searchActive = false
-        searchQuery = ""
+        searchQuery.value = ""
     }
 
-    val context = LocalContext.current
-    var pendingRemoveFavorite by remember { mutableStateOf<YamiboFavoriteThread?>(null) }
-    var removingFavoriteId by remember { mutableStateOf<Int?>(null) }
+    val pendingRemoveFavorite = remember { mutableStateOf<YamiboFavoriteThread?>(null) }
+    val removingFavoriteId = remember { mutableStateOf<Int?>(null) }
 
     BackHandler(enabled = searchActive, onBack = ::closeSearch)
 
@@ -139,9 +141,9 @@ internal fun FavoritesScreen(
                 exit = PocketMotion.searchBarExit(reducedMotion),
             ) {
                 LocalSearchField(
-                    query = searchQuery,
+                    query = searchQuery.value,
                     label = stringResource(R.string.favorites_search_label),
-                    onQueryChange = { searchQuery = it },
+                    onQueryChange = { searchQuery.value = it },
                 )
             }
             Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -152,139 +154,183 @@ internal fun FavoritesScreen(
                     failureMessage = (state as? LoadState.Failed)?.message.orEmpty(),
                     loading = { ThreadListLoadingSkeleton() },
                 ) { favorites ->
-                    val filteredFavorites = remember(favorites, searchQuery) {
-                        filterFavoriteThreads(favorites, searchQuery)
-                    }
-                    LaunchedEffect(searchQuery) {
-                        if (searchQuery.isNotBlank() && filteredFavorites.isNotEmpty()) {
-                            listState.scrollToItem(0)
-                        }
-                    }
-                    when {
-                        favorites.isEmpty() -> {
-                            ScrollableEmptyState(
-                                stringResource(R.string.favorites_empty_title),
-                                message = stringResource(R.string.favorites_empty_message),
-                            )
-                        }
-                        filteredFavorites.isEmpty() -> {
-                            ScrollableEmptyState(
-                                stringResource(R.string.favorites_search_empty_title),
-                                stringResource(R.string.favorites_search_empty_message, searchQuery.trim()),
-                            )
-                        }
-                        else -> {
-                            LazyColumn(
-                                state = listState,
-                                contentPadding = PaddingValues(bottom = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(0.dp),
-                            ) {
-                                items(filteredFavorites, key = { it.favoriteId }) { favorite ->
-                                    ThreadCardSurface(
-                                        onClick = { onThread(favorite) },
-                                        browserUrl = threadWebUrl(favorite.threadId),
-                                        modifier = with(sharedTransitionScope) {
-                                            Modifier.sharedBounds(
-                                                rememberSharedContentState("thread-${favorite.threadId}"),
-                                                animatedVisibilityScope,
-                                            )
-                                        },
-                                    ) {
-                                        val history = rememberReadingHistoryEntry(favorite.threadId)
-                                        val isRemoving = removingFavoriteId == favorite.favoriteId
-                                        ThreadCardContent(
-                                            subject = favorite.title,
-                                            threadId = favorite.threadId,
-                                            supporting = favorite.description.takeIf(String::isNotBlank),
-                                            author = favoriteThreadAuthor(favorite, history),
-                                            dateText = favorite.createdAtText.takeIf(String::isNotBlank)?.let {
-                                                stringResource(R.string.favorite_saved_at, it)
-                                            }.orEmpty(),
-                                            replyCount = favorite.replyCount,
-                                            readingFloor = history?.lastReadFloor,
-                                            resolveMissingAuthor = true,
-                                            headerTrailing = {
-                                                IconButton(
-                                                    onClick = { pendingRemoveFavorite = favorite },
-                                                    enabled = removingFavoriteId == null,
-                                                    modifier = Modifier.size(28.dp),
-                                                ) {
-                                                    if (isRemoving) {
-                                                        CircularProgressIndicator(
-                                                            modifier = Modifier.size(16.dp),
-                                                            strokeWidth = 2.dp,
-                                                        )
-                                                    } else {
-                                                        Icon(
-                                                            Icons.Rounded.Favorite,
-                                                            contentDescription = stringResource(R.string.favorites_remove_title),
-                                                            modifier = Modifier.size(18.dp),
-                                                            tint = MaterialTheme.colorScheme.primary,
-                                                        )
-                                                    }
-                                                }
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    FilteredFavoritesList(
+                        favorites = favorites,
+                        query = searchQuery,
+                        listState = listState,
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        removingFavoriteId = removingFavoriteId,
+                        onThread = onThread,
+                        onRemove = { pendingRemoveFavorite.value = it },
+                    )
                 }
-            }
-            pendingRemoveFavorite?.let { target ->
-                val removeTitle = stringResource(R.string.favorites_remove_title)
-                AlertDialog(
-                    onDismissRequest = { if (removingFavoriteId == null) pendingRemoveFavorite = null },
-                    title = { Text(removeTitle) },
-                    text = { Text(stringResource(R.string.favorites_remove_message, target.title)) },
-                    confirmButton = {
-                        TextButton(
-                            enabled = removingFavoriteId == null,
-                            onClick = {
-                                removingFavoriteId = target.favoriteId
-                                coroutineScope.launch {
-                                    try {
-                                        api.favorites.removeThread(target.favoriteId)
-                                        val current = state
-                                        if (current is LoadState.Ready) {
-                                            state = LoadState.Ready(
-                                                current.value.filterNot { it.favoriteId == target.favoriteId },
-                                            )
-                                        }
-                                        pendingRemoveFavorite = null
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        Toast.makeText(
-                                            context,
-                                            e.message?.takeIf(String::isNotBlank) ?: removeTitle,
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    } finally {
-                                        removingFavoriteId = null
-                                    }
-                                }
-                            },
-                        ) {
-                            Text(
-                                stringResource(R.string.favorites_remove_confirm),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(
-                            enabled = removingFavoriteId == null,
-                            onClick = { pendingRemoveFavorite = null },
-                        ) {
-                            Text(stringResource(R.string.custom_list_cancel))
-                        }
-                    },
-                )
             }
         }
     }
+    RemoveFavoriteDialog(pendingRemoveFavorite, removingFavoriteId) { favoriteId ->
+        val current = state
+        if (current is LoadState.Ready) {
+            state = LoadState.Ready(current.value.filterNot { it.favoriteId == favoriteId })
+        }
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun FilteredFavoritesList(
+    favorites: List<YamiboFavoriteThread>,
+    query: State<String>,
+    listState: LazyListState,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    removingFavoriteId: State<Int?>,
+    onThread: (YamiboFavoriteThread) -> Unit,
+    onRemove: (YamiboFavoriteThread) -> Unit,
+) {
+    val searchQuery = query.value
+    val savedAtFormat = stringResource(R.string.favorite_saved_at)
+    val filteredFavorites = remember(favorites, searchQuery) {
+        filterFavoriteThreads(favorites, searchQuery)
+    }
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isNotBlank() && filteredFavorites.isNotEmpty()) {
+            listState.scrollToItem(0)
+        }
+    }
+    when {
+        favorites.isEmpty() -> {
+            ScrollableEmptyState(
+                stringResource(R.string.favorites_empty_title),
+                message = stringResource(R.string.favorites_empty_message),
+            )
+        }
+        filteredFavorites.isEmpty() -> {
+            ScrollableEmptyState(
+                stringResource(R.string.favorites_search_empty_title),
+                stringResource(R.string.favorites_search_empty_message, searchQuery.trim()),
+            )
+        }
+        else -> {
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                items(
+                    items = filteredFavorites,
+                    key = { it.favoriteId },
+                    contentType = { "favorite" },
+                ) { favorite ->
+                    ThreadCardSurface(
+                        onClick = { onThread(favorite) },
+                        browserUrlProvider = { threadWebUrl(favorite.threadId) },
+                        modifier = with(sharedTransitionScope) {
+                            Modifier.sharedBounds(
+                                rememberSharedContentState("thread-${favorite.threadId}"),
+                                animatedVisibilityScope,
+                            )
+                        },
+                    ) {
+                        val history = rememberReadingHistoryEntry(favorite.threadId)
+                        val author = remember(favorite, history) { favoriteThreadAuthor(favorite, history) }
+                        val dateText = remember(favorite.createdAtText, savedAtFormat) {
+                            favorite.createdAtText.takeIf(String::isNotBlank)?.let {
+                                savedAtFormat.format(it)
+                            }.orEmpty()
+                        }
+                        ThreadCardContent(
+                            subject = favorite.title,
+                            threadId = favorite.threadId,
+                            supporting = favorite.description.takeIf(String::isNotBlank),
+                            author = author,
+                            dateText = dateText,
+                            replyCount = favorite.replyCount,
+                            readingFloor = history?.lastReadFloor,
+                            resolveMissingAuthor = true,
+                            headerTrailing = {
+                                val removingId = removingFavoriteId.value
+                                IconButton(
+                                    onClick = { onRemove(favorite) },
+                                    enabled = removingId == null,
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    if (removingId == favorite.favoriteId) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Rounded.Favorite,
+                                            contentDescription = stringResource(R.string.favorites_remove_title),
+                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoveFavoriteDialog(
+    pending: MutableState<YamiboFavoriteThread?>,
+    removingFavoriteId: MutableState<Int?>,
+    onRemoved: (Int) -> Unit,
+) {
+    val target = pending.value ?: return
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val removeTitle = stringResource(R.string.favorites_remove_title)
+    AlertDialog(
+        onDismissRequest = { if (removingFavoriteId.value == null) pending.value = null },
+        title = { Text(removeTitle) },
+        text = { Text(stringResource(R.string.favorites_remove_message, target.title)) },
+        confirmButton = {
+            TextButton(
+                enabled = removingFavoriteId.value == null,
+                onClick = {
+                    removingFavoriteId.value = target.favoriteId
+                    coroutineScope.launch {
+                        try {
+                            api.favorites.removeThread(target.favoriteId)
+                            onRemoved(target.favoriteId)
+                            pending.value = null
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Toast.makeText(
+                                context,
+                                e.message?.takeIf(String::isNotBlank) ?: removeTitle,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        } finally {
+                            removingFavoriteId.value = null
+                        }
+                    }
+                },
+            ) {
+                Text(
+                    stringResource(R.string.favorites_remove_confirm),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = removingFavoriteId.value == null,
+                onClick = { pending.value = null },
+            ) {
+                Text(stringResource(R.string.custom_list_cancel))
+            }
+        },
+    )
 }
 
 internal fun filterFavoriteThreads(
@@ -293,5 +339,5 @@ internal fun filterFavoriteThreads(
 ): List<YamiboFavoriteThread> {
     val matcher = LocalSearchMatcher(query)
     if (matcher.size == 0) return favorites
-    return favorites.filter { matcher.matches(it.title, it.description) }
+    return matcher.filter(favorites) { matches(it.title, it.description) }
 }

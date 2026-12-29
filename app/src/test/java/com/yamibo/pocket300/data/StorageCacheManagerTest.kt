@@ -3,9 +3,9 @@ package com.yamibo.pocket300.data
 import com.yamibo.pocket300.ui.ReaderFont
 import java.io.File
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -14,6 +14,76 @@ import org.junit.rules.TemporaryFolder
 class StorageCacheManagerTest {
     @get:Rule
     val temporaryFolder = TemporaryFolder()
+
+    private fun managerWithCache(
+        usageCache: StorageCacheManager.UsageCache,
+        clearImageCacheAction: suspend () -> Boolean = { true },
+    ) = StorageCacheManager(
+        cacheDirectory = File(temporaryFolder.root, "cache"),
+        bookshelfCoverDirectory = File(temporaryFolder.root, "covers"),
+        readerFontsDirectory = File(temporaryFolder.root, "fonts"),
+        offlineDownloadsDirectory = File(temporaryFolder.root, "downloads"),
+        countOfflineThreads = { 0 },
+        listDownloadedFonts = { emptyList() },
+        clearImageCacheAction = clearImageCacheAction,
+        clearBookshelfCoversAction = { true },
+        deleteReaderFontAction = { false },
+        clearReaderFontsAction = { true },
+        clearOfflineDownloadsAction = { true },
+        usageCache = usageCache,
+    )
+
+    @Test
+    fun sharesSnapshotUntilThirtySecondsAndBypassesItOnManualRefresh() = runBlocking {
+        var now = 0L
+        val cache = StorageCacheManager.UsageCache { now }
+        val settings = managerWithCache(cache)
+        val storage = managerWithCache(cache)
+        val image = File(temporaryFolder.newFolder("cache"), "image")
+        val initial = settings.measureUsage()
+        image.writeBytes(ByteArray(12))
+        now = 29_999L
+        assertSame(initial, storage.measureUsage())
+        now = 30_000L
+        assertEquals(12L, storage.measureUsage().totalBytes)
+        image.writeBytes(ByteArray(25))
+        val refreshed = storage.measureUsage(forceRefresh = true)
+        assertEquals(25L, refreshed.totalBytes)
+        assertSame(refreshed, settings.measureUsage())
+    }
+
+    @Test
+    fun clearMeasuresActualDeltaAndReplacesSharedSnapshot() = runBlocking {
+        val cache = StorageCacheManager.UsageCache { 0L }
+        val settings = managerWithCache(cache)
+        val image = File(temporaryFolder.newFolder("cache"), "image")
+        val storage = managerWithCache(cache) { image.delete() }
+        image.writeBytes(ByteArray(8))
+        assertEquals(8L, settings.measureUsage().totalBytes)
+        image.writeBytes(ByteArray(32))
+        val cleared = storage.clearImageAndTempCache()
+        assertEquals(32L, cleared.freedBytes)
+        assertEquals(0L, cleared.usage.totalBytes)
+        assertSame(cleared.usage, settings.measureUsage())
+    }
+
+    @Test
+    fun failedClearCannotLeavePreClearSnapshotVisible() = runBlocking {
+        val cache = StorageCacheManager.UsageCache { 0L }
+        val settings = managerWithCache(cache)
+        val image = File(temporaryFolder.newFolder("cache"), "image")
+        val failure = IllegalStateException("interrupted cleanup")
+        val storage = managerWithCache(cache) {
+            image.delete()
+            throw failure
+        }
+        image.writeBytes(ByteArray(8))
+        assertEquals(8L, settings.measureUsage().totalBytes)
+        val error = runCatching { storage.clearAllSafeCaches() }.exceptionOrNull()
+        assertTrue(error is IllegalStateException)
+        assertEquals(failure.message, error?.message)
+        assertEquals(0L, settings.measureUsage().totalBytes)
+    }
 
     @Test
     fun measuresAllStorageBucketsAccurately() = runBlocking {
@@ -44,7 +114,6 @@ class StorageCacheManagerTest {
             deleteReaderFontAction = { false },
             clearReaderFontsAction = { true },
             clearOfflineDownloadsAction = { true },
-            clearMutex = Mutex(),
         )
 
         val usage = manager.measureUsage()
@@ -87,7 +156,6 @@ class StorageCacheManagerTest {
             deleteReaderFontAction = { false },
             clearReaderFontsAction = { clearedFonts = true; true },
             clearOfflineDownloadsAction = { clearedOffline = true; true },
-            clearMutex = Mutex(),
         )
 
         val result = manager.clearAllSafeCaches()
@@ -130,7 +198,6 @@ class StorageCacheManagerTest {
             deleteReaderFontAction = { false },
             clearReaderFontsAction = { true },
             clearOfflineDownloadsAction = { true },
-            clearMutex = Mutex(),
         )
 
         val result = manager.clearImageAndTempCache()

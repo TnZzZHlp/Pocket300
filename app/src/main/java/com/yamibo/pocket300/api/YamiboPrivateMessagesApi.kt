@@ -1,6 +1,8 @@
 package com.yamibo.pocket300.api
 
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -83,7 +85,9 @@ class YamiboPrivateMessagesApi(
             is JSONObject -> rawList.length()
             else -> throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "百合会未返回有效的短消息列表")
         }
-        val parsed = parsePmConversationsPage(variables, page)
+        val parsed = withContext(Dispatchers.Default) {
+            parsePmConversationsPage(variables, page)
+        }
         if (rawEntryCount > 0 && parsed.conversations.size < rawEntryCount) {
             throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "百合会返回了无法解析的短消息列表")
         }
@@ -93,12 +97,13 @@ class YamiboPrivateMessagesApi(
                 "登录状态已变化，请重试",
                 serverCode = "auth_changed",
             )
-        val acceptedVersion = client.commitMobileApiMetadata(response, metaSnapshot)
-            ?: throw YamiboApiException(
-                YamiboApiErrorCode.SERVER_ERROR,
-                "登录状态已变化，请重试",
-                serverCode = "auth_changed",
-            )
+        val acceptedVersion = withContext(Dispatchers.IO) {
+            client.commitMobileApiMetadata(response, metaSnapshot)
+        } ?: throw YamiboApiException(
+            YamiboApiErrorCode.SERVER_ERROR,
+            "登录状态已变化，请重试",
+            serverCode = "auth_changed",
+        )
         if (
             !client.isAuthVersionValid(metaSnapshot.authVersion, allowColdStartContinuation = true) ||
             !client.isAuthVersionValid(acceptedVersion)
@@ -143,7 +148,9 @@ class YamiboPrivateMessagesApi(
             is JSONObject -> rawList.length()
             else -> throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "百合会返回了无效的私信对话格式")
         }
-        val parsed = parsePmChatPage(variables, peerUid, page)
+        val parsed = withContext(Dispatchers.Default) {
+            parsePmChatPage(variables, peerUid, page)
+        }
         if (rawEntryCount > 0 && parsed.messages.size < rawEntryCount) {
             throw YamiboApiException(YamiboApiErrorCode.INVALID_RESPONSE, "百合会返回了无法解析的私信对话内容")
         }
@@ -153,12 +160,13 @@ class YamiboPrivateMessagesApi(
                 "登录状态已变化，请重试",
                 serverCode = "auth_changed",
             )
-        val acceptedVersion = client.commitMobileApiMetadata(response, metaSnapshot)
-            ?: throw YamiboApiException(
-                YamiboApiErrorCode.SERVER_ERROR,
-                "登录状态已变化，请重试",
-                serverCode = "auth_changed",
-            )
+        val acceptedVersion = withContext(Dispatchers.IO) {
+            client.commitMobileApiMetadata(response, metaSnapshot)
+        } ?: throw YamiboApiException(
+            YamiboApiErrorCode.SERVER_ERROR,
+            "登录状态已变化，请重试",
+            serverCode = "auth_changed",
+        )
         if (
             !client.isAuthVersionValid(metaSnapshot.authVersion, allowColdStartContinuation = true) ||
             !client.isAuthVersionValid(acceptedVersion)

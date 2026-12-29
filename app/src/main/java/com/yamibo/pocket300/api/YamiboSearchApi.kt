@@ -1,6 +1,8 @@
 package com.yamibo.pocket300.api
 
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.yamibo.pocket300.html.decodeHtmlEntities
 import com.yamibo.pocket300.html.matchesAt
 import com.yamibo.pocket300.html.readEntity
@@ -126,6 +128,19 @@ class YamiboSearchApi(private val client: YamiboClient) {
         forumId?.let { require(it > 0) { "forumId must be a positive integer" } }
         includeForumIds.forEach { require(it > 0) { "includeForumIds must contain only positive integers" } }
 
+        suspend fun parse(response: YamiboPageResponse, pageNumber: Int) = withContext(Dispatchers.Default) {
+            parseSearchPage(
+                response.html,
+                ParseSearchPageContext(
+                    forumId,
+                    pageNumber,
+                    response.url,
+                    scope,
+                    keyword.takeIf { type == YamiboThreadSearchType.USER_ID },
+                ),
+            )
+        }
+
         var response = if (searchId != null) {
             requestCached(page, searchId)
         } else {
@@ -134,29 +149,11 @@ class YamiboSearchApi(private val client: YamiboClient) {
             )
         }
         if (searchId == null && page > 1) {
-            val created = parseSearchPage(
-                response.html,
-                ParseSearchPageContext(
-                    forumId,
-                    1,
-                    response.url,
-                    scope,
-                    keyword.takeIf { type == YamiboThreadSearchType.USER_ID },
-                )
-            )
+            val created = parse(response, 1)
             val createdId = created.pagination.searchId ?: return created
             response = requestCached(page, createdId)
         }
-        val result = parseSearchPage(
-            response.html,
-            ParseSearchPageContext(
-                forumId,
-                page,
-                response.url,
-                scope,
-                keyword.takeIf { type == YamiboThreadSearchType.USER_ID },
-            )
-        )
+        val result = parse(response, page)
         if (searchId != null && result.keyword != keyword) {
             throw YamiboSearchException(
                 YamiboSearchErrorCode.SEARCH_EXPIRED,

@@ -1062,6 +1062,33 @@ class YamiboPostsApiTest {
     }
 
     @Test
+    fun rejectsRatingsFetchedAcrossAccountSwitchWithoutCachingThem() = runBlocking {
+        var calls = 0
+        lateinit var client: YamiboClient
+        client = YamiboClient(
+            cookieJar = CookieJar.NO_COOKIES,
+            callFactory = stubCallFactory { request ->
+                if (++calls == 1) {
+                    client.updateCachedSession(YamiboSession("", "", 1, 1, 20, "Second"), isExplicitAuthAction = true)
+                }
+                Response.Builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("<html></html>".toResponseBody("text/html".toMediaType()))
+                    .build()
+            },
+        )
+        client.updateCachedSession(YamiboSession("", "", 1, 1, 10, "First"), isExplicitAuthAction = true)
+        val api = YamiboPostsApi(client)
+        val failure = runCatching { api.getPostRatings(1000, 9) }.exceptionOrNull()
+        assertEquals("auth_changed", (failure as? YamiboApiException)?.serverCode)
+        api.getPostRatings(1000, 9)
+        assertEquals(2, calls)
+    }
+
+    @Test
     fun cachesFindPostPageAndPostRatings() = runBlocking {
         var findPostCalls = 0
         var ratingsCalls = 0

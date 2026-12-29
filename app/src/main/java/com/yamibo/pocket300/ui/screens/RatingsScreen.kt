@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,7 +45,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RatingsScreen(threadId: Int, postId: Int, onBack: () -> Unit) {
-    var reload by remember(threadId, postId) { mutableStateOf(0) }
+    var reload by remember(threadId, postId) { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     var state: LoadState<List<YamiboPostRating>> by remember(threadId, postId) {
@@ -87,7 +88,7 @@ internal fun RatingsScreen(threadId: Int, postId: Int, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(PocketSpacing.itemGap),
                 ) {
                     if (creditSummaries.isNotEmpty()) {
-                        item(key = "rating-summary") {
+                        item(key = "rating-summary", contentType = "rating-summary") {
                             Card(
                                 shape = MaterialTheme.shapes.medium,
                                 colors = pocketCardColors(),
@@ -114,11 +115,13 @@ internal fun RatingsScreen(threadId: Int, postId: Int, onBack: () -> Unit) {
                                                 color = MaterialTheme.colorScheme.secondaryContainer,
                                             ) {
                                                 Text(
-                                                    formatRatingDelta(
-                                                        summary.creditName,
-                                                        summary.totalScore,
-                                                        summary.unit,
-                                                    ),
+                                                    remember(summary) {
+                                                        formatRatingDelta(
+                                                            summary.creditName,
+                                                            summary.totalScore,
+                                                            summary.unit,
+                                                        )
+                                                    },
                                                     style = MaterialTheme.typography.labelLarge,
                                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                                     fontWeight = FontWeight.SemiBold,
@@ -134,7 +137,11 @@ internal fun RatingsScreen(threadId: Int, postId: Int, onBack: () -> Unit) {
                             }
                         }
                     }
-                    items(ratings, key = { "${it.userId}-${it.creditName}" }) { rating ->
+                    itemsIndexed(
+                        items = ratings,
+                        key = ::ratingRowKey,
+                        contentType = { _, _ -> "rating" },
+                    ) { _, rating ->
                         Card(
                             shape = MaterialTheme.shapes.medium,
                             colors = pocketCardColors(),
@@ -148,6 +155,8 @@ internal fun RatingsScreen(threadId: Int, postId: Int, onBack: () -> Unit) {
         }
     }
 }
+
+internal fun ratingRowKey(index: Int, rating: YamiboPostRating): String = "${rating.userId}:$index"
 
 @Composable
 internal fun RatingRow(
@@ -179,7 +188,9 @@ internal fun RatingRow(
                 },
             ) {
                 Text(
-                    formatRatingDelta(rating.creditName, rating.score, rating.unit),
+                    remember(rating.creditName, rating.score, rating.unit) {
+                        formatRatingDelta(rating.creditName, rating.score, rating.unit)
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = if (positive) {
                         MaterialTheme.colorScheme.onPrimaryContainer

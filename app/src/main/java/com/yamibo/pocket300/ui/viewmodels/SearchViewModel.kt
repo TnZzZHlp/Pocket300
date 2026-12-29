@@ -26,6 +26,15 @@ internal data class SearchContent(
     val loadMoreError: String? = null,
 )
 
+internal fun mergeSearchThreadPages(
+    existing: List<YamiboSearchThread>,
+    incoming: List<YamiboSearchThread>,
+): List<YamiboSearchThread> = buildList(existing.size + incoming.size) {
+    val seen = HashSet<Int>(existing.size + incoming.size)
+    existing.filterTo(this) { seen.add(it.id) }
+    incoming.filterTo(this) { seen.add(it.id) }
+}
+
 internal enum class SearchQueryError { EMPTY, INVALID_USER_ID }
 
 internal fun validateSearchQuery(
@@ -117,8 +126,11 @@ internal class SearchViewModel(savedStateHandle: SavedStateHandle) : ViewModel()
                     LoadState.Ready(
                         SearchContent(
                             page = result.value,
-                            threads = if (replace) result.value.threads
-                            else (previous?.threads.orEmpty() + result.value.threads).distinctBy { it.id },
+                            threads = if (replace) {
+                                result.value.threads
+                            } else {
+                                mergeSearchThreadPages(previous?.threads.orEmpty(), result.value.threads)
+                            },
                         ),
                     )
                 }

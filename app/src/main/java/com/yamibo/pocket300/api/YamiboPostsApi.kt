@@ -584,9 +584,20 @@ class YamiboPostsApi(private val client: YamiboClient) {
     ): List<YamiboPostRating> {
         require(threadId > 0) { "threadId must be a positive integer" }
         require(postId > 0) { "postId must be a positive integer" }
+        val operationAuthVersion = client.authVersion
         return postRatingsCache.getOrFetch(
             lockKey = threadId to postId,
-            keyProvider = { PostRatingsCacheKey(client.authVersion, threadId, postId) },
+            keyProvider = {
+                val version = client.authVersion
+                if (!client.isAuthVersionValid(operationAuthVersion, allowColdStartContinuation = true)) {
+                    throw YamiboApiException(
+                        YamiboApiErrorCode.SERVER_ERROR,
+                        "登录状态已变化，请重试",
+                        serverCode = "auth_changed",
+                    )
+                }
+                PostRatingsCacheKey(version, threadId, postId)
+            },
             forceRefresh = forceRefresh,
         ) {
             val response = client.requestPage(
@@ -598,7 +609,9 @@ class YamiboPostsApi(private val client: YamiboClient) {
                     "tid" to threadId.toString(),
                 ),
             )
-            parsePostRatings(response.html)
+            withContext(Dispatchers.Default) {
+                parsePostRatings(response.html)
+            }
         }
     }
 

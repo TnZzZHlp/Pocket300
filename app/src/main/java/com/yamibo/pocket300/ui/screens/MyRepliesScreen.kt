@@ -56,16 +56,31 @@ import com.yamibo.pocket300.ui.components.ThreadCardSurface
 import com.yamibo.pocket300.ui.components.ThreadCardTitle
 import com.yamibo.pocket300.ui.components.ThreadDownloadedIndicator
 import com.yamibo.pocket300.ui.components.ThreadListLoadingSkeleton
-import com.yamibo.pocket300.ui.lastReadFloor
 import com.yamibo.pocket300.ui.load
-import com.yamibo.pocket300.ui.shouldShowDownloadedIndicator
 import com.yamibo.pocket300.ui.theme.ThreadFeedTitleStyle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Immutable
+internal data class MyReplyItem(val reply: YamiboUserReply) {
+    val dedupKey = userReplyDedupKey(reply)
+}
+
+internal fun mergeMyReplyPages(
+    existing: List<MyReplyItem>,
+    incoming: List<YamiboUserReply>,
+): List<MyReplyItem> = buildList(existing.size + incoming.size) {
+    val seen = existing.mapTo(HashSet(existing.size + incoming.size)) { it.dedupKey }
+    addAll(existing)
+    for (reply in incoming) {
+        val item = MyReplyItem(reply)
+        if (seen.add(item.dedupKey)) add(item)
+    }
+}
+
+@Immutable
 private data class MyRepliesContent(
-    val replies: List<YamiboUserReply>,
+    val replies: List<MyReplyItem>,
     val page: Int,
     val hasNextPage: Boolean,
     val isLoadingMore: Boolean = false,
@@ -112,7 +127,7 @@ internal fun MyRepliesScreen(
             is LoadState.Ready -> {
                 state = LoadState.Ready(
                     MyRepliesContent(
-                        replies = result.value.replies.distinctBy(::userReplyDedupKey),
+                        replies = mergeMyReplyPages(emptyList(), result.value.replies),
                         page = result.value.pagination.page,
                         hasNextPage = result.value.pagination.hasNextPage,
                     ),
@@ -148,11 +163,9 @@ internal fun MyRepliesScreen(
                     if (generation != requestGeneration) return@launch
                     val latest = (state as? LoadState.Ready)?.value ?: return@launch
                     val pageResult = fetched.value
-                    val existingKeys = latest.replies.mapTo(mutableSetOf(), ::userReplyDedupKey)
-                    val appended = pageResult.replies.filter { existingKeys.add(userReplyDedupKey(it)) }
                     state = LoadState.Ready(
                         MyRepliesContent(
-                            replies = latest.replies + appended,
+                            replies = mergeMyReplyPages(latest.replies, pageResult.replies),
                             page = pageResult.pagination.page,
                             hasNextPage = pageResult.pagination.hasNextPage,
                             isLoadingMore = false,
@@ -214,21 +227,22 @@ internal fun MyRepliesScreen(
                 ) {
                     items(
                         items = content.replies,
-                        key = ::userReplyDedupKey,
-                    ) { reply ->
-                        val replyKey = userReplyDedupKey(reply)
+                        key = { it.dedupKey },
+                        contentType = { "my-reply" },
+                    ) { item ->
+                        val replyKey = item.dedupKey
                         MyReplyCard(
-                            reply = reply,
+                            reply = item.reply,
                             participateInSharedTransition = replyKey in sharedTransitionKeys,
                             sharedTransitionScope = sharedTransitionScope,
                             animatedVisibilityScope = animatedVisibilityScope,
                             onClick = {
-                                activeTransitionReplyKey = replyKey
-                                onReply(reply)
+                                if (replyKey !in sharedTransitionKeys) activeTransitionReplyKey = replyKey
+                                onReply(item.reply)
                             },
                         )
                     }
-                    item(key = "footer") {
+                    item(key = "footer", contentType = "footer") {
                         ListFooter(
                             hasNextPage = content.hasNextPage,
                             isLoadingMore = content.isLoadingMore,
@@ -243,17 +257,16 @@ internal fun MyRepliesScreen(
 }
 
 internal fun sharedTransitionReplyAnchorKeys(
-    replies: List<YamiboUserReply>,
+    replies: List<MyReplyItem>,
     activeReplyKey: String?,
 ): Set<String> {
-    val anchorByThreadId = LinkedHashMap<Int, String>(replies.size)
-    for (reply in replies) {
-        val key = userReplyDedupKey(reply)
-        anchorByThreadId.putIfAbsent(reply.threadId, key)
-    }
-    if (activeReplyKey != null) {
-        replies.firstOrNull { userReplyDedupKey(it) == activeReplyKey }?.let { activeReply ->
-            anchorByThreadId[activeReply.threadId] = activeReplyKey
+    val anchorByThreadId = HashMap<Int, String>(replies.size)
+    for (item in replies) {
+        val threadId = item.reply.threadId
+        if (item.dedupKey == activeReplyKey) {
+            anchorByThreadId[threadId] = item.dedupKey
+        } else {
+            anchorByThreadId.putIfAbsent(threadId, item.dedupKey)
         }
     }
     return anchorByThreadId.values.toHashSet()

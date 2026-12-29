@@ -152,10 +152,10 @@ internal fun ThreadCardContent(
     supporting: String? = null,
     readingFloor: Int? = rememberThreadLastReadFloor(threadId),
     resolveMissingAuthor: Boolean = false,
+    resolvedAuthor: YamiboPostAuthor? = rememberThreadAuthor(threadId, author, resolveMissingAuthor),
     headerTrailing: (@Composable () -> Unit)? = null,
     footerTrailing: (@Composable () -> Unit)? = null,
 ) {
-    val resolvedAuthor = rememberThreadAuthor(threadId, author, resolveMissingAuthor)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),

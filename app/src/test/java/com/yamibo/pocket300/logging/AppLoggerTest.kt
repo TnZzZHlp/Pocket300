@@ -90,6 +90,20 @@ class AppLoggerTest {
     }
 
     @Test
+    fun evictionAndClearDoNotMutatePublishedSnapshotsOrResurrectEntries() {
+        val sink = InMemoryLogSink(capacity = 2)
+        sink.write(LogLevel.INFO, "Api", "one", null)
+        sink.write(LogLevel.INFO, "Api", "two", null)
+        val before = sink.entries.value
+        sink.write(LogLevel.INFO, "Api", "three", null)
+        sink.clear()
+        sink.write(LogLevel.INFO, "Api", "four", null)
+
+        assertEquals(listOf("one", "two"), before.map { it.message })
+        assertEquals(listOf("four"), sink.entries.value.map { it.message })
+    }
+
+    @Test
     fun inMemorySinkIsSafeForConcurrentWriters() {
         val sink = InMemoryLogSink(capacity = 50) { 123L }
         val writers = List(4) { writer ->

@@ -3,6 +3,7 @@ package com.yamibo.pocket300.ui.screens
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +65,7 @@ import com.yamibo.pocket300.api.YamiboUserProfile
 import com.yamibo.pocket300.api.YamiboUserThread
 import com.yamibo.pocket300.api.YamiboUserThreadsPage
 import com.yamibo.pocket300.api.yamiboAvatarUrl
+import com.yamibo.pocket300.data.normalizedThreadAuthor
 import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.ScreenScaffold
@@ -86,14 +88,22 @@ import com.yamibo.pocket300.ui.userProfileWebUrl
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+private val ProfileSheetHintShape = RoundedCornerShape(12.dp)
+private val ProfileHighlightShape = RoundedCornerShape(14.dp)
+private val ProfileCardShape = RoundedCornerShape(18.dp)
+private val ProfileHeroShape = RoundedCornerShape(24.dp)
+
 internal class UserProfileCacheStore(
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val ttlMillis: Long = DEFAULT_TTL_MILLIS,
     private val maxEntries: Int = MAX_ENTRIES,
 ) {
-    private data class Entry(val profile: YamiboUserProfile, val savedAtMillis: Long)
+    private data class ProfileEntry(val profile: YamiboUserProfile, val savedAtMillis: Long)
 
-    private val entries = LinkedHashMap<Int, Entry>(16, 0.75f, true)
+    private val entries = object : LinkedHashMap<Int, ProfileEntry>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, ProfileEntry>): Boolean =
+            size > maxEntries
+    }
     private var activeScopeKey: Int = 0
 
     @Synchronized
@@ -119,11 +129,7 @@ internal class UserProfileCacheStore(
     @Synchronized
     fun put(uid: Int, profile: YamiboUserProfile, expectedScopeKey: Int = activeScopeKey) {
         if (activeScopeKey != expectedScopeKey) return
-        entries[uid] = Entry(profile, clockMillis())
-        while (entries.size > maxEntries) {
-            val eldestKey = entries.entries.firstOrNull()?.key ?: break
-            entries.remove(eldestKey)
-        }
+        entries[uid] = ProfileEntry(profile, clockMillis())
     }
 
     @Synchronized
@@ -150,9 +156,12 @@ internal class UserThreadsCacheStore(
     private val ttlMillis: Long = UserProfileCacheStore.DEFAULT_TTL_MILLIS,
     private val maxEntries: Int = UserProfileCacheStore.MAX_ENTRIES,
 ) {
-    private data class Entry(val page: YamiboUserThreadsPage, val savedAtMillis: Long)
+    private data class ThreadsEntry(val page: YamiboUserThreadsPage, val savedAtMillis: Long)
 
-    private val entries = LinkedHashMap<Int, Entry>(16, 0.75f, true)
+    private val entries = object : LinkedHashMap<Int, ThreadsEntry>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, ThreadsEntry>): Boolean =
+            size > maxEntries
+    }
     private var activeScopeKey: Int = 0
 
     @Synchronized
@@ -178,11 +187,7 @@ internal class UserThreadsCacheStore(
     @Synchronized
     fun put(uid: Int, page: YamiboUserThreadsPage, expectedScopeKey: Int = activeScopeKey) {
         if (activeScopeKey != expectedScopeKey) return
-        entries[uid] = Entry(page, clockMillis())
-        while (entries.size > maxEntries) {
-            val eldestKey = entries.entries.firstOrNull()?.key ?: break
-            entries.remove(eldestKey)
-        }
+        entries[uid] = ThreadsEntry(page, clockMillis())
     }
 
     @Synchronized
@@ -302,7 +307,7 @@ internal fun UserProfileBottomSheet(
             when {
                 offlineOnly -> {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = ProfileSheetHintShape,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         Text(
@@ -326,7 +331,7 @@ internal fun UserProfileBottomSheet(
                 state is LoadState.Failed -> {
                     val failure = state as LoadState.Failed
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = ProfileSheetHintShape,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         Row(
@@ -349,7 +354,13 @@ internal fun UserProfileBottomSheet(
 
                 state is LoadState.Ready -> {
                     if (partitioned.highlights.isNotEmpty()) {
-                        UserProfileHighlightsRow(partitioned.highlights)
+                        UserProfileHighlightsRow(
+                            highlights = partitioned.highlights,
+                            highlightModifier = Modifier.background(
+                                MaterialTheme.colorScheme.surfaceContainerLow,
+                                ProfileHighlightShape,
+                            ),
+                        )
                     }
                     val previewDetails = remember(partitioned.details) { partitioned.details.take(4) }
                     if (previewDetails.isNotEmpty()) {
@@ -421,14 +432,6 @@ internal fun UserProfileScreen(
 ) {
     val context = LocalContext.current
     val isAuthenticated by api.auth.isAuthenticated.collectAsState()
-    var currentSessionUid by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(isAuthenticated) {
-        currentSessionUid = if (isAuthenticated) {
-            runCatching { api.auth.getCurrentSession()?.uid }.getOrNull()
-        } else {
-            null
-        }
-    }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     var reload by remember(uid, isAuthenticated) { mutableIntStateOf(0) }
@@ -536,7 +539,7 @@ internal fun UserProfileScreen(
     val displayName = loaded?.displayName?.takeIf(String::isNotBlank)
         ?: initialName.takeIf(String::isNotBlank)
         ?: stringResource(R.string.user_profile_uid, uid)
-    val displayAuthor = remember(uid, displayName, initialAvatarUrl, loaded) {
+    val displayAuthor = remember(uid, displayName, initialAvatarUrl, loaded?.avatarUrl) {
         YamiboPostAuthor(
             avatarUrl = loaded?.avatarUrl?.takeIf(String::isNotBlank)
                 ?: initialAvatarUrl.takeIf(String::isNotBlank)
@@ -545,6 +548,7 @@ internal fun UserProfileScreen(
             name = displayName,
         )
     }
+    val threadAuthor = remember(displayAuthor) { normalizedThreadAuthor(displayAuthor) }
     val profileWebUrl = loaded?.profileUrl?.takeIf(String::isNotBlank) ?: userProfileWebUrl(uid)
     val readyThreadsPage = (threadsState as? LoadState.Ready)?.value
 
@@ -570,13 +574,8 @@ internal fun UserProfileScreen(
         isRefreshing = !offlineOnly && isRefreshing,
         onTopBarDoubleClick = { coroutineScope.launch { listState.animateScrollToItem(0) } },
         actions = {
-            if (isAuthenticated && !offlineOnly && onSendMessage != null && currentSessionUid != uid) {
-                IconButton(onClick = { onSendMessage(displayAuthor) }) {
-                    Icon(
-                        imageVector = Icons.Rounded.Email,
-                        contentDescription = stringResource(R.string.user_profile_send_pm),
-                    )
-                }
+            if (isAuthenticated && !offlineOnly && onSendMessage != null) {
+                ProfileSendPmAction(uid) { onSendMessage(displayAuthor) }
             }
             ThreadExternalLinkMenuButton(url = profileWebUrl)
         },
@@ -590,13 +589,13 @@ internal fun UserProfileScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item(key = "profile-hero") {
+            item(key = "profile-hero", contentType = "profile-hero") {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
                         .widthIn(max = 720.dp),
-                    shape = RoundedCornerShape(24.dp),
+                    shape = ProfileHeroShape,
                     colors = pocketCardColors(),
                     border = pocketCardBorder(),
                 ) {
@@ -631,13 +630,13 @@ internal fun UserProfileScreen(
             }
 
             if (offlineOnly) {
-                item(key = "profile-offline") {
+                item(key = "profile-offline", contentType = "profile-offline") {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
                             .widthIn(max = 720.dp),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = ProfileHighlightShape,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         Text(
@@ -650,7 +649,7 @@ internal fun UserProfileScreen(
                 }
             } else {
                 when (val current = state) {
-                    LoadState.Loading -> item(key = "profile-loading") {
+                    LoadState.Loading -> item(key = "profile-loading", contentType = "profile-loading") {
                         Box(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
                             contentAlignment = Alignment.Center,
@@ -659,7 +658,7 @@ internal fun UserProfileScreen(
                         }
                     }
 
-                    is LoadState.Failed -> item(key = "profile-error") {
+                    is LoadState.Failed -> item(key = "profile-error", contentType = "profile-error") {
                         EmptyState(
                             title = stringResource(R.string.user_profile_unavailable),
                             message = current.message,
@@ -672,7 +671,7 @@ internal fun UserProfileScreen(
 
                     is LoadState.Ready -> {
                         if (partitioned.details.isNotEmpty()) {
-                            item(key = "profile-details") {
+                            item(key = "profile-details", contentType = "profile-details") {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -685,7 +684,7 @@ internal fun UserProfileScreen(
                                 }
                             }
                         } else if (partitioned.highlights.isEmpty()) {
-                            item(key = "profile-empty") {
+                            item(key = "profile-empty", contentType = "profile-empty") {
                                 EmptyState(
                                     title = stringResource(R.string.user_profile_empty),
                                     message = "",
@@ -695,7 +694,7 @@ internal fun UserProfileScreen(
                     }
                 }
 
-                item(key = "user-threads-heading") {
+                item(key = "user-threads-heading", contentType = "user-threads-heading") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -707,7 +706,7 @@ internal fun UserProfileScreen(
                 }
 
                 when (val currentThreads = threadsState) {
-                    LoadState.Loading -> item(key = "user-threads-loading") {
+                    LoadState.Loading -> item(key = "user-threads-loading", contentType = "user-threads-loading") {
                         Box(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
                             contentAlignment = Alignment.Center,
@@ -716,13 +715,13 @@ internal fun UserProfileScreen(
                         }
                     }
 
-                    is LoadState.Failed -> item(key = "user-threads-error") {
+                    is LoadState.Failed -> item(key = "user-threads-error", contentType = "user-threads-error") {
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp)
                                 .widthIn(max = 720.dp),
-                            shape = RoundedCornerShape(18.dp),
+                            shape = ProfileCardShape,
                             colors = pocketCardColors(),
                             border = pocketCardBorder(),
                         ) {
@@ -756,7 +755,7 @@ internal fun UserProfileScreen(
                     is LoadState.Ready -> {
                         val threads = currentThreads.value.threads
                         if (threads.isEmpty()) {
-                            item(key = "user-threads-empty") {
+                            item(key = "user-threads-empty", contentType = "user-threads-empty") {
                                 Text(
                                     text = stringResource(R.string.user_profile_threads_empty),
                                     style = MaterialTheme.typography.bodyMedium,
@@ -765,16 +764,16 @@ internal fun UserProfileScreen(
                                 )
                             }
                         } else {
-                            items(threads, key = { "user-thread-${it.id}" }) { thread ->
+                            items(threads, key = { it.id }, contentType = { "thread" }) { thread ->
                                 UserThreadCard(
                                     thread = thread,
-                                    author = displayAuthor,
+                                    author = threadAuthor,
                                     sharedTransitionScope = sharedTransitionScope,
                                     animatedVisibilityScope = animatedVisibilityScope,
                                     onClick = { onThread(thread) },
                                 )
                             }
-                            item(key = "user-threads-footer") {
+                            item(key = "user-threads-footer", contentType = "user-threads-footer") {
                                 ListFooter(
                                     hasNextPage = currentThreads.value.pagination.hasNextPage,
                                     isLoadingMore = isLoadingMoreThreads,
@@ -787,8 +786,23 @@ internal fun UserProfileScreen(
                 }
             }
 
-            item(key = "profile-bottom-spacer") { Spacer(Modifier.height(16.dp)) }
+            item(key = "profile-bottom-spacer", contentType = "profile-bottom-spacer") { Spacer(Modifier.height(16.dp)) }
         }
+    }
+}
+
+@Composable
+private fun ProfileSendPmAction(uid: Int, onClick: () -> Unit) {
+    val authScopeKey by api.auth.authScopeKey.collectAsState()
+    val currentSessionUid = remember(authScopeKey) {
+        authScopeKey.takeIf { it.startsWith("uid_") }?.removePrefix("uid_")?.toIntOrNull()
+    }
+    if (currentSessionUid == uid) return
+    IconButton(onClick = onClick) {
+        Icon(
+            imageVector = Icons.Rounded.Email,
+            contentDescription = stringResource(R.string.user_profile_send_pm),
+        )
     }
 }
 
@@ -880,11 +894,7 @@ internal fun UserThreadsScreen(
 
     val readyPage = (state as? LoadState.Ready)?.value
     val author = remember(uid, authorName, authorAvatarUrl) {
-        YamiboPostAuthor(
-            avatarUrl = authorAvatarUrl.takeIf(String::isNotBlank) ?: yamiboAvatarUrl(uid),
-            id = uid,
-            name = authorName,
-        )
+        normalizedThreadAuthor(YamiboPostAuthor(avatarUrl = authorAvatarUrl, id = uid, name = authorName))
     }
 
     if (readyPage != null) {
@@ -935,7 +945,7 @@ internal fun UserThreadsScreen(
                     modifier = Modifier.fillMaxSize().padding(padding),
                     contentPadding = PaddingValues(bottom = 16.dp),
                 ) {
-                    items(current.value.threads, key = { "my-thread-${it.id}" }) { thread ->
+                    items(current.value.threads, key = { it.id }, contentType = { "thread" }) { thread ->
                         UserThreadCard(
                             thread = thread,
                             author = author,
@@ -944,7 +954,7 @@ internal fun UserThreadsScreen(
                             onClick = { onThread(thread) },
                         )
                     }
-                    item(key = "my-threads-footer") {
+                    item(key = "my-threads-footer", contentType = "my-threads-footer") {
                         ListFooter(
                             hasNextPage = current.value.pagination.hasNextPage,
                             isLoadingMore = isLoadingMore,
@@ -969,7 +979,7 @@ private fun UserThreadCard(
 ) {
     ThreadCardSurface(
         onClick = onClick,
-        browserUrl = threadWebUrl(thread.id, webUrl = thread.webUrl),
+        browserUrlProvider = { threadWebUrl(thread.id, webUrl = thread.webUrl) },
         modifier = with(sharedTransitionScope) {
             Modifier.sharedBounds(
                 rememberSharedContentState("thread-${thread.id}"),
@@ -981,7 +991,7 @@ private fun UserThreadCard(
             threadId = thread.id,
             subject = thread.subject,
             category = thread.forumName,
-            author = author,
+            resolvedAuthor = author,
             dateText = thread.createdAtText,
             replyCount = thread.replyCount,
             viewCount = thread.viewCount,
@@ -1048,37 +1058,34 @@ private fun UserProfileHeaderRow(
 }
 
 @Composable
-private fun UserProfileHighlightsRow(highlights: List<YamiboProfileField>) {
+private fun UserProfileHighlightsRow(
+    highlights: List<YamiboProfileField>,
+    highlightModifier: Modifier = Modifier,
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         highlights.forEach { field ->
-            Surface(
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            Column(
+                modifier = highlightModifier.weight(1f).padding(horizontal = 8.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = field.value,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = field.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    text = field.value,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = field.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -1088,7 +1095,7 @@ private fun UserProfileHighlightsRow(highlights: List<YamiboProfileField>) {
 private fun UserProfileFieldsCard(fields: List<YamiboProfileField>) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = ProfileCardShape,
         colors = pocketCardColors(),
         border = pocketCardBorder(),
     ) {

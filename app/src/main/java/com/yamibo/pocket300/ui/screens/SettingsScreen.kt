@@ -78,16 +78,13 @@ internal fun SettingsScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    val preferencesStore = remember(context) { ReaderPreferencesStore(context) }
-    val preferencesRevision by ReaderPreferencesStore.revision.collectAsState()
-    var preferences by remember(preferencesRevision) { mutableStateOf(preferencesStore.load()) }
     val storageManager = remember(context) { StorageCacheManager.fromContext(context) }
     val storageScope = rememberCoroutineScope()
-    var storageMeasureJob by remember { mutableStateOf<Job?>(null) }
     var totalStorageBytes by remember { mutableStateOf<Long?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, storageManager) {
+        var storageMeasureJob: Job? = null
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 storageMeasureJob?.cancel()
@@ -168,51 +165,7 @@ internal fun SettingsScreen(
                         }
                     }
                 }
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                    colors = pocketCardColors(),
-                    border = pocketCardBorder(),
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.reader_settings),
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        ReaderTheme(preferences.tone) {
-                            val previewFontFamily = rememberReaderFontFamily(preferences.font, preferences.fontWeight)
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.background,
-                                contentColor = MaterialTheme.colorScheme.onBackground,
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant,
-                                ),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.settings_reader_preview_text),
-                                    modifier = Modifier.padding(14.dp),
-                                    fontSize = preferences.fontSizeSp.sp,
-                                    lineHeight = (preferences.fontSizeSp * preferences.lineHeightMultiplier).sp,
-                                    fontFamily = previewFontFamily,
-                                    fontWeight = preferences.fontWeight.composeWeight,
-                                )
-                            }
-                        }
-                        ReaderSettingsControls(
-                            preferences = preferences,
-                            onChange = { updated ->
-                                preferences = updated
-                                preferencesStore.save(updated)
-                            },
-                        )
-                    }
-                }
+                ReaderSettingsCard()
                 BangumiAccountCard((context.applicationContext as Pocket300Application).bangumiSession)
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -256,7 +209,7 @@ internal fun SettingsScreen(
                                     text = totalStorageBytes?.let { bytes ->
                                         stringResource(
                                             R.string.settings_storage_usage_summary,
-                                            formatStorageBytes(bytes),
+                                            remember(bytes) { formatStorageBytes(bytes) },
                                         )
                                     } ?: stringResource(R.string.settings_storage_description),
                                     style = MaterialTheme.typography.bodySmall,
@@ -360,6 +313,59 @@ internal fun SettingsScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ReaderSettingsCard() {
+    val context = LocalContext.current
+    val preferencesStore = remember(context) { ReaderPreferencesStore(context) }
+    val revision by ReaderPreferencesStore.revision.collectAsState()
+    val preferences = remember(preferencesStore, revision) { preferencesStore.load() }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = pocketCardColors(),
+        border = pocketCardBorder(),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.reader_settings),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            ReaderTheme(preferences.tone) {
+                val previewFontFamily = rememberReaderFontFamily(preferences.font, preferences.fontWeight)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.background,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_reader_preview_text),
+                        modifier = Modifier.padding(14.dp),
+                        fontSize = preferences.fontSizeSp.sp,
+                        lineHeight = (preferences.fontSizeSp * preferences.lineHeightMultiplier).sp,
+                        fontFamily = previewFontFamily,
+                        fontWeight = preferences.fontWeight.composeWeight,
+                    )
+                }
+            }
+            ReaderSettingsControls(
+                preferences = preferences,
+                onChange = { updated ->
+                    if (updated != preferencesStore.load()) preferencesStore.save(updated)
+                },
+            )
         }
     }
 }

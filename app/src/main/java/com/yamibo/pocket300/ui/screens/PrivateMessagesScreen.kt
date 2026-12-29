@@ -2,7 +2,6 @@ package com.yamibo.pocket300.ui.screens
 
 import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -271,8 +270,11 @@ internal fun PrivateMessagesScreen(
         } else {
             state
         }
-        val contentIdentityKey = if (contentMatchesScope) readyContent.ownerScope else authScopeKey
-        key(contentIdentityKey) {
+        val accountEpoch = rememberInboxAccountEpoch(
+            authScopeKey = authScopeKey,
+            visibleOwner = if (contentMatchesScope) readyContent.ownerScope else null,
+        )
+        key(accountEpoch) {
             LoadContent(
                 state = visibleState,
                 padding = padding,
@@ -305,13 +307,17 @@ internal fun PrivateMessagesScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(content.conversations, key = { it.peerUid }) { conversation ->
+                        items(
+                            items = content.conversations,
+                            key = { it.peerUid },
+                            contentType = { "conversation" },
+                        ) { conversation ->
                             PmConversationCard(
                                 conversation = conversation,
                                 onClick = { onConversation(conversation) },
                             )
                         }
-                        item(key = "footer") {
+                        item(key = "footer", contentType = "footer") {
                             ListFooter(
                                 hasNextPage = content.hasNextPage,
                                 isLoadingMore = content.isLoadingMore,
@@ -333,9 +339,8 @@ private fun PmConversationCard(
     onClick: () -> Unit,
 ) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         colors = pocketCardColors(),
         border = pocketCardBorder(),
@@ -347,14 +352,14 @@ private fun PmConversationCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PostAuthorAvatar(
-                author = YamiboPostAuthor(
+            val author = remember(conversation.peerUid, conversation.peerName, conversation.peerAvatarUrl) {
+                YamiboPostAuthor(
                     avatarUrl = conversation.peerAvatarUrl,
                     id = conversation.peerUid,
                     name = conversation.peerName,
-                ),
-                size = 42.dp,
-            )
+                )
+            }
+            PostAuthorAvatar(author = author, size = 42.dp)
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -426,9 +431,6 @@ internal fun PrivateMessageChatScreen(
     var reload by remember { mutableIntStateOf(0) }
     var state by remember { mutableStateOf<LoadState<PmChatContent>>(LoadState.Loading) }
     var isRefreshing by remember { mutableStateOf(false) }
-    var draft by rememberSaveable(peerUid) { mutableStateOf("") }
-    var draftOwnerScope by rememberSaveable(peerUid) { mutableStateOf("") }
-    var draftOwnerPeerUid by rememberSaveable(peerUid) { mutableIntStateOf(0) }
     var sending by remember { mutableStateOf(false) }
     var sessionRetry by remember { mutableIntStateOf(0) }
     var sessionConfirming by remember { mutableStateOf(false) }
@@ -442,16 +444,8 @@ internal fun PrivateMessageChatScreen(
 
     val displayTitle = peerName.ifBlank { stringResource(R.string.user_profile_uid, peerUid) }
     val currentSenderUid = authScopeKey.removePrefix("uid_").takeIf { authScopeKey.startsWith("uid_") }?.toIntOrNull()
-        ?: api.auth.peekCurrentSession()?.uid
+        ?: api.auth.currentCachedUid
     val isAuthPending = authScopeKey.startsWith("auth_") && currentSenderUid == null
-    val confirmedScope = currentSenderUid?.let { "uid_$it" }
-    val draftMatchesCurrentOwner = draft.isEmpty() || (
-        draftOwnerPeerUid == peerUid &&
-            confirmedScope != null &&
-            draftOwnerScope == confirmedScope
-        )
-    val canEditDraft = !sending && currentSenderUid != null && currentSenderUid != peerUid
-    val canSendDraft = draft.isNotBlank() && canEditDraft && draftMatchesCurrentOwner
 
     LaunchedEffect(authScopeKey, currentSenderUid, sessionRetry) {
         if (!isAuthPending) {
@@ -475,12 +469,7 @@ internal fun PrivateMessageChatScreen(
         }
     }
 
-    LaunchedEffect(authScopeKey, peerUid, currentSenderUid) {
-        if (draft.isNotEmpty() && !isAuthPending && !draftMatchesCurrentOwner) {
-            draft = ""
-            draftOwnerScope = ""
-            draftOwnerPeerUid = 0
-        }
+    LaunchedEffect(authScopeKey) {
         if (authScopeKey == lastAuthScopeKey) return@LaunchedEffect
         val currentOwnerScope = (state as? LoadState.Ready)?.value?.ownerScope
         val isVerifiedColdStartResolution =
@@ -494,11 +483,6 @@ internal fun PrivateMessageChatScreen(
             sendJob?.cancel()
             sendJob = null
             sending = false
-            if (!draftMatchesCurrentOwner) {
-                draft = ""
-                draftOwnerScope = ""
-                draftOwnerPeerUid = 0
-            }
             requestGeneration++
             isRefreshing = false
             state = LoadState.Loading
@@ -628,10 +612,9 @@ internal fun PrivateMessageChatScreen(
         }
     }
 
-    fun sendCurrentDraft() {
-        val text = draft.trim()
+    fun sendDraft(text: String, onSent: () -> Unit) {
         val senderUid = currentSenderUid ?: return
-        if (!canSendDraft || text.isEmpty()) return
+        if (sending || senderUid == peerUid || text.isEmpty()) return
         val submitScope = api.auth.authScopeKey.value
         sending = true
         sendJob = scope.launch {
@@ -646,9 +629,7 @@ internal fun PrivateMessageChatScreen(
                 )
                 val latestScope = api.auth.authScopeKey.value
                 if (latestScope == submitScope || latestScope == "uid_$senderUid") {
-                    draft = ""
-                    draftOwnerScope = ""
-                    draftOwnerPeerUid = 0
+                    onSent()
                     reload++
                 }
                 null
@@ -697,8 +678,11 @@ internal fun PrivateMessageChatScreen(
                     } else {
                         state
                     }
-                    val contentIdentityKey = if (contentMatchesScope) readyContent.ownerScope else authScopeKey
-                    key(contentIdentityKey) {
+                    val accountEpoch = rememberInboxAccountEpoch(
+                        authScopeKey = authScopeKey,
+                        visibleOwner = if (contentMatchesScope) readyContent.ownerScope else null,
+                    )
+                    key(accountEpoch) {
                         LoadContent(
                             state = visibleState,
                             padding = PaddingValues(0.dp),
@@ -727,7 +711,7 @@ internal fun PrivateMessageChatScreen(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     if (content.hasOlderMessages) {
-                                        item(key = "load-older") {
+                                        item(key = "load-older", contentType = "load-older") {
                                             Column(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -765,7 +749,11 @@ internal fun PrivateMessageChatScreen(
                                             }
                                         }
                                     }
-                                    items(content.messages, key = { it.pmid }) { msg ->
+                                    items(
+                                        items = content.messages,
+                                        key = { it.pmid },
+                                        contentType = { "message" },
+                                    ) { msg ->
                                         PmMessageBubble(message = msg)
                                     }
                                 }
@@ -803,54 +791,14 @@ internal fun PrivateMessageChatScreen(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = if (draftMatchesCurrentOwner) draft else "",
-                            onValueChange = {
-                                val owner = confirmedScope ?: return@OutlinedTextField
-                                draft = it
-                                draftOwnerScope = owner
-                                draftOwnerPeerUid = peerUid
-                            },
-                            modifier = Modifier.weight(1f),
-                            placeholder = { Text(stringResource(R.string.pm_chat_input_hint)) },
-                            enabled = canEditDraft,
-                            maxLines = 4,
-                        )
-                        IconButton(
-                            onClick = ::sendCurrentDraft,
-                            enabled = canSendDraft,
-                        ) {
-                            if (sending) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = stringResource(R.string.pm_chat_send),
-                                    tint = if (canSendDraft) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
+                PmChatComposerBar(
+                    peerUid = peerUid,
+                    authScopeKey = authScopeKey,
+                    currentSenderUid = currentSenderUid,
+                    isAuthPending = isAuthPending,
+                    sending = sending,
+                    onSend = ::sendDraft,
+                )
             }
 
             SnackbarHost(
@@ -859,6 +807,91 @@ internal fun PrivateMessageChatScreen(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 72.dp, start = 16.dp, end = 16.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun PmChatComposerBar(
+    peerUid: Int,
+    authScopeKey: String,
+    currentSenderUid: Int?,
+    isAuthPending: Boolean,
+    sending: Boolean,
+    onSend: (String, () -> Unit) -> Unit,
+) {
+    var draft by rememberSaveable(peerUid) { mutableStateOf("") }
+    var draftOwnerScope by rememberSaveable(peerUid) { mutableStateOf("") }
+    var draftOwnerPeerUid by rememberSaveable(peerUid) { mutableIntStateOf(0) }
+    var lastAuthScopeKey by remember { mutableStateOf(authScopeKey) }
+    val confirmedScope = currentSenderUid?.let { "uid_$it" }
+    val draftMatchesCurrentOwner = draft.isEmpty() || (
+        draftOwnerPeerUid == peerUid &&
+            confirmedScope != null &&
+            draftOwnerScope == confirmedScope
+        )
+    val canEditDraft = !sending && currentSenderUid != null && currentSenderUid != peerUid
+    val canSendDraft = draft.isNotBlank() && canEditDraft && draftMatchesCurrentOwner
+
+    fun clearDraft() {
+        draft = ""
+        draftOwnerScope = ""
+        draftOwnerPeerUid = 0
+    }
+
+    LaunchedEffect(authScopeKey, peerUid, currentSenderUid) {
+        if (!draftMatchesCurrentOwner && (!isAuthPending || authScopeKey != lastAuthScopeKey)) {
+            clearDraft()
+        }
+        lastAuthScopeKey = authScopeKey
+    }
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = if (draftMatchesCurrentOwner) draft else "",
+                onValueChange = {
+                    val owner = confirmedScope ?: return@OutlinedTextField
+                    draft = it
+                    draftOwnerScope = owner
+                    draftOwnerPeerUid = peerUid
+                },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text(stringResource(R.string.pm_chat_input_hint)) },
+                enabled = canEditDraft,
+                maxLines = 4,
+            )
+            IconButton(
+                onClick = { if (canSendDraft) onSend(draft.trim(), ::clearDraft) },
+                enabled = canSendDraft,
+            ) {
+                if (sending) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = stringResource(R.string.pm_chat_send),
+                        tint = if (canSendDraft) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        },
+                    )
+                }
+            }
         }
     }
 }

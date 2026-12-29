@@ -33,6 +33,17 @@ class ForumIndexScreenTest {
     )
 
     @Test
+    fun groupsForumCountsInThousandsWithoutLosingZeroes() {
+        assertEquals("0", formatCount(0))
+        assertEquals("999", formatCount(999))
+        assertEquals("1,000", formatCount(1_000))
+        assertEquals("10,001", formatCount(10_001))
+        assertEquals("100,000", formatCount(100_000))
+        assertEquals("1,234,567", formatCount(1_234_567))
+        assertEquals("2,147,483,647", formatCount(Int.MAX_VALUE))
+    }
+
+    @Test
     fun mapsKnownForumIdsToDedicatedIcons() {
         assertEquals(Icons.Rounded.AdminPanelSettings, forumIconFor(forum(16, "管理版")))
         assertEquals(Icons.AutoMirrored.Rounded.MenuBook, forumIconFor(forum(370, "使用指南")))

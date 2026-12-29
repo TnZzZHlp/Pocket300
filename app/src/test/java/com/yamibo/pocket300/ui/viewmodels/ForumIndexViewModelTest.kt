@@ -26,6 +26,7 @@ import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -113,7 +114,7 @@ class ForumIndexViewModelTest {
             gate.complete(responseOf(fresh))
             viewModel.awaitPendingWork()
 
-            assertEquals(fresh, viewModel.index)
+            assertSame(fresh, viewModel.index)
             assertTrue(viewModel.statsLoaded)
             assertNull(viewModel.loadError)
             assertEquals(
@@ -202,6 +203,31 @@ class ForumIndexViewModelTest {
     }
 
     @Test(timeout = 10_000)
+    fun skipsEmptyCategoriesAndRejectsAnIndexWithNoResolvedForums() = withTestDispatchers { scope, io ->
+        runBlocking {
+            val (_, store) = memoryStore()
+            val valid = sampleIndex(5, 49)
+            val empty = sampleIndex()
+            var next = YamiboForumIndex(empty.categories + valid.categories)
+            val viewModel = ForumIndexViewModel(
+                cacheCoordinator = ForumIndexCacheCoordinator(store, io),
+                authStateFlow = MutableStateFlow(YamiboAuthState(GUEST_AUTH_SCOPE_KEY)),
+                fetchForumIndex = { responseOf(next) },
+                scopeOverride = scope,
+            )
+            viewModel.awaitPendingWork()
+            assertEquals(valid, viewModel.index)
+
+            next = empty
+            viewModel.refresh()
+            viewModel.awaitPendingWork()
+            assertEquals(ForumIndexError.EmptyResponse, viewModel.loadError)
+            assertEquals(valid, viewModel.index)
+            assertTrue(viewModel.statsLoaded)
+        }
+    }
+
+    @Test(timeout = 10_000)
     fun keepsPreviousStatsWhenRefreshFailsAfterInitialSuccess() = withTestDispatchers { scope, io ->
         runBlocking {
             val (_, store) = memoryStore()
@@ -235,7 +261,7 @@ class ForumIndexViewModelTest {
     }
 
     @Test(timeout = 10_000)
-    fun subsequentFailedRefreshDoesNotDropPersistenceOfPreviousSuccess() = withTestDispatchers { scope, io ->
+    fun cancelsSupersededQueuedWritesButKeepsLatestSuccessAfterFailedRefresh() = withTestDispatchers { scope, io ->
         runBlocking {
             val (storage, baseStore) = memoryStore()
             val writeGate = CompletableDeferred<Unit>()
@@ -260,7 +286,8 @@ class ForumIndexViewModelTest {
                 val authState = MutableStateFlow(YamiboAuthState(GUEST_AUTH_SCOPE_KEY))
                 var callCount = 0
                 val firstSuccess = sampleIndex(5, 49, postCount = 200)
-                val secondSuccess = sampleIndex(5, 49, 30, postCount = 400)
+                val queuedSuccess = sampleIndex(5, 49, 16, postCount = 300)
+                val latestSuccess = sampleIndex(5, 49, 30, postCount = 400)
 
                 val viewModel = ForumIndexViewModel(
                     cacheCoordinator = coordinator,
@@ -268,8 +295,9 @@ class ForumIndexViewModelTest {
                     fetchForumIndex = {
                         when (++callCount) {
                             1 -> responseOf(firstSuccess)
-                            2 -> responseOf(secondSuccess)
-                            else -> throw IllegalStateException("第三次失败")
+                            2 -> responseOf(queuedSuccess)
+                            3 -> responseOf(latestSuccess)
+                            else -> throw IllegalStateException("第四次失败")
                         }
                     },
                     scopeOverride = scope,
@@ -279,16 +307,21 @@ class ForumIndexViewModelTest {
 
                 viewModel.refresh(ForumIndexRefreshMode.SILENT)
                 viewModel.awaitRefreshForTest()
+                assertEquals(queuedSuccess, viewModel.index)
+
+                viewModel.refresh(ForumIndexRefreshMode.SILENT)
+                viewModel.awaitRefreshForTest()
                 assertEquals(listOf(5, 49, 30), viewModel.index.categories.single().forums.map(YamiboForum::id))
 
                 viewModel.refresh(ForumIndexRefreshMode.SILENT)
                 viewModel.awaitRefreshForTest()
-                assertEquals(ForumIndexError.Message("第三次失败"), viewModel.loadError)
+                assertEquals(ForumIndexError.Message("第四次失败"), viewModel.loadError)
 
                 writeGate.complete(Unit)
                 viewModel.awaitPendingWork()
 
                 assertNull(callbackError.get())
+                assertEquals(2, writeCount)
                 assertEquals(
                     listOf(5, 49, 30),
                     baseStore.loadOrDefault(GUEST_AUTH_SCOPE_KEY).categories.single().forums.map(YamiboForum::id),

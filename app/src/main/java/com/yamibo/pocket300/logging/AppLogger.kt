@@ -2,6 +2,7 @@ package com.yamibo.pocket300.logging
 
 import android.util.Log
 import androidx.compose.runtime.Immutable
+import java.util.Collections
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +26,16 @@ internal data class AppLogEntry(
 ) {
     @Volatile
     private var searchBits = 0L
+
+    @Volatile
+    private var fullSearchBits = 0L
+
+    fun fullSearchMask(): Long {
+        val trace = stackTrace ?: return searchMask()
+        val bits = fullSearchBits
+        if (bits != 0L) return bits
+        return (searchMask() or trace.logSearchMask()).also { fullSearchBits = it }
+    }
 
     fun searchMask(): Long {
         val bits = searchBits
@@ -108,6 +119,7 @@ internal class InMemoryLogSink(
         require(capacity > 0) { "Log capacity must be greater than zero" }
     }
 
+    private val buffer = ArrayDeque<AppLogEntry>(capacity)
     val entries: StateFlow<List<AppLogEntry>> = mutableEntries.asStateFlow()
 
     override fun write(
@@ -125,17 +137,15 @@ internal class InMemoryLogSink(
                 message = message,
                 stackTrace = throwable?.stackTraceToString(),
             )
-            val current = mutableEntries.value
-            mutableEntries.value = if (current.size < capacity) {
-                current + entry
-            } else {
-                current.drop(1) + entry
-            }
+            if (buffer.size == capacity) buffer.removeFirst()
+            buffer.addLast(entry)
+            mutableEntries.value = Collections.unmodifiableList(buffer.toTypedArray().asList())
         }
     }
 
     fun clear() {
         synchronized(lock) {
+            buffer.clear()
             mutableEntries.value = emptyList()
         }
     }

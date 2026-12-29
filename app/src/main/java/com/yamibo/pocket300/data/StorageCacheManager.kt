@@ -71,26 +71,46 @@ internal class StorageCacheManager(
     private val clearReaderFontsAction: suspend () -> Boolean,
     private val clearOfflineDownloadsAction: suspend () -> Boolean,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val clearMutex: Mutex = sharedClearMutex,
+    private val usageCache: UsageCache = UsageCache(),
 ) {
-    suspend fun measureUsage(): AppStorageUsage = withContext(ioDispatcher) {
-        coroutineScope {
-            val imageBytes = async { calculateDirectoryBytes(cacheDirectory) }
-            val coverBytes = async { calculateDirectoryBytes(bookshelfCoverDirectory) }
-            val fontBytes = async { calculateDirectoryBytes(readerFontsDirectory) }
-            val offlineBytes = async { calculateDirectoryBytes(offlineDownloadsDirectory) }
-            val downloadedFonts = async { listDownloadedFonts() }
-            val offlineThreadCount = async { countOfflineThreads() }
-            AppStorageUsage(
-                imageAndTempCacheBytes = imageBytes.await(),
-                bookshelfCoverBytes = coverBytes.await(),
-                readerFontsBytes = fontBytes.await(),
-                downloadedFonts = downloadedFonts.await(),
-                offlineDownloadsBytes = offlineBytes.await(),
-                offlineThreadCount = offlineThreadCount.await(),
-            )
+    class UsageCache(private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000L }) {
+        val mutex = Mutex()
+        private var snapshot: AppStorageUsage? = null
+        private var measuredAt = 0L
+
+        fun current(): AppStorageUsage? = snapshot?.takeIf { clockMillis() - measuredAt < USAGE_TTL_MILLIS }
+
+        fun invalidate() {
+            snapshot = null
+        }
+
+        fun record(usage: AppStorageUsage) {
+            snapshot = usage
+            measuredAt = clockMillis()
         }
     }
+
+    suspend fun measureUsage(forceRefresh: Boolean = false): AppStorageUsage = usageCache.mutex.withLock {
+        if (!forceRefresh) usageCache.current()?.let { return@withLock it }
+        withContext(ioDispatcher) { measureAndCacheUsage() }
+    }
+
+    private suspend fun measureAndCacheUsage(): AppStorageUsage = coroutineScope {
+        val imageBytes = async { calculateDirectoryBytes(cacheDirectory) }
+        val coverBytes = async { calculateDirectoryBytes(bookshelfCoverDirectory) }
+        val fontBytes = async { calculateDirectoryBytes(readerFontsDirectory) }
+        val offlineBytes = async { calculateDirectoryBytes(offlineDownloadsDirectory) }
+        val downloadedFonts = async { listDownloadedFonts() }
+        val offlineThreadCount = async { countOfflineThreads() }
+        AppStorageUsage(
+            imageAndTempCacheBytes = imageBytes.await(),
+            bookshelfCoverBytes = coverBytes.await(),
+            readerFontsBytes = fontBytes.await(),
+            downloadedFonts = downloadedFonts.await(),
+            offlineDownloadsBytes = offlineBytes.await(),
+            offlineThreadCount = offlineThreadCount.await(),
+        )
+    }.also(usageCache::record)
 
     suspend fun clearImageAndTempCache(): StorageClearResult = measureTargetDelta(
         measureBeforeTarget = { calculateDirectoryBytes(cacheDirectory) },
@@ -147,10 +167,11 @@ internal class StorageCacheManager(
         targetBytes: (AppStorageUsage) -> Long,
         action: suspend () -> Boolean,
     ): StorageClearResult = withContext(ioDispatcher) {
-        clearMutex.withLock {
+        usageCache.mutex.withLock {
+            usageCache.invalidate()
             val beforeBytes = measureBeforeTarget()
             val succeeded = action()
-            val after = measureUsage()
+            val after = measureAndCacheUsage()
             StorageClearResult(
                 freedBytes = (beforeBytes - targetBytes(after)).coerceAtLeast(0L),
                 usage = after,
@@ -163,7 +184,8 @@ internal class StorageCacheManager(
         private const val TAG = "StorageCacheManager"
         private const val REPLY_PREVIEW_DIRECTORY = "reply-attachment-previews"
         internal const val REPLY_PREVIEW_PROTECT_AGE_MILLIS = 30 * 60 * 1000L
-        private val sharedClearMutex = Mutex()
+        private const val USAGE_TTL_MILLIS = 30_000L
+        private val sharedUsageCache = UsageCache()
 
         @OptIn(ExperimentalCoilApi::class)
         fun fromContext(context: Context): StorageCacheManager {
@@ -184,6 +206,7 @@ internal class StorageCacheManager(
                 bookshelfCoverDirectory = bookshelfCoverDir,
                 readerFontsDirectory = readerFontsDir,
                 offlineDownloadsDirectory = offlineDownloadsDir,
+                usageCache = sharedUsageCache,
                 countOfflineThreads = {
                     downloadManager.awaitInitialized()
                     downloadManager.downloads.value.size
