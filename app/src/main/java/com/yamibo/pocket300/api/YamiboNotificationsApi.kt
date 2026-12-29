@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.api
 
+import androidx.compose.runtime.Immutable
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -13,11 +14,13 @@ enum class YamiboNotificationCategory {
     SYSTEM,
 }
 
+@Immutable
 data class YamiboNotificationTarget(
     val threadId: Int,
     val postId: Int? = null,
 )
 
+@Immutable
 data class YamiboNotification(
     val id: Int,
     val type: String,
@@ -28,6 +31,7 @@ data class YamiboNotification(
     val target: YamiboNotificationTarget?,
 )
 
+@Immutable
 data class YamiboNotificationsPage(
     val items: List<YamiboNotification>,
     val page: Int,

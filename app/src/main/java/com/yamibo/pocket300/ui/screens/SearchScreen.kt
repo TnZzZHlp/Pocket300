@@ -301,7 +301,7 @@ private fun SearchResults(
     }
     AutoLoadNextPage(
         listState = listState,
-        hasNextPage = content.page.pagination.hasNextPage,
+        hasNextPage = content.page.pagination.hasNextPage && !content.isLoadingMore && content.loadMoreError == null,
         onLoadMore = onLoadMore,
     )
     LazyColumn(

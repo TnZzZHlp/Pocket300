@@ -1,6 +1,7 @@
 package com.yamibo.pocket300.ui.viewmodels
 
 import androidx.collection.MutableIntSet
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,6 +24,7 @@ import com.yamibo.pocket300.ui.load
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+@Immutable
 internal data class ThreadContent(
     val page: YamiboThreadPostsPage,
     val posts: List<YamiboPost>,

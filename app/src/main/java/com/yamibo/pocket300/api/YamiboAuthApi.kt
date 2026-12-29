@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.api
 
+import androidx.compose.runtime.Immutable
 import com.yamibo.pocket300.logging.AppLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -13,6 +14,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+@Immutable
 data class SecurityQuestionOption(val id: Int, val label: String)
 
 val DEFAULT_SECURITY_QUESTIONS: List<SecurityQuestionOption> = listOf(
@@ -26,6 +28,7 @@ val DEFAULT_SECURITY_QUESTIONS: List<SecurityQuestionOption> = listOf(
     SecurityQuestionOption(7, "驾驶执照最后四位数字"),
 )
 
+@Immutable
 data class YamiboSession(
     val avatarUrl: String,
     val formHash: String,
@@ -35,6 +38,7 @@ data class YamiboSession(
     val username: String,
 )
 
+@Immutable
 data class LoginInput(
     val account: String,
     val password: String,
@@ -42,8 +46,10 @@ data class LoginInput(
     val securityQuestionId: Int = 0,
 )
 
+@Immutable
 data class YamiboProfileField(val label: String, val value: String)
 
+@Immutable
 data class YamiboUserProfile(
     val avatarUrl: String,
     val displayName: String?,

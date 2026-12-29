@@ -36,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -77,6 +78,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+@Immutable
 private data class PmListContent(
     val conversations: List<YamiboPmConversation>,
     val page: Int,
@@ -400,6 +402,7 @@ private fun PmConversationCard(
     }
 }
 
+@Immutable
 private data class PmChatContent(
     val messages: List<YamiboPmMessage>,
     val loadedPage: Int,

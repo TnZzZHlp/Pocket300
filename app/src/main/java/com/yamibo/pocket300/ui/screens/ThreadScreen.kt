@@ -964,7 +964,7 @@ internal fun ThreadScreen(
                 padding,
                 onRetry = if (offlineOnly) null else ({ viewModel.refresh(); reload++ }),
                 failureMessage = if (offlineOnly) offlineUnavailableMessage else "",
-                loading = { ThreadLoadingSkeleton() },
+                loading = { ThreadLoadingSkeleton(animate = entranceFinished) },
             ) { content ->
                 val page = content.page
                 if (!offlineOnly) {

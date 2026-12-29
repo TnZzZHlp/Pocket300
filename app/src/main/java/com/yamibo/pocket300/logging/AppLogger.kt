@@ -1,6 +1,7 @@
 package com.yamibo.pocket300.logging
 
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,6 +14,7 @@ internal enum class LogLevel {
     ERROR,
 }
 
+@Immutable
 internal data class AppLogEntry(
     val id: Long,
     val timestampMillis: Long,

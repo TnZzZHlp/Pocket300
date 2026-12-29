@@ -49,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -142,6 +143,7 @@ import kotlinx.coroutines.withContext
 
 internal enum class ReaderContentSource { NETWORK, DOWNLOAD }
 
+@Immutable
 internal data class ReaderContent(
     val thread: YamiboThreadDetails,
     val post: YamiboPost,

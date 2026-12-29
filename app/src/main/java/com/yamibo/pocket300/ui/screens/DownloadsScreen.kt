@@ -39,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -87,6 +88,7 @@ private val downloadRecencyOrder = Comparator<DownloadListItem> { first, second 
     if (byTime != 0) byTime else first.key.threadId.compareTo(second.key.threadId)
 }
 
+@Immutable
 internal data class DownloadListItem(
     val key: ThreadDownloadKey,
     val subject: String,

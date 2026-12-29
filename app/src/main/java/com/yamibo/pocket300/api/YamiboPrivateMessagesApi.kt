@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.api
 
+import androidx.compose.runtime.Immutable
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -7,6 +8,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
+@Immutable
 data class YamiboPmConversation(
     val plid: Int,
     val peerUid: Int,
@@ -18,6 +20,7 @@ data class YamiboPmConversation(
     val messageCount: Int,
 )
 
+@Immutable
 data class YamiboPmConversationsPage(
     val conversations: List<YamiboPmConversation>,
     val page: Int,
@@ -25,6 +28,7 @@ data class YamiboPmConversationsPage(
     internal val ownerUid: Int? = null,
 )
 
+@Immutable
 data class YamiboPmMessage(
     val pmid: Int,
     val plid: Int,
@@ -36,6 +40,7 @@ data class YamiboPmMessage(
     val isFromSelf: Boolean,
 )
 
+@Immutable
 data class YamiboPmChatPage(
     val peerUid: Int,
     val currentUid: Int,

@@ -1,18 +1,26 @@
 package com.yamibo.pocket300.ui.screens
 
 import androidx.collection.MutableLongIntMap
+import androidx.compose.runtime.Immutable
 import com.yamibo.pocket300.data.CustomThreadList
 import com.yamibo.pocket300.data.ItemRank
 import com.yamibo.pocket300.data.RankGroup
 import com.yamibo.pocket300.ui.BookshelfFilter
 import com.yamibo.pocket300.ui.CustomListOverviewSort
 
+@Immutable
 internal data class CustomListOverviewItem(
     val list: CustomThreadList,
     val threadIds: Set<Int>,
 ) {
     val sortTitle = list.bookshelfTitle().lowercase()
-    val ranks = arrayOfNulls<ItemRank>(CustomListOverviewSort.entries.size)
+    private val ranks = arrayOfNulls<ItemRank>(CustomListOverviewSort.entries.size)
+
+    fun cachedRank(sort: CustomListOverviewSort): ItemRank? = ranks[sort.ordinal]
+
+    fun cacheRank(sort: CustomListOverviewSort, rank: ItemRank) {
+        ranks[sort.ordinal] = rank
+    }
 }
 
 internal class BookshelfUnreadCounts(private val readThreadIds: Set<Int>) {
@@ -132,8 +140,7 @@ internal fun sortCustomListOverviewItems(
 }
 
 private fun List<CustomListOverviewItem>.inBookshelfOrder(sort: CustomListOverviewSort): List<CustomListOverviewItem> {
-    val slot = sort.ordinal
-    byExistingRank { it.ranks[slot] }?.let { return it }
+    byExistingRank { it.cachedRank(sort) }?.let { return it }
     val comparator = when (sort) {
         CustomListOverviewSort.NAME_ASC -> compareBy<CustomListOverviewItem> { it.sortTitle }
         CustomListOverviewSort.SCORE_DESC -> compareByDescending { it.list.bangumi?.score }
@@ -148,7 +155,7 @@ private fun List<CustomListOverviewItem>.inBookshelfOrder(sort: CustomListOvervi
             if (comparator.compare(sorted[index - 1], sorted[index]) == 0) return sorted
         }
         val group = RankGroup(size)
-        for (index in sorted.indices) sorted[index].ranks[slot] = ItemRank(group, index)
+        for (index in sorted.indices) sorted[index].cacheRank(sort, ItemRank(group, index))
     }
     return sorted
 }

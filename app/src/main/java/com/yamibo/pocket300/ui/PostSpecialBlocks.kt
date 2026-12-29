@@ -16,6 +16,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,9 +32,15 @@ import com.yamibo.pocket300.ui.icons.ExpandLess
 import com.yamibo.pocket300.ui.icons.ExpandMore
 import com.yamibo.pocket300.ui.icons.VisibilityOff
 
+@Immutable
 internal sealed interface PostContentSegment {
+    @Immutable
     data class Html(val html: String) : PostContentSegment
+
+    @Immutable
     data class Spoiler(val title: String, val bodyHtml: String) : PostContentSegment
+
+    @Immutable
     data class Locked(val message: String, val requiresReply: Boolean) : PostContentSegment
 }
 

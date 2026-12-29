@@ -1,9 +1,11 @@
 package com.yamibo.pocket300.api
 
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
+@Immutable
 data class YamiboForum(
     val id: Int,
     val name: String,
@@ -15,7 +17,10 @@ data class YamiboForum(
     internal val topic = forumTopic(name)
 }
 
+@Immutable
 data class YamiboForumCategory(val id: Int, val name: String, val forums: List<YamiboForum>)
+
+@Immutable
 data class YamiboForumIndex(val categories: List<YamiboForumCategory>)
 
 internal data class YamiboForumIndexResponse(

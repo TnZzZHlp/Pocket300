@@ -11,15 +11,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
 import coil.compose.AsyncImage
 import com.yamibo.pocket300.R
@@ -37,59 +43,60 @@ internal fun PostAuthorAvatar(
     onClick: (() -> Unit)? = null,
 ) {
     val avatarUrl = author.avatarUrl?.takeIf { allowRemoteImage }
+    val resolvedUrl = remember(avatarUrl) { avatarUrl?.let(::resolveYamiboAvatarUrl) }
     val colors = MaterialTheme.colorScheme
-    val interactiveModifier = if (onClick != null && (author.id ?: 0) > 0) {
-        modifier
-            .clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
-    } else {
-        modifier
+    val clickable = onClick != null && (author.id ?: 0) > 0
+    val description = if (clickable) stringResource(R.string.post_author_avatar, author.name) else null
+    val iconOnly = resolvedUrl == null && !useInitials
+    val sized = modifier.size(size)
+    val interactiveModifier = when {
+        clickable -> sized.clip(CircleShape).clickable(role = Role.Button, onClick = onClick)
+        iconOnly -> sized
+        else -> sized.clip(CircleShape)
     }
-    if (avatarUrl == null && !useInitials) {
+    if (iconOnly) {
         Icon(
             Icons.Rounded.Person,
-            contentDescription = if (onClick != null && (author.id ?: 0) > 0) {
-                stringResource(R.string.post_author_avatar, author.name)
-            } else {
-                null
-            },
+            contentDescription = description,
             modifier = interactiveModifier
-                .size(size)
                 .background(colors.primaryContainer, CircleShape)
                 .padding(size * 0.175f),
             tint = colors.onPrimaryContainer,
         )
         return
     }
-    Surface(
-        modifier = interactiveModifier.size(size),
-        shape = CircleShape,
-        color = colors.primaryContainer,
+    Box(
+        modifier = interactiveModifier.background(colors.primaryContainer),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            if (useInitials) {
-                Text(
-                    text = author.name.firstOrNull()?.toString().orEmpty(),
-                    color = colors.onPrimaryContainer,
-                )
-            } else {
-                Icon(
-                    Icons.Rounded.Person,
-                    contentDescription = null,
-                    modifier = Modifier.size(size * 0.65f),
-                    tint = colors.onPrimaryContainer,
-                )
-            }
-            if (avatarUrl != null) {
-                AsyncImage(
-                    model = rememberPostImageRequest(resolveYamiboAvatarUrl(avatarUrl)),
-                    contentDescription = stringResource(R.string.post_author_avatar, author.name),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape),
-                )
-            }
+        if (resolvedUrl != null) {
+            val sizePx = with(LocalDensity.current) { size.roundToPx() }
+            var loadFailed by remember(resolvedUrl) { mutableStateOf(false) }
+            AsyncImage(
+                model = rememberPostImageRequest(resolvedUrl, sizePx = sizePx),
+                contentDescription = description,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                onError = { loadFailed = true },
+                onSuccess = { loadFailed = false },
+            )
+            if (!loadFailed) return@Box
+        }
+        if (useInitials) {
+            Text(
+                text = author.name.firstOrNull()?.toString().orEmpty(),
+                modifier = Modifier.clearAndSetSemantics {
+                    if (resolvedUrl == null && description != null) contentDescription = description
+                },
+                color = colors.onPrimaryContainer,
+            )
+        } else {
+            Icon(
+                Icons.Rounded.Person,
+                contentDescription = null,
+                modifier = Modifier.size(size * 0.65f),
+                tint = colors.onPrimaryContainer,
+            )
         }
     }
 }

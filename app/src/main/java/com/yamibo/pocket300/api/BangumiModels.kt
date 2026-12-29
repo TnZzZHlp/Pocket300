@@ -1,5 +1,8 @@
 package com.yamibo.pocket300.api
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class BangumiSubjectSearchPage(
     val total: Int,
     val limit: Int,
@@ -13,6 +16,7 @@ data class BangumiSubjectSearchPage(
             ?.toInt()
 }
 
+@Immutable
 data class BangumiSubjectSearchItem(
     val id: Int,
     val type: Int,
@@ -31,6 +35,7 @@ data class BangumiSubjectSearchItem(
     val metaTags: List<String> = emptyList(),
 )
 
+@Immutable
 data class BangumiSubjectDetail(
     val id: Int,
     val type: Int,

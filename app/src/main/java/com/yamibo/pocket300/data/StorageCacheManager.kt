@@ -1,6 +1,7 @@
 package com.yamibo.pocket300.data
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import com.yamibo.pocket300.Pocket300Application
@@ -25,11 +26,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+@Immutable
 internal data class DownloadedFontStorageItem(
     val font: ReaderFont,
     val sizeBytes: Long,
 )
 
+@Immutable
 internal data class AppStorageUsage(
     val imageAndTempCacheBytes: Long,
     val bookshelfCoverBytes: Long,

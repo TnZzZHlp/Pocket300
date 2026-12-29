@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.api
 
+import androidx.compose.runtime.Immutable
 import com.yamibo.pocket300.html.decodeHtmlEntities
 import com.yamibo.pocket300.html.matchesAt
 import com.yamibo.pocket300.html.readEntity
@@ -27,8 +28,13 @@ data class SearchForumThreadsInput(
     val includeForumIds: List<Int> = emptyList(),
 )
 
+@Immutable
 data class YamiboSearchAuthor(val avatarUrl: String?, val id: Int?, val name: String)
+
+@Immutable
 data class YamiboSearchForum(val id: Int, val name: String, val webUrl: String)
+
+@Immutable
 data class YamiboSearchThread(
     val author: YamiboSearchAuthor,
     val createdAtText: String,
@@ -42,6 +48,7 @@ data class YamiboSearchThread(
     val webUrl: String,
 )
 
+@Immutable
 data class YamiboSearchPagination(
     val hasNextPage: Boolean,
     val page: Int,
@@ -51,6 +58,7 @@ data class YamiboSearchPagination(
     val totalThreads: Int,
 )
 
+@Immutable
 data class YamiboSearchPage(
     val forumId: Int?,
     val keyword: String,

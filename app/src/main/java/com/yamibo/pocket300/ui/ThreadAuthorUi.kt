@@ -20,12 +20,15 @@ internal fun rememberThreadAuthor(
     allowLookup: Boolean,
 ): YamiboPostAuthor? {
     val repository = LocalThreadAuthors.current
-    var resolved by remember(threadId, author, allowLookup, repository) {
-        mutableStateOf(author?.let(::normalizedThreadAuthor))
-    }
-    LaunchedEffect(threadId, author, allowLookup, repository) {
-        resolved = repository?.resolve(threadId, author, allowLookup)
-            ?: author?.let(::normalizedThreadAuthor)
+    val initial = remember(author) { author?.let(::normalizedThreadAuthor) }
+    if (!allowLookup || threadId <= 0 || initial?.avatarUrl != null || repository == null) return initial
+
+    val cached = remember(threadId, repository) { repository.peekCached(threadId) }
+    if (cached != null) return cached
+
+    var resolved by remember(threadId, initial, repository) { mutableStateOf(initial) }
+    LaunchedEffect(threadId, initial, repository) {
+        resolved = repository.resolve(threadId, initial) ?: initial
     }
     return resolved
 }

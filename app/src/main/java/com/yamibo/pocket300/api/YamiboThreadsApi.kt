@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.api
 
+import androidx.compose.runtime.Immutable
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -14,6 +15,7 @@ data class GetUserRepliesInput(
     val page: Int = 1,
 )
 
+@Immutable
 data class YamiboUserReply(
     val threadId: Int,
     val postId: Int?,
@@ -24,12 +26,14 @@ data class YamiboUserReply(
     val webUrl: String,
 )
 
+@Immutable
 data class YamiboUserRepliesPage(
     val uid: Int,
     val replies: List<YamiboUserReply>,
     val pagination: YamiboForumPagination,
 )
 
+@Immutable
 data class YamiboUserThread(
     val id: Int,
     val subject: String,
@@ -40,6 +44,7 @@ data class YamiboUserThread(
     val webUrl: String,
 )
 
+@Immutable
 data class YamiboUserThreadsPage(
     val uid: Int,
     val threads: List<YamiboUserThread>,
@@ -65,11 +70,19 @@ enum class YamiboForumThreadSort(
     NEWEST("dateline", "dateline"),
 }
 
+@Immutable
 data class YamiboForumDetails(val name: String, val threadCount: Int)
+
+@Immutable
 data class YamiboForumChild(val id: Int, val name: String, val threadCount: Int)
+
+@Immutable
 data class YamiboThreadType(val id: Int, val name: String)
+
+@Immutable
 data class YamiboThreadAuthor(val name: String, val id: Int? = null)
 
+@Immutable
 data class YamiboThread(
     val author: YamiboThreadAuthor,
     val createdAtText: String,
@@ -80,8 +93,10 @@ data class YamiboThread(
     val typeName: String?,
 )
 
+@Immutable
 data class YamiboForumPagination(val hasNextPage: Boolean, val page: Int)
 
+@Immutable
 data class YamiboForumThreadsPage(
     val forum: YamiboForumDetails,
     val pagination: YamiboForumPagination,

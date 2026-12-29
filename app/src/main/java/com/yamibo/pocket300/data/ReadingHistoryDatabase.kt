@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import androidx.compose.runtime.Immutable
 import androidx.core.database.sqlite.transaction
 import com.yamibo.pocket300.api.YamiboThreadDetails
 import com.yamibo.pocket300.logging.AppLogger
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+@Immutable
 data class ReadingHistoryEntry(
     val threadId: Int,
     val forumId: Int,

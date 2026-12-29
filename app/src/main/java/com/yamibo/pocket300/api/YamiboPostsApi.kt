@@ -3,6 +3,7 @@ package com.yamibo.pocket300.api
 import androidx.collection.IntObjectMap
 import androidx.collection.MutableIntObjectMap
 import androidx.collection.emptyIntObjectMap
+import androidx.compose.runtime.Immutable
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 
@@ -104,17 +105,20 @@ data class YamiboReplyResult(
     val threadId: Int,
 )
 
+@Immutable
 data class YamiboPostAuthor(
     val avatarUrl: String?,
     val id: Int?,
     val name: String,
 )
 
+@Immutable
 data class YamiboPostComment(
     val author: YamiboPostAuthor,
     val message: String,
 )
 
+@Immutable
 data class YamiboPostAttachment(
     val isImage: Boolean,
     val url: String,
@@ -123,6 +127,7 @@ data class YamiboPostAttachment(
     val downloads: Int = 0,
 )
 
+@Immutable
 data class YamiboPostRating(
     val creditName: String,
     val createdAtText: String,
@@ -133,6 +138,7 @@ data class YamiboPostRating(
     val username: String,
 )
 
+@Immutable
 data class YamiboPostRatingOption(
     val creditId: Int,
     val creditName: String,
@@ -141,6 +147,7 @@ data class YamiboPostRatingOption(
     val remainingToday: Int,
 )
 
+@Immutable
 data class YamiboPostRatingForm(
     val threadId: Int,
     val postId: Int,
@@ -152,6 +159,7 @@ data class YamiboPostRatingForm(
     val sendReasonPmLocked: Boolean,
 )
 
+@Immutable
 data class YamiboPost(
     val attachments: List<YamiboPostAttachment>,
     val author: YamiboPostAuthor,
@@ -168,6 +176,7 @@ data class YamiboPost(
     val threadId: Int,
 )
 
+@Immutable
 data class YamiboPollOption(
     val color: String?,
     val id: Int,
@@ -176,6 +185,7 @@ data class YamiboPollOption(
     val voteCount: Int,
 )
 
+@Immutable
 data class YamiboThreadPoll(
     val canVote: Boolean,
     val expiresAt: Long?,
@@ -186,6 +196,7 @@ data class YamiboThreadPoll(
     val voterCount: Int,
 )
 
+@Immutable
 data class YamiboThreadDetails(
     val author: YamiboPostAuthor,
     val forumId: Int,
@@ -201,6 +212,7 @@ data class YamiboThreadDetails(
     val webUrl: String,
 )
 
+@Immutable
 data class YamiboThreadPostsPagination(
     val hasNextPage: Boolean,
     val page: Int,
@@ -209,6 +221,7 @@ data class YamiboThreadPostsPagination(
     val totalPosts: Int,
 )
 
+@Immutable
 data class YamiboThreadPostsPage(
     val canComment: Boolean,
     val pagination: YamiboThreadPostsPagination,

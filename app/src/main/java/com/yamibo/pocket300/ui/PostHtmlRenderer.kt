@@ -35,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,17 +72,23 @@ import com.yamibo.pocket300.data.download.rewriteThreadImageUrl
 import com.yamibo.pocket300.html.decodeHtmlEntities
 import com.yamibo.pocket300.logging.AppLogger
 
+@Immutable
 internal sealed interface PostHtmlPart {
     val quoted: Boolean
+
+    @Immutable
     data class Text(
         val value: String,
         val url: String? = null,
         override val quoted: Boolean = false,
         val format: PostTextFormat = PostTextFormat(),
     ) : PostHtmlPart
+
+    @Immutable
     data class Image(val url: String, override val quoted: Boolean = false) : PostHtmlPart
 }
 
+@Immutable
 internal data class PostTextFormat(
     val bold: Boolean = false,
     val italic: Boolean = false,
@@ -411,6 +418,7 @@ private fun readablePostColor(color: Color, background: Color, onBackground: Col
     return lerp(color, onBackground, upper)
 }
 
+@Immutable
 internal data class ReaderParagraph(
     val text: AnnotatedString,
     val blankLinesBefore: Int = 0,

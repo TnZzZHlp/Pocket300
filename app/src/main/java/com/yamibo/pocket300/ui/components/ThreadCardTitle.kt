@@ -1,16 +1,16 @@
 package com.yamibo.pocket300.ui.components
 
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import com.yamibo.pocket300.ui.icons.DownloadDone
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -35,6 +35,18 @@ internal fun ThreadCardTitle(
     textStyle: TextStyle = MaterialTheme.typography.titleMedium,
     showDownloadedIndicator: Boolean = true,
 ) {
+    val color = threadTitleColor(MaterialTheme.colorScheme, rememberIsThreadRead(threadId))
+    if (!showDownloadedIndicator) {
+        Text(
+            subject,
+            modifier = modifier.fillMaxWidth(),
+            style = textStyle,
+            color = color,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+        )
+        return
+    }
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -44,11 +56,11 @@ internal fun ThreadCardTitle(
             subject,
             modifier = Modifier.weight(1f),
             style = textStyle,
-            color = threadTitleColor(MaterialTheme.colorScheme, rememberIsThreadRead(threadId)),
+            color = color,
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
         )
-        if (showDownloadedIndicator) ThreadDownloadedIndicator(threadId)
+        ThreadDownloadedIndicator(threadId)
     }
 }
 
@@ -57,28 +69,24 @@ internal fun ThreadDownloadedIndicator(threadId: Int) {
     if (!rememberIsThreadDownloaded(threadId)) return
 
     val description = stringResource(R.string.thread_downloaded)
-    Surface(
-        modifier = Modifier.clearAndSetSemantics {
-            contentDescription = description
-        },
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    Row(
+        modifier = Modifier
+            .clearAndSetSemantics { contentDescription = description }
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                Icons.Rounded.DownloadDone,
-                contentDescription = null,
-                modifier = Modifier.size(14.dp),
-            )
-            Text(
-                stringResource(R.string.thread_card_downloaded),
-                style = MaterialTheme.typography.labelSmall,
-            )
-        }
+        Icon(
+            Icons.Rounded.DownloadDone,
+            contentDescription = null,
+            modifier = Modifier.size(14.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            stringResource(R.string.thread_card_downloaded),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
