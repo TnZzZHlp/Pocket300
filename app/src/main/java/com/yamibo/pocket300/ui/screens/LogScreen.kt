@@ -1,9 +1,11 @@
 package com.yamibo.pocket300.ui.screens
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import com.yamibo.pocket300.ui.icons.DeleteSweep
@@ -43,9 +44,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -66,15 +70,12 @@ import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.pocketCardBorder
 import com.yamibo.pocket300.ui.theme.pocketCardColors
 import com.yamibo.pocket300.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
+import kotlinx.coroutines.withContext
 
-private val logTimestampFormatter: DateTimeFormatter = DateTimeFormatter
-    .ofPattern("MM-dd HH:mm:ss.SSS", Locale.ROOT)
-    .withZone(ZoneId.systemDefault())
+private const val MAX_SHARED_LOG_CHARS = 64 * 1024
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -100,8 +101,8 @@ internal fun LogScreen(
 
     BackHandler(enabled = searchActive, onBack = ::closeSearch)
 
-    LaunchedEffect(searchQuery, selectedLevel) {
-        if (filteredEntries.isNotEmpty()) {
+    LaunchedEffect(listState) {
+        snapshotFlow { searchQuery to selectedLevel }.drop(1).collect {
             listState.scrollToItem(0)
         }
     }
@@ -123,7 +124,7 @@ internal fun LogScreen(
                 }
             } else {
                 IconButton(
-                    onClick = { shareLogs(context, entries) },
+                    onClick = { coroutineScope.launch { shareLogs(context, entries) } },
                     enabled = entries.isNotEmpty(),
                 ) {
                     Icon(Icons.Rounded.Share, stringResource(R.string.logs_share))
@@ -215,7 +216,11 @@ internal fun LogScreen(
                         contentPadding = PaddingValues(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(filteredEntries, key = AppLogEntry::id) { entry ->
+                        items(
+                            filteredEntries,
+                            key = AppLogEntry::id,
+                            contentType = { if (it.stackTrace.isNullOrBlank()) 0 else 1 },
+                        ) { entry ->
                             LogEntryCard(entry)
                         }
                     }
@@ -255,7 +260,7 @@ internal fun filterLogEntries(
 ): List<AppLogEntry> {
     val matcher = LocalSearchMatcher(query)
     if (matcher.size == 0) {
-        return if (selectedLevel == null) entries.reversed()
+        return if (selectedLevel == null) entries.asReversed()
         else entries.asReversed().filter { it.level == selectedLevel }
     }
 
@@ -269,14 +274,19 @@ internal fun filterLogEntries(
         val entry = iterator.previous()
         if (selectedLevel != null && entry.level != selectedLevel) continue
         val available = entry.searchMask()
-        if (entry.stackTrace == null && available and required != required) continue
+        val stackTrace = entry.stackTrace
+        if (stackTrace == null) {
+            if (available and required != required) continue
+        } else if (entry.fullSearchMask() and required != required) {
+            continue
+        }
         for (index in matcher.size - 1 downTo 0) {
             if (available and masks[index] == masks[index] &&
                 (matcher.contains(entry.message, index) || matcher.contains(entry.component, index))
             ) continue
 
-            val stackTrace = entry.stackTrace ?: continue@entryLoop
-            if (stackTrace != lastStackTraces[index]) {
+            if (stackTrace == null) continue@entryLoop
+            if (stackTrace !== lastStackTraces[index]) {
                 lastStackTraces[index] = stackTrace
                 lastStackMatches[index] = matcher.contains(stackTrace, index)
             }
@@ -302,72 +312,82 @@ private fun LogLevelFilterChip(
 
 @Composable
 private fun LogEntryCard(entry: AppLogEntry) {
+    val clipboard = LocalClipboard.current
+    val copyLabel = stringResource(R.string.logs_copy_entry)
+    val scope = rememberCoroutineScope()
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
         colors = pocketCardColors(),
         border = pocketCardBorder(),
     ) {
-        SelectionContainer {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Surface(
-                        color = entry.level.color.copy(alpha = 0.14f),
-                        shape = MaterialTheme.shapes.small,
-                    ) {
-                        Text(
-                            text = entry.level.name,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = entry.level.color,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable(onClickLabel = copyLabel) {
+                    scope.launch {
+                        val text = withContext(Dispatchers.IO) { formatLogEntry(entry, MAX_SHARED_LOG_CHARS) }
+                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(copyLabel, text)))
                     }
+                },
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    color = entry.level.color.copy(alpha = 0.14f),
+                    shape = MaterialTheme.shapes.small,
+                ) {
                     Text(
-                        text = "[${entry.component}]",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = logTimestampFormatter.format(Instant.ofEpochMilli(entry.timestampMillis)),
+                        text = entry.level.name,
                         style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold,
+                        color = entry.level.color,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
                 Text(
-                    text = entry.message,
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "[${entry.component}]",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelMedium,
                     fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                if (!entry.stackTrace.isNullOrBlank()) {
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    )
-                    Text(
-                        text = entry.stackTrace,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
+                Text(
+                    text = remember(entry.id) { formatLogTimestamp(entry.timestampMillis) },
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = entry.message,
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = FontFamily.Monospace,
+            )
+            if (!entry.stackTrace.isNullOrBlank()) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                )
+                var expanded by rememberSaveable(entry.id) { mutableStateOf(false) }
+                Text(
+                    text = entry.stackTrace,
+                    modifier = Modifier.clickable { expanded = !expanded },
+                    maxLines = if (expanded) Int.MAX_VALUE else 6,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
         }
     }
 }
 
-private fun shareLogs(context: Context, entries: List<AppLogEntry>) {
-    val content = entries.joinToString(separator = "\n\n", transform = ::formatLogEntry)
+private suspend fun shareLogs(context: Context, entries: List<AppLogEntry>) {
+    val content = withContext(Dispatchers.IO) { formatSharedLogs(entries) }
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.logs_share_subject))
@@ -378,18 +398,36 @@ private fun shareLogs(context: Context, entries: List<AppLogEntry>) {
     )
 }
 
-internal fun formatLogEntry(entry: AppLogEntry): String = buildString {
-    append(logTimestampFormatter.format(Instant.ofEpochMilli(entry.timestampMillis)))
-    append(' ')
-    append(entry.level.name)
-    append(" [")
-    append(entry.component)
-    append("] ")
-    append(entry.message)
-    entry.stackTrace?.let {
-        append('\n')
-        append(it)
+internal fun formatSharedLogs(entries: List<AppLogEntry>): String {
+    val lines = ArrayDeque<String>()
+    var remaining = MAX_SHARED_LOG_CHARS
+    for (index in entries.indices.reversed()) {
+        val line = formatLogEntry(entries[index], MAX_SHARED_LOG_CHARS)
+        if (line.length > remaining) break
+        lines.addFirst(line)
+        remaining -= line.length + 2
+        if (remaining <= 0) break
     }
+    return lines.joinToString("\n\n")
+}
+
+internal fun formatLogEntry(entry: AppLogEntry, limit: Int = Int.MAX_VALUE): String = buildString {
+    fun appendBounded(value: String) {
+        val end = minOf(value.length, limit - length)
+        if (end > 0) append(value, 0, end)
+    }
+    appendBounded(formatLogTimestamp(entry.timestampMillis))
+    appendBounded(" ")
+    appendBounded(entry.level.name)
+    appendBounded(" [")
+    appendBounded(entry.component)
+    appendBounded("] ")
+    appendBounded(entry.message)
+    entry.stackTrace?.let {
+        appendBounded("\n")
+        appendBounded(it)
+    }
+    if (lastOrNull()?.isHighSurrogate() == true) setLength(length - 1)
 }
 
 private val LogLevel.labelResource: Int

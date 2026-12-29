@@ -71,6 +71,20 @@ class CustomListThreadDisplayTest {
     }
 
     @Test
+    fun reordersSparseSearchResultsWhenMonthDayMovesIntoThisYear() {
+        val rows = List(40) { thread(it, "2025-12-01") } +
+            listOf(thread(41, "7 月 16 日"), thread(42, "2026-02-01")).map { it.copy(subject = "匹配") }
+        val order = ThreadPublicationOrder.NEWEST_FIRST
+        filterAndSortCustomListThreads(rows, emptySet(), ThreadReadFilter.ALL, order, today)
+
+        val first = filterAndSortCustomListThreads(rows, emptySet(), ThreadReadFilter.ALL, order, today, "匹配")
+        val next = filterAndSortCustomListThreads(rows, emptySet(), ThreadReadFilter.ALL, order, today.plusDays(1), "匹配")
+
+        assertEquals(listOf(42, 41), first.map(CustomListThread::threadId))
+        assertEquals(listOf(41, 42), next.map(CustomListThread::threadId))
+    }
+
+    @Test
     fun preservesPublicationTiesAndUnknownRelativeLabelsAcrossSortRuns() {
         val dates = listOf("3 天前", "2 小时前", "2024-02-29", "前天", "昨天", "今天")
         val rows = List(73) { index ->

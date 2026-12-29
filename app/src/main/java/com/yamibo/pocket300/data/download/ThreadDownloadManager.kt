@@ -6,11 +6,13 @@ import com.yamibo.pocket300.logging.AppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -28,6 +30,8 @@ class ThreadDownloadManager internal constructor(
     val statuses: StateFlow<Map<ThreadDownloadKey, ThreadDownloadStatus>> = repository.statuses
     val queueState: StateFlow<ThreadDownloadQueueState> = repository.queueState
     val isInitialized: Boolean get() = repository.isInitialized
+
+    internal fun currentStatus(key: ThreadDownloadKey): ThreadDownloadStatus? = statuses.value[key]
 
     @Volatile
     private var serviceRequested = false
@@ -51,6 +55,17 @@ class ThreadDownloadManager internal constructor(
         val enqueued = repository.enqueueIfMissing(request)
         if (enqueued) startServiceIfReady(forceStart = wasIdle)
         return enqueued
+    }
+
+    internal suspend fun enqueueIfMissing(requests: List<ThreadDownloadRequest>): ThreadDownloadBatchResult {
+        if (requests.isEmpty()) return ThreadDownloadBatchResult(0, emptyMap())
+        awaitInitialized()
+        return withContext(NonCancellable) {
+            val wasIdle = queueState.value.orderedKeys.isEmpty()
+            val result = repository.enqueueIfMissing(requests)
+            if (result.queuedCount > 0) startServiceIfReady(forceStart = wasIdle)
+            result
+        }
     }
 
     suspend fun retry(key: ThreadDownloadKey): Boolean {

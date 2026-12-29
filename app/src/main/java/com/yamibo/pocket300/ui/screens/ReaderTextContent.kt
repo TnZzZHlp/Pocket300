@@ -1,6 +1,5 @@
 package com.yamibo.pocket300.ui.screens
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -56,7 +55,6 @@ import com.yamibo.pocket300.ui.reader.ReaderNextFooterLabels
 import com.yamibo.pocket300.ui.reader.TextReaderTapAction
 import com.yamibo.pocket300.ui.reader.rememberReaderNextFloorPullController
 import com.yamibo.pocket300.ui.reader.textReaderTapAction
-import com.yamibo.pocket300.ui.theme.PocketMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -92,11 +90,6 @@ internal fun ReaderTextContent(
         enabled = hasNextFloor && !switchingFloor && onLoadNextFloor != null,
         onLoadNextFloor = { currentLoadNextFloor?.invoke() },
     )
-    val animatedPullDistance = animateFloatAsState(
-        targetValue = pullController.pullState.pullDistancePx,
-        animationSpec = PocketMotion.floatPullSpring(),
-        label = "readerNextFloorPullOffset",
-    )
     val bars = WindowInsets.systemBarsIgnoringVisibility.asPaddingValues()
     val readerFontFamily = rememberReaderFontFamily(preferences.font, preferences.fontWeight)
     Box(
@@ -121,7 +114,7 @@ internal fun ReaderTextContent(
                     }
                 }
             }
-            .nestedScroll(pullController.nestedScrollConnection)
+            .nestedScroll(pullController)
             .verticalScroll(scrollState)
             .padding(top = bars.calculateTopPadding() + 64.dp, bottom = bars.calculateBottomPadding() + 112.dp),
         contentAlignment = Alignment.TopCenter,
@@ -130,7 +123,7 @@ internal fun ReaderTextContent(
             modifier = Modifier
                 .widthIn(max = preferences.contentWidth.maxWidthDp.dp)
                 .fillMaxWidth()
-                .graphicsLayer { translationY = -(animatedPullDistance.value * 0.35f) }
+                .graphicsLayer { translationY = -pullController.pullDistancePx * 0.35f }
                 .padding(horizontal = preferences.contentWidth.horizontalPaddingDp.dp, vertical = 28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
@@ -217,7 +210,10 @@ internal fun ReaderTextContent(
             HorizontalDivider()
             SelectionContainer {
                 val bodyStyle = MaterialTheme.typography.bodyLarge
-                val readerTextStyle = remember(bodyStyle, preferences, readerFontFamily) {
+                val readerTextStyle = remember(
+                    bodyStyle, preferences.fontSizeSp, preferences.lineHeightMultiplier,
+                    preferences.fontWeight, readerFontFamily,
+                ) {
                     bodyStyle.copy(
                         fontSize = preferences.fontSizeSp.sp,
                         lineHeight = (preferences.fontSizeSp * preferences.lineHeightMultiplier).sp,
@@ -243,7 +239,7 @@ internal fun ReaderTextContent(
                     hasNextFloor = hasNextFloor,
                     nextFloorNumber = nextFloorNumber,
                     switchingFloor = switchingFloor,
-                    pullState = pullController.pullState,
+                    readyToTrigger = pullController.readyToTrigger,
                     onLoadNextFloor = onLoadNextFloor,
                     labels = nextFooterLabels,
                 )
@@ -263,7 +259,7 @@ private fun PersistTextPosition(store: ReaderProgressStore, threadId: Int, postI
         val extent = snapshotFlow { scroll.maxValue }.first { it in 1 until Int.MAX_VALUE }
         scroll.scrollTo((extent * saved).roundToInt())
         restored = true
-        snapshotFlow { scroll.readerFraction.takeUnless { scroll.isScrollInProgress } }.collectLatest { fraction ->
+        snapshotFlow { if (scroll.isScrollInProgress) null else scroll.readerFraction }.collectLatest { fraction ->
             if (fraction != null) {
                 delay(250)
                 store.saveText(threadId, postId, fraction)

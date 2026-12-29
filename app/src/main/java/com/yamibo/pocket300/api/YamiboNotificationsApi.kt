@@ -1,5 +1,8 @@
 package com.yamibo.pocket300.api
 
+import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -13,11 +16,13 @@ enum class YamiboNotificationCategory {
     SYSTEM,
 }
 
+@Immutable
 data class YamiboNotificationTarget(
     val threadId: Int,
     val postId: Int? = null,
 )
 
+@Immutable
 data class YamiboNotification(
     val id: Int,
     val type: String,
@@ -28,6 +33,7 @@ data class YamiboNotification(
     val target: YamiboNotificationTarget?,
 )
 
+@Immutable
 data class YamiboNotificationsPage(
     val items: List<YamiboNotification>,
     val page: Int,
@@ -47,7 +53,7 @@ class YamiboNotificationsApi(private val client: YamiboClient) {
     ): YamiboNotificationsPage {
         require(page >= 1) { "Page must be at least 1" }
         val operationAuthVersion = client.authVersion
-        val initialCookieScope = client.readCookieScopeKey()
+        val initialCookieScope = withContext(Dispatchers.IO) { client.readCookieScopeKey() }
         val apiFetch = try {
             fetchViaMobileApi(page = page, category = category)
         } catch (error: CancellationException) {
@@ -90,8 +96,8 @@ class YamiboNotificationsApi(private val client: YamiboClient) {
                     expectedUid = expectedOwnerUid,
                     expectedCookieScope = initialCookieScope,
                 )
+                val currentCookieScope = withContext(Dispatchers.IO) { client.readCookieScopeKey() }
                 val confirmedUidAfter = client.getCurrentCachedSession()?.uid
-                val currentCookieScope = client.readCookieScopeKey()
                 val cookieChanged = initialCookieScope != GUEST_AUTH_SCOPE_KEY &&
                     currentCookieScope != initialCookieScope
                 if (
@@ -163,27 +169,27 @@ class YamiboNotificationsApi(private val client: YamiboClient) {
             is JSONObject -> rawList.length()
             else -> return MobileNotificationsFetch.FallbackToHtml(ownerUid = fallbackOwnerUid)
         }
-        val allParsed = parseMobileNotificationsPage(variables, page, YamiboNotificationCategory.ALL)
-        if (rawEntryCount > 0 && allParsed.items.size < rawEntryCount) {
-            return MobileNotificationsFetch.FallbackToHtml(ownerUid = fallbackOwnerUid)
-        }
+        val parsed = withContext(Dispatchers.Default) {
+            val all = parseMobileNotificationsPage(variables, page)
+            when {
+                all.items.size < rawEntryCount -> null
+                category == YamiboNotificationCategory.ALL -> all
+                else -> all.copy(items = all.items.filter { matchesNotificationCategory(it.type, category) })
+            }
+        } ?: return MobileNotificationsFetch.FallbackToHtml(ownerUid = fallbackOwnerUid)
         val ownerUid = rawUid?.takeIf { it > 0 }
             ?: throw YamiboApiException(
                 YamiboApiErrorCode.SERVER_ERROR,
                 "登录状态已变化，请重试",
                 serverCode = AUTH_CHANGED_CODE,
             )
-        val acceptedVersion = client.commitMobileApiMetadata(response, metaSnapshot)
-            ?: throw YamiboApiException(
-                YamiboApiErrorCode.SERVER_ERROR,
-                "登录状态已变化，请重试",
-                serverCode = AUTH_CHANGED_CODE,
-            )
-        val parsed = if (category == YamiboNotificationCategory.ALL) {
-            allParsed
-        } else {
-            parseMobileNotificationsPage(variables, page, category)
-        }
+        val acceptedVersion = withContext(Dispatchers.IO) {
+            client.commitMobileApiMetadata(response, metaSnapshot)
+        } ?: throw YamiboApiException(
+            YamiboApiErrorCode.SERVER_ERROR,
+            "登录状态已变化，请重试",
+            serverCode = AUTH_CHANGED_CODE,
+        )
         return MobileNotificationsFetch.Ready(
             page = parsed.copy(ownerUid = ownerUid),
             acceptedVersion = acceptedVersion,
@@ -213,30 +219,32 @@ class YamiboNotificationsApi(private val client: YamiboClient) {
             expectedCookieScope = expectedCookieScope,
             requireConfirmedSession = false,
         )
-        if (isNotificationLoginPage(response.html, response.url)) {
-            throw YamiboApiException(
-                YamiboApiErrorCode.SERVER_ERROR,
-                "请先登录百合会后查看站内提醒",
-                serverCode = "to_login",
-            )
-        }
-        for (rawUidToken in extractScriptDiscuzUidValues(response.html)) {
-            val htmlDiscuzUid = rawUidToken.toIntOrNull()
-            if (htmlDiscuzUid == null || htmlDiscuzUid != expectedUid) {
+        return withContext(Dispatchers.Default) {
+            if (isNotificationLoginPage(response.html, response.url)) {
                 throw YamiboApiException(
                     YamiboApiErrorCode.SERVER_ERROR,
-                    "登录状态已变化，请重试",
-                    serverCode = AUTH_CHANGED_CODE,
+                    "请先登录百合会后查看站内提醒",
+                    serverCode = "to_login",
                 )
             }
+            for (rawUidToken in extractScriptDiscuzUidValues(response.html)) {
+                val htmlDiscuzUid = rawUidToken.toIntOrNull()
+                if (htmlDiscuzUid == null || htmlDiscuzUid != expectedUid) {
+                    throw YamiboApiException(
+                        YamiboApiErrorCode.SERVER_ERROR,
+                        "登录状态已变化，请重试",
+                        serverCode = AUTH_CHANGED_CODE,
+                    )
+                }
+            }
+            if (!isValidNotificationHtmlPage(response.html)) {
+                throw YamiboApiException(
+                    YamiboApiErrorCode.INVALID_RESPONSE,
+                    "无法识别站内提醒页面内容",
+                )
+            }
+            parseHtmlNotificationsPage(response.html, page, category)
         }
-        if (!isValidNotificationHtmlPage(response.html)) {
-            throw YamiboApiException(
-                YamiboApiErrorCode.INVALID_RESPONSE,
-                "无法识别站内提醒页面内容",
-            )
-        }
-        return parseHtmlNotificationsPage(response.html, page, category)
     }
 
     private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
@@ -264,7 +272,8 @@ internal fun parseMobileNotificationsPage(
         else -> emptyList()
     }
     val allItems = entries.mapNotNull(::parseMobileNotificationItem)
-    val filtered = allItems.filter { matchesNotificationCategory(it.type, category) }
+    val filtered = if (category == YamiboNotificationCategory.ALL) allItems
+    else allItems.filter { matchesNotificationCategory(it.type, category) }
     val perPage = variables.opt("perpage")?.toString()?.toIntOrNull()?.takeIf { it > 0 } ?: 20
     val count = variables.opt("count")?.toString()?.toIntOrNull()?.takeIf { it >= 0 }
     val hasNextPage = when {

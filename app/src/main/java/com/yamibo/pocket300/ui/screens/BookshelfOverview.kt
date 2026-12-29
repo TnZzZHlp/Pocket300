@@ -1,27 +1,58 @@
 package com.yamibo.pocket300.ui.screens
 
+import androidx.collection.IntSet
+import androidx.collection.MutableIntSet
 import androidx.collection.MutableLongIntMap
+import androidx.collection.emptyIntSet
+import androidx.compose.runtime.Immutable
 import com.yamibo.pocket300.data.CustomThreadList
 import com.yamibo.pocket300.data.ItemRank
 import com.yamibo.pocket300.data.RankGroup
 import com.yamibo.pocket300.ui.BookshelfFilter
 import com.yamibo.pocket300.ui.CustomListOverviewSort
+import java.util.concurrent.atomic.AtomicReferenceArray
 
+@Immutable
 internal data class CustomListOverviewItem(
     val list: CustomThreadList,
-    val threadIds: Set<Int>,
+    val threadIds: IntSet,
 ) {
+    constructor(list: CustomThreadList, threadIds: Set<Int>) : this(list, threadIds.toThreadIdSet())
+
     val sortTitle = list.bookshelfTitle().lowercase()
-    val ranks = arrayOfNulls<ItemRank>(CustomListOverviewSort.entries.size)
-}
+    private val ranks = AtomicReferenceArray<ItemRank?>(CustomListOverviewSort.entries.size)
 
-internal class BookshelfUnreadCounts(private val readThreadIds: Set<Int>) {
-    private val counts = MutableLongIntMap()
+    @Volatile
+    var unreadRank: ItemRank? = null
 
-    fun count(item: CustomListOverviewItem): Int = counts.getOrPut(item.list.id) {
-        unreadCustomListThreadCount(item.threadIds, readThreadIds)
+    fun cachedRank(sort: CustomListOverviewSort): ItemRank? = ranks[sort.ordinal]
+
+    fun cacheRank(sort: CustomListOverviewSort, rank: ItemRank) {
+        ranks[sort.ordinal] = rank
     }
 }
+
+private fun Set<Int>.toThreadIdSet(): IntSet {
+    if (isEmpty()) return emptyIntSet()
+    val ids = MutableIntSet(size)
+    for (id in this) ids.add(id)
+    return ids
+}
+
+internal class BookshelfUnreadCounts(readThreadIds: Set<Int>) {
+    val readIds = readThreadIds.toThreadIdSet()
+    private val counts = MutableLongIntMap()
+
+    @Synchronized
+    fun count(item: CustomListOverviewItem): Int = counts.getOrPut(item.list.id) {
+        countMissing(item.threadIds, readIds)
+    }
+}
+
+internal fun IntSet.hasUnread(readIds: IntSet): Boolean = size > readIds.size || any { it !in readIds }
+
+internal fun IntSet.downloadedCount(downloadedIds: Set<Int>): Int =
+    if (size <= downloadedIds.size) count { it in downloadedIds } else downloadedIds.count { it in this }
 
 internal fun CustomThreadList.bookshelfTitle(): String =
     name.takeIf(String::isNotBlank)
@@ -37,58 +68,18 @@ internal fun filterBookshelfItems(
 ): List<CustomListOverviewItem> = when (filter) {
     BookshelfFilter.ALL -> items
     BookshelfFilter.UNREAD -> {
-        val read = if (unreadCounts == null) readThreadIds.denseMembership(items.size) else null
-        items.filterTo(ArrayList(items.size)) { item ->
-            when {
-                unreadCounts != null -> unreadCounts.count(item) > 0
-                item.threadIds.size > readThreadIds.size -> true
-                read != null -> item.threadIds.any { !read.contains(it) }
-                else -> !readThreadIds.containsAll(item.threadIds)
-            }
-        }
+        val read = unreadCounts?.readIds ?: readThreadIds.toThreadIdSet()
+        items.filterTo(ArrayList(items.size)) { it.threadIds.hasUnread(read) }
     }
     BookshelfFilter.DOWNLOADED -> {
-        val downloaded = downloadedThreadIds.denseMembership(items.size)
+        val downloaded = downloadedThreadIds.toThreadIdSet()
         items.filterTo(ArrayList(items.size)) { item ->
-            if (downloaded == null) intersects(item.threadIds, downloadedThreadIds)
-            else item.threadIds.any { downloaded.contains(it) }
+            val ids = item.threadIds
+            if (ids.size <= downloaded.size) ids.any { it in downloaded } else downloaded.any { it in ids }
         }
     }
     BookshelfFilter.BANGUMI_BOUND -> items.filterTo(ArrayList(items.size)) { it.list.bangumi != null }
     BookshelfFilter.BANGUMI_UNBOUND -> items.filterTo(ArrayList(items.size)) { it.list.bangumi == null }
-}
-
-private fun <T> intersects(ids: Set<T>, other: Set<T>): Boolean =
-    if (ids.size <= other.size) ids.any { it in other } else other.any { it in ids }
-
-private class DenseMembership(private val start: Int, private val present: IntArray) {
-    fun contains(id: Int): Boolean {
-        val index = id - start
-        return index in present.indices && present[index] != 0
-    }
-
-    fun countMissing(ids: Set<Int>): Int {
-        var missing = ids.size
-        for (id in ids) {
-            val index = id - start
-            if (index in present.indices) missing -= present[index]
-        }
-        return missing
-    }
-}
-
-private fun Set<Int>.denseMembership(listCount: Int): DenseMembership? {
-    if (listCount < 64 || size !in 1..16384 || size / 4 > listCount) return null
-    var min = Int.MAX_VALUE
-    var max = Int.MIN_VALUE
-    for (id in this) {
-        min = minOf(min, id)
-        max = maxOf(max, id)
-        if (max.toLong() - min > size * 8) return null
-    }
-    val present = IntArray(max - min + 1)
-    for (id in this) present[id - min] = 1
-    return DenseMembership(min, present)
 }
 
 internal fun sortCustomListOverviewItems(
@@ -100,17 +91,27 @@ internal fun sortCustomListOverviewItems(
     if (sort == CustomListOverviewSort.DEFAULT) return items
     if (items.size < 2) return items.toList()
     if (sort != CustomListOverviewSort.UNREAD_DESC) return items.inBookshelfOrder(sort)
-    val read = if (unreadCounts == null) readThreadIds.denseMembership(items.size) else null
+    val read = unreadCounts?.readIds ?: readThreadIds.toThreadIdSet()
+    items.byExistingRank(readIds = read) { it.unreadRank }?.let { return it }
     val ordered = items.inBookshelfOrder(sort)
+    val sorted = sortByUnreadCount(ordered, read, unreadCounts)
+    if (sorted.size >= MIN_RANKED_SIZE) {
+        val group = RankGroup(sorted.size, readIds = read)
+        for (index in sorted.indices) sorted[index].unreadRank = ItemRank(group, index)
+    }
+    return sorted
+}
+
+private fun sortByUnreadCount(
+    ordered: List<CustomListOverviewItem>,
+    read: IntSet,
+    unreadCounts: BookshelfUnreadCounts?,
+): List<CustomListOverviewItem> {
     val counts = IntArray(ordered.size)
     var max = 0
     for (index in ordered.indices) {
         val item = ordered[index]
-        val count = when {
-            unreadCounts != null -> unreadCounts.count(item)
-            read != null -> read.countMissing(item.threadIds)
-            else -> unreadCustomListThreadCount(item.threadIds, readThreadIds)
-        }
+        val count = unreadCounts?.count(item) ?: countMissing(item.threadIds, read)
         counts[index] = count
         if (count > max) max = count
     }
@@ -132,8 +133,7 @@ internal fun sortCustomListOverviewItems(
 }
 
 private fun List<CustomListOverviewItem>.inBookshelfOrder(sort: CustomListOverviewSort): List<CustomListOverviewItem> {
-    val slot = sort.ordinal
-    byExistingRank { it.ranks[slot] }?.let { return it }
+    byExistingRank { it.cachedRank(sort) }?.let { return it }
     val comparator = when (sort) {
         CustomListOverviewSort.NAME_ASC -> compareBy<CustomListOverviewItem> { it.sortTitle }
         CustomListOverviewSort.SCORE_DESC -> compareByDescending { it.list.bangumi?.score }
@@ -148,7 +148,7 @@ private fun List<CustomListOverviewItem>.inBookshelfOrder(sort: CustomListOvervi
             if (comparator.compare(sorted[index - 1], sorted[index]) == 0) return sorted
         }
         val group = RankGroup(size)
-        for (index in sorted.indices) sorted[index].ranks[slot] = ItemRank(group, index)
+        for (index in sorted.indices) sorted[index].cacheRank(sort, ItemRank(group, index))
     }
     return sorted
 }
@@ -156,13 +156,14 @@ private fun List<CustomListOverviewItem>.inBookshelfOrder(sort: CustomListOvervi
 internal fun unreadCustomListThreadCount(
     threadIds: Set<Int>,
     readThreadIds: Set<Int>,
-): Int = if (readThreadIds.isEmpty()) threadIds.size else countMissing(threadIds, readThreadIds)
-
-private fun <T> countMissing(ids: Set<T>, other: Set<T>): Int {
-    var count = 0
-    for (id in ids) if (id !in other) count++
-    return count
+): Int = if (threadIds.size <= readThreadIds.size) {
+    threadIds.count { it !in readThreadIds }
+} else {
+    threadIds.size - readThreadIds.count { it in threadIds }
 }
+
+private fun countMissing(ids: IntSet, other: IntSet): Int =
+    if (ids.size <= other.size) ids.count { it !in other } else ids.size - other.count { it in ids }
 
 internal sealed interface SyncTimeBadge {
     data object Never : SyncTimeBadge

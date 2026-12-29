@@ -23,6 +23,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
 
+private val SearchKeyboardOptions = KeyboardOptions(imeAction = ImeAction.Search)
+
 @Composable
 internal fun LocalSearchField(
     query: String,
@@ -33,6 +35,9 @@ internal fun LocalSearchField(
 ) {
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val keyboardActions = remember(keyboardController) {
+        KeyboardActions(onSearch = { keyboardController?.hide() })
+    }
 
     LaunchedEffect(autoFocus) {
         if (autoFocus) focusRequester.requestFocus()
@@ -47,8 +52,8 @@ internal fun LocalSearchField(
             .focusRequester(focusRequester),
         label = { Text(label) },
         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-        trailingIcon = {
-            if (query.isNotEmpty()) {
+        trailingIcon = if (query.isNotEmpty()) {
+            {
                 IconButton(onClick = { onQueryChange("") }) {
                     Icon(
                         Icons.Rounded.Clear,
@@ -56,9 +61,9 @@ internal fun LocalSearchField(
                     )
                 }
             }
-        },
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
+        } else null,
+        keyboardOptions = SearchKeyboardOptions,
+        keyboardActions = keyboardActions,
         singleLine = true,
     )
 }

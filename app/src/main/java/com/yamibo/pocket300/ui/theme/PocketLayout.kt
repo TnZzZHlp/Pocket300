@@ -6,6 +6,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
@@ -31,5 +32,7 @@ internal fun pocketCardColors(
 ) = CardDefaults.cardColors(containerColor = containerColor)
 
 @Composable
-internal fun pocketCardBorder(): BorderStroke =
-    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+internal fun pocketCardBorder(): BorderStroke {
+    val color = MaterialTheme.colorScheme.outlineVariant
+    return remember(color) { BorderStroke(1.dp, color) }
+}

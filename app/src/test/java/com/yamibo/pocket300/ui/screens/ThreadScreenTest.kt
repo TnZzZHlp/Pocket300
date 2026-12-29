@@ -172,6 +172,20 @@ class ThreadScreenTest {
     }
 
     @Test
+    fun ratingStepsRespectGapsLimitsAndInvalidCurrentScores() {
+        val positive = ratingOption(minScore = 3, maxScore = 6, remainingToday = 4)
+        val negative = ratingOption(minScore = -6, maxScore = -3, remainingToday = 4)
+
+        assertEquals(3, adjacentPostRatingScore(positive, 0, 1))
+        assertEquals(0, adjacentPostRatingScore(positive, 3, -1))
+        assertEquals(4, adjacentPostRatingScore(positive, 4, 1))
+        assertEquals(-3, adjacentPostRatingScore(negative, -6, -1))
+        assertEquals(0, adjacentPostRatingScore(negative, -3, 1))
+        assertEquals(-4, adjacentPostRatingScore(negative, -4, -1))
+        assertEquals(0, adjacentPostRatingScore(negative.copy(remainingToday = 2), 0, -1))
+    }
+
+    @Test
     fun enablesRatingSubmissionOnlyForAllowedNonZeroScore() {
         val option = ratingOption(minScore = -3, maxScore = 3, remainingToday = 2)
         val form = YamiboPostRatingForm(
@@ -207,6 +221,9 @@ class ThreadScreenTest {
 
         assertFalse(canSubmitPostRating(form, mapOf(option.creditId to 1, 2 to 3)))
         assertFalse(canSubmitPostRating(form, mapOf(option.creditId to 1, 99 to 1)))
+        assertFalse(canSubmitPostRating(form, mapOf(option.creditId to 1, 99 to 0)))
+        assertTrue(canSubmitPostRating(form, mapOf(2 to -1)))
+        assertTrue(canSubmitPostRating(form, mapOf(option.creditId to 1, 2 to 0)))
     }
 
     @Test
@@ -567,12 +584,17 @@ class ThreadScreenTest {
         val originalPosterOnly = downloaded.toThreadContent(authorId = thread.author.id)
 
         assertEquals(listOf(2000, 2001, 2002), content.posts.map(YamiboPost::id))
+        assertSame(downloaded.snapshot.posts, content.posts)
         assertSame(poll, content.page.poll)
         assertEquals(2, content.page.pagination.totalPages)
         assertEquals(3, content.page.pagination.totalPosts)
         assertEquals(listOf(2000, 2002), originalPosterOnly.posts.map(YamiboPost::id))
         assertEquals(2, originalPosterOnly.page.pagination.totalPosts)
         assertEquals(2, downloadedTargetPage(downloaded, 3, 0, 1))
+        assertEquals(1, content.displayPageAt(3))
+        assertEquals(2, content.displayPageAt(4))
+        assertEquals(2, originalPosterOnly.displayPageAt(3))
+        assertEquals(2, content.copy(page = content.page.copy(poll = null)).displayPageAt(3))
     }
 
     private fun threadContent(

@@ -1,11 +1,70 @@
 package com.yamibo.pocket300.ui
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.yamibo.pocket300.data.ReadingHistoryEntry
 import kotlin.math.abs
 
-internal val LocalReadingHistory = staticCompositionLocalOf<Map<Int, ReadingHistoryEntry>> {
+internal val LocalReadingHistory = compositionLocalOf<Map<Int, ReadingHistoryEntry>> {
     emptyMap()
+}
+
+@Stable
+internal class ReadingHistoryState(
+    initial: Map<Int, ReadingHistoryEntry> = emptyMap(),
+) {
+    var entries by mutableStateOf(initial)
+}
+
+internal val LocalReadingHistoryState = staticCompositionLocalOf<ReadingHistoryState?> { null }
+
+@Composable
+internal fun rememberReadingHistoryEntries(): Map<Int, ReadingHistoryEntry> {
+    val state = LocalReadingHistoryState.current
+    return state?.entries ?: LocalReadingHistory.current
+}
+
+@Composable
+internal fun rememberReadingHistoryCount(): Int {
+    val state = LocalReadingHistoryState.current
+    if (state != null) {
+        return remember(state) { derivedStateOf { state.entries.size } }.value
+    }
+    return LocalReadingHistory.current.size
+}
+
+@Composable
+internal fun rememberIsThreadRead(threadId: Int): Boolean {
+    val state = LocalReadingHistoryState.current
+    if (state != null) {
+        return remember(threadId, state) { derivedStateOf { threadId in state.entries } }.value
+    }
+    return threadId in LocalReadingHistory.current
+}
+
+@Composable
+internal fun rememberThreadLastReadFloor(threadId: Int): Int? {
+    val state = LocalReadingHistoryState.current
+    if (state != null) {
+        return remember(threadId, state) { derivedStateOf { state.entries[threadId]?.lastReadFloor } }.value
+    }
+    return LocalReadingHistory.current[threadId]?.lastReadFloor
+}
+
+@Composable
+internal fun rememberReadingHistoryEntry(threadId: Int): ReadingHistoryEntry? {
+    val state = LocalReadingHistoryState.current
+    if (state != null) {
+        return remember(threadId, state) { derivedStateOf { state.entries[threadId] } }.value
+    }
+    return LocalReadingHistory.current[threadId]
 }
 
 internal const val RESUME_PROMPT_MIN_FLOOR = 4
@@ -91,16 +150,25 @@ internal fun hasThreadScrollEngagement(
     current: ListScrollPosition,
     thresholdPx: Int,
     minItemDelta: Int = THREAD_READ_ENGAGEMENT_MIN_ITEM_DELTA,
+): Boolean = hasThreadScrollEngagement(
+    baseline, current.firstVisibleItemIndex, current.firstVisibleItemScrollOffset, thresholdPx, minItemDelta,
+)
+
+internal fun hasThreadScrollEngagement(
+    baseline: ListScrollPosition,
+    index: Int,
+    offset: Int,
+    thresholdPx: Int,
+    minItemDelta: Int = THREAD_READ_ENGAGEMENT_MIN_ITEM_DELTA,
 ): Boolean {
     val safeThreshold = thresholdPx.coerceAtLeast(1)
-    if (abs(current.firstVisibleItemIndex - baseline.firstVisibleItemIndex) >= minItemDelta.coerceAtLeast(1)) {
+    if (abs(index - baseline.firstVisibleItemIndex) >= minItemDelta.coerceAtLeast(1)) {
         return true
     }
     return when {
-        current.firstVisibleItemIndex == baseline.firstVisibleItemIndex ->
-            abs(current.firstVisibleItemScrollOffset - baseline.firstVisibleItemScrollOffset) >= safeThreshold
-        current.firstVisibleItemIndex > baseline.firstVisibleItemIndex ->
-            current.firstVisibleItemScrollOffset >= safeThreshold
+        index == baseline.firstVisibleItemIndex ->
+            abs(offset - baseline.firstVisibleItemScrollOffset) >= safeThreshold
+        index > baseline.firstVisibleItemIndex -> offset >= safeThreshold
         else ->
             baseline.firstVisibleItemScrollOffset >= safeThreshold
     }

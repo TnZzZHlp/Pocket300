@@ -36,8 +36,10 @@ internal class BookshelfCoverCache(
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
-    private val inFlight = ConcurrentHashMap<String, Deferred<File?>>()
+    private val inFlight = ConcurrentHashMap<String, Deferred<BookshelfCoverFetchResult?>>()
     private val activeTempFiles = mutableSetOf<String>()
+    private val publicationLock = Any()
+    private var publishedDuringPrune: MutableSet<String>? = null
     private val prefetchPermits = Semaphore(permits = 3)
     private val maintenance = Mutex()
     private var cacheGeneration = 0L
@@ -48,11 +50,11 @@ internal class BookshelfCoverCache(
     suspend fun ensureCached(url: String?): BookshelfCoverFetchResult? {
         val normalized = normalizeUrl(url) ?: return null
         val fileName = cacheFileName(normalized)
+        cachedFile(fileName)?.let { return BookshelfCoverFetchResult(it, fromDiskCache = true) }
         val download = synchronized(inFlight) {
-            cachedFile(fileName)?.let { return BookshelfCoverFetchResult(it, fromDiskCache = true) }
             inFlight[fileName] ?: createDownload(normalized, fileName)
         }
-        return download.await()?.let { BookshelfCoverFetchResult(it, fromDiskCache = false) }
+        return download.await()
     }
 
     fun prefetch(urls: Collection<String>): Job = scope.launch {
@@ -113,20 +115,28 @@ internal class BookshelfCoverCache(
         deleted
     }
 
+    @Synchronized
     fun pruneUnused(activeUrls: Collection<String>): Int {
         val activeFileNames = activeUrls.mapNotNull(::normalizeUrl).mapTo(mutableSetOf(), ::cacheFileName)
         val staleBefore = nowMillis() - STALE_TEMP_AGE_MILLIS
-        val deleted = synchronized(inFlight) {
-            cacheDirectory.listFiles().orEmpty().count { file ->
-                if (!file.isFile) return@count false
+        val published = mutableSetOf<String>()
+        synchronized(publicationLock) { publishedDuringPrune = published }
+        val deleted = try {
+            val files = cacheDirectory.listFiles().orEmpty()
+            val protectedNames = synchronized(inFlight) { activeTempFiles + inFlight.keys }
+            files.count { file ->
                 val name = file.name
-                val unused = when {
-                    ".tmp." in name -> name !in activeTempFiles && file.lastModified() < staleBefore
-                    name.endsWith(".img") -> name !in activeFileNames && !inFlight.containsKey(name)
+                if (name in protectedNames || name in activeFileNames || !file.isFile) return@count false
+                when {
+                    ".tmp." in name -> file.lastModified() < staleBefore && file.delete()
+                    name.endsWith(".img") -> synchronized(publicationLock) {
+                        name !in published && !inFlight.containsKey(name) && file.delete()
+                    }
                     else -> false
                 }
-                unused && file.delete()
             }
+        } finally {
+            synchronized(publicationLock) { publishedDuringPrune = null }
         }
         if (deleted > 0) AppLogger.debug(TAG) { "Pruned $deleted unused bookshelf cover files" }
         return deleted
@@ -135,27 +145,31 @@ internal class BookshelfCoverCache(
     private fun cachedFile(fileName: String): File? =
         File(cacheDirectory, fileName).takeIf { it.isFile && it.length() > 0L }
 
-    private fun createDownload(url: String, fileName: String): Deferred<File?> {
+    private fun createDownload(url: String, fileName: String): Deferred<BookshelfCoverFetchResult?> {
         val target = File(cacheDirectory, fileName)
         val temp = File(cacheDirectory, "$fileName.tmp.${UUID.randomUUID()}")
-        lateinit var download: Deferred<File?>
+        lateinit var download: Deferred<BookshelfCoverFetchResult?>
         download = scope.async(start = CoroutineStart.LAZY) {
             try {
+                cachedFile(fileName)?.let { return@async BookshelfCoverFetchResult(it, fromDiskCache = true) }
                 if (!cacheDirectory.isDirectory && !cacheDirectory.mkdirs() && !cacheDirectory.isDirectory) {
                     throw IOException("Could not create bookshelf cover directory")
                 }
                 downloadToFile(url, temp)
                 ensureActive()
                 if (!validateImageFile(temp)) throw IOException("Invalid bookshelf cover image")
-                synchronized(inFlight) {
-                    if (inFlight[fileName] !== download) return@async null
-                    try {
-                        Files.move(temp.toPath(), target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
-                    } catch (_: AtomicMoveNotSupportedException) {
-                        Files.move(temp.toPath(), target.toPath(), REPLACE_EXISTING)
+                synchronized(publicationLock) {
+                    synchronized(inFlight) {
+                        if (inFlight[fileName] !== download) return@async null
+                        try {
+                            Files.move(temp.toPath(), target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+                        } catch (_: AtomicMoveNotSupportedException) {
+                            Files.move(temp.toPath(), target.toPath(), REPLACE_EXISTING)
+                        }
                     }
-                    target
+                    publishedDuringPrune?.add(fileName)
                 }
+                BookshelfCoverFetchResult(target, fromDiskCache = false)
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {

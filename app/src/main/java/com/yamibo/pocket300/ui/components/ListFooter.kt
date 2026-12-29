@@ -21,7 +21,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.ui.LocalScreenRefreshing
-import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 internal fun SectionLabel(text: String) {
@@ -104,23 +103,24 @@ internal fun AutoLoadNextPage(
     onLoadMore: () -> Unit,
     prefetchDistance: Int = DEFAULT_AUTO_LOAD_PREFETCH_DISTANCE,
 ) {
-    if (!hasNextPage || LocalScreenRefreshing.current) return
+    val canLoadMore by rememberUpdatedState(hasNextPage && !LocalScreenRefreshing.current)
     val currentOnLoadMore by rememberUpdatedState(onLoadMore)
     LaunchedEffect(listState, prefetchDistance) {
         snapshotFlow {
+            if (!canLoadMore || !listState.isScrollInProgress || !listState.lastScrolledForward) {
+                return@snapshotFlow false
+            }
             val layoutInfo = listState.layoutInfo
             val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
             shouldAutoLoadNextPage(
-                isScrollInProgress = listState.isScrollInProgress,
-                lastScrolledForward = listState.lastScrolledForward,
+                isScrollInProgress = true,
+                lastScrolledForward = true,
                 lastVisibleIndex = lastVisibleIndex,
                 totalItemsCount = layoutInfo.totalItemsCount,
                 prefetchDistance = prefetchDistance,
             )
+        }.collect { shouldLoad ->
+            if (shouldLoad) currentOnLoadMore()
         }
-            .distinctUntilChanged()
-            .collect { shouldLoad ->
-                if (shouldLoad) currentOnLoadMore()
-            }
     }
 }

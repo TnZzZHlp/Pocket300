@@ -34,6 +34,8 @@ internal class ThreadAuthorRepository(
         require(cacheSize > 0)
     }
 
+    fun peekCached(threadId: Int): YamiboPostAuthor? = synchronized(cache) { cache[threadId]?.author }
+
     suspend fun resolve(
         threadId: Int,
         knownAuthor: YamiboPostAuthor?,
@@ -54,7 +56,7 @@ internal class ThreadAuthorRepository(
                 return@withLock cached.author ?: known
             }
             val resolved = requests.withPermit {
-                val supplied = synchronized(cache) { cache[threadId]?.author }
+                val supplied = peekCached(threadId)
                 if (supplied != null) supplied else {
                     try {
                         normalizedThreadAuthor(loadAuthor(threadId))

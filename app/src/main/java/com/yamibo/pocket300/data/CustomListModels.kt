@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.data
 
+import androidx.compose.runtime.Immutable
 import com.yamibo.pocket300.api.YamiboForum
 import com.yamibo.pocket300.api.YamiboForumCategory
 import com.yamibo.pocket300.api.YamiboForumIndex
@@ -16,6 +17,7 @@ enum class CustomListQuickReaderMode { AUTO, TEXT, IMAGES }
 
 enum class CustomListQuickReaderNavigation { AUTO, THREAD, FLOOR }
 
+@Immutable
 data class CustomThreadList(
     val id: Long,
     val name: String,
@@ -39,6 +41,7 @@ data class CustomThreadList(
     val quickReaderNavigation: CustomListQuickReaderNavigation = CustomListQuickReaderNavigation.AUTO,
 )
 
+@Immutable
 data class BangumiSubjectBinding(
     val subjectId: Int,
     val subjectType: Int,
@@ -67,6 +70,7 @@ data class BangumiSubjectBinding(
 internal fun CustomThreadList.shouldAutoDownloadAddedThreads(addedThreadCount: Int): Boolean =
     autoDownloadNewThreads && lastSyncedAt != null && addedThreadCount > 0
 
+@Immutable
 data class CustomListThread(
     val listId: Long,
     val threadId: Int,
@@ -84,7 +88,15 @@ data class CustomListThread(
 ) {
     @Volatile
     internal var publicationRank: ItemRank? = null
+
+    @Volatile
+    internal var publicationDay: PublicationDay? = null
+
+    @Volatile
+    internal var lastMatchingQuery: String? = null
 }
+
+internal class PublicationDay(val epochDay: Long, val relativeTo: Long = Long.MIN_VALUE)
 
 internal fun parseCustomListSearchType(value: String): YamiboThreadSearchType =
     runCatching { YamiboThreadSearchType.valueOf(value.uppercase()) }

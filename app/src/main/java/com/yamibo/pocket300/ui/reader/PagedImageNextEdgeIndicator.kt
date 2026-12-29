@@ -15,10 +15,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
@@ -31,69 +33,67 @@ internal fun pagedImageNextFooterLabels(
     nextThreadTitle: String?,
     nextFloorNumber: Int?,
 ): ReaderNextFooterLabels {
-    val pull = when {
-        threadLabels != null -> when (direction) {
-            PagedImageNextPullDirection.LEFT -> if (nextThreadTitle != null) {
-                stringResource(R.string.reader_swipe_left_next_thread_titled, nextThreadTitle)
-            } else {
-                stringResource(R.string.reader_swipe_left_next_thread)
+    val resources = LocalResources.current
+    return remember(LocalConfiguration.current, direction, threadLabels, nextThreadTitle, nextFloorNumber) {
+        val pull = when {
+            threadLabels != null -> when (direction) {
+                PagedImageNextPullDirection.LEFT -> if (nextThreadTitle != null) {
+                    resources.getString(R.string.reader_swipe_left_next_thread_titled, nextThreadTitle)
+                } else {
+                    resources.getString(R.string.reader_swipe_left_next_thread)
+                }
+                PagedImageNextPullDirection.RIGHT -> if (nextThreadTitle != null) {
+                    resources.getString(R.string.reader_swipe_right_next_thread_titled, nextThreadTitle)
+                } else {
+                    resources.getString(R.string.reader_swipe_right_next_thread)
+                }
+                PagedImageNextPullDirection.UP -> threadLabels.pull
             }
-            PagedImageNextPullDirection.RIGHT -> if (nextThreadTitle != null) {
-                stringResource(R.string.reader_swipe_right_next_thread_titled, nextThreadTitle)
-            } else {
-                stringResource(R.string.reader_swipe_right_next_thread)
-            }
-            PagedImageNextPullDirection.UP -> threadLabels.pull
+            nextFloorNumber != null -> resources.getString(
+                when (direction) {
+                    PagedImageNextPullDirection.LEFT -> R.string.reader_swipe_left_next_floor_numbered
+                    PagedImageNextPullDirection.RIGHT -> R.string.reader_swipe_right_next_floor_numbered
+                    PagedImageNextPullDirection.UP -> R.string.reader_pull_next_floor_numbered
+                },
+                nextFloorNumber,
+            )
+            else -> resources.getString(
+                when (direction) {
+                    PagedImageNextPullDirection.LEFT -> R.string.reader_swipe_left_next_floor
+                    PagedImageNextPullDirection.RIGHT -> R.string.reader_swipe_right_next_floor
+                    PagedImageNextPullDirection.UP -> R.string.reader_pull_next_floor
+                },
+            )
         }
-        nextFloorNumber != null -> stringResource(
-            when (direction) {
-                PagedImageNextPullDirection.LEFT -> R.string.reader_swipe_left_next_floor_numbered
-                PagedImageNextPullDirection.RIGHT -> R.string.reader_swipe_right_next_floor_numbered
-                PagedImageNextPullDirection.UP -> R.string.reader_pull_next_floor_numbered
+        threadLabels?.copy(pull = pull) ?: ReaderNextFooterLabels(
+            pull = pull,
+            release = if (nextFloorNumber != null) {
+                resources.getString(R.string.reader_release_next_floor_numbered, nextFloorNumber)
+            } else {
+                resources.getString(R.string.reader_release_next_floor)
             },
-            nextFloorNumber,
-        )
-        else -> stringResource(
-            when (direction) {
-                PagedImageNextPullDirection.LEFT -> R.string.reader_swipe_left_next_floor
-                PagedImageNextPullDirection.RIGHT -> R.string.reader_swipe_right_next_floor
-                PagedImageNextPullDirection.UP -> R.string.reader_pull_next_floor
-            },
+            loading = resources.getString(R.string.reader_loading_next_floor),
+            last = resources.getString(R.string.reader_last_floor),
         )
     }
-    return threadLabels?.copy(pull = pull) ?: ReaderNextFooterLabels(
-        pull = pull,
-        release = if (nextFloorNumber != null) {
-            stringResource(R.string.reader_release_next_floor_numbered, nextFloorNumber)
-        } else {
-            stringResource(R.string.reader_release_next_floor)
-        },
-        loading = stringResource(R.string.reader_loading_next_floor),
-        last = stringResource(R.string.reader_last_floor),
-    )
 }
 
 @Composable
 internal fun PagedImageNextEdgeIndicator(
     direction: PagedImageNextPullDirection,
-    pullState: PagedImageNextPullState,
+    pullController: PagedImageNextPullController,
     hasNextFloor: Boolean,
     switchingFloor: Boolean,
     labels: ReaderNextFooterLabels,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val ready = pullState.readyToTrigger && !switchingFloor && hasNextFloor
+    val ready = pullController.readyToTrigger && !switchingFloor && hasNextFloor
     val contentColor = if (ready) colors.onPrimaryContainer else colors.inverseOnSurface
     val arrowRotation = animateFloatAsState(
         targetValue = if (ready) 180f else 0f,
         animationSpec = PocketMotion.floatPullSpring(),
         label = "pagedNextArrowRotation",
-    )
-    val animatedPullDistance = animateFloatAsState(
-        targetValue = pullState.pullDistancePx,
-        animationSpec = PocketMotion.floatPullSpring(),
-        label = "pagedNextPullOffset",
     )
     val baseRotation = when (direction) {
         PagedImageNextPullDirection.LEFT -> 90f
@@ -103,7 +103,7 @@ internal fun PagedImageNextEdgeIndicator(
 
     Surface(
         modifier = modifier.widthIn(max = 280.dp).graphicsLayer {
-            val offset = direction.toOffset(animatedPullDistance.value * 0.25f)
+            val offset = direction.toOffset(pullController.pullDistancePx * 0.25f)
             translationX = offset.x
             translationY = offset.y
         },

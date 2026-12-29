@@ -19,32 +19,41 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.data.BangumiCollectionImporter
 import com.yamibo.pocket300.data.BangumiImportCandidate
 import com.yamibo.pocket300.data.BangumiSession
+import com.yamibo.pocket300.ui.BookshelfCoverThumbnailWidth
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.components.LocalSearchMatcher
+import com.yamibo.pocket300.ui.icons.AutoStories
 import com.yamibo.pocket300.ui.load
 import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun BangumiImportScreen(
@@ -63,18 +72,15 @@ internal fun BangumiImportScreen(
     var subjectType by rememberSaveable { mutableStateOf<Int?>(1) }
     var collectionType by rememberSaveable { mutableStateOf<Int?>(3) }
     var grid by rememberSaveable { mutableStateOf(true) }
-    var searchDraft by rememberSaveable { mutableStateOf("") }
     var searchKeyword by rememberSaveable { mutableStateOf("") }
     var collectionQuery by rememberSaveable { mutableStateOf("") }
     var includeAliases by rememberSaveable { mutableStateOf(false) }
     val collectionAccountId = if (myCollections) account?.user?.userId else null
     val needsSignIn = myCollections && collectionAccountId == null
-    var selected by remember(myCollections, collectionAccountId) {
-        mutableStateOf<Map<Int, BangumiImportCandidate>>(emptyMap())
-    }
+    val selected = remember(myCollections, collectionAccountId) { BangumiImportSelection() }
     var boundIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
-    var progress by remember { mutableStateOf<BangumiImportProgress?>(null) }
-    val importing = progress != null
+    val progress = remember { mutableStateOf<BangumiImportProgress?>(null) }
+    val importing by remember { derivedStateOf { progress.value != null } }
 
     val pagination = remember(importer, myCollections, collectionAccountId, subjectType, collectionType, searchKeyword) {
         BangumiImportPagination()
@@ -85,7 +91,7 @@ internal fun BangumiImportScreen(
         when (val result = load {
             if (offset == 0) {
                 boundIds = importer.loadBoundSubjectIds()
-                selected = selected - boundIds
+                selected.removeBound(boundIds)
             }
             if (myCollections) {
                 importer.loadMyCollections(subjectType, collectionType, offset = offset)
@@ -95,7 +101,7 @@ internal fun BangumiImportScreen(
         }) {
             is LoadState.Ready -> {
                 val page = result.value
-                pagination.entries = (pagination.entries + page.data).distinctBy { it.subjectId }
+                pagination.append(page.data)
                 pagination.nextOffset = page.nextOffset?.takeIf { it > offset }
             }
             is LoadState.Failed -> pagination.failed = true
@@ -114,21 +120,22 @@ internal fun BangumiImportScreen(
         }
     }
     val selectable = remember(visible, boundIds) { visible.filterNot { it.subjectId in boundIds } }
-    val currentSelection = selected
-    val allVisibleSelected = remember(selectable, currentSelection) {
-        selectable.isNotEmpty() && selectable.all { it.subjectId in currentSelection }
+    val allVisibleSelected by remember(selectable, selected) {
+        derivedStateOf {
+            selectable.isNotEmpty() && selected.count >= selectable.size && selectable.all { it.subjectId in selected }
+        }
     }
 
     fun importSelected() {
-        if (progress != null || selected.isEmpty()) return
-        val batch = selected.values.toList()
+        if (importing || selected.count == 0) return
+        val batch = selected.batch()
         val useAliases = includeAliases
         focusManager.clearFocus()
-        progress = BangumiImportProgress(0, batch.size)
+        progress.value = BangumiImportProgress(0, batch.size)
         scope.launch {
             try {
                 val result = importer.importCandidates(batch, useAliases) { completed, total ->
-                    progress = BangumiImportProgress(completed, total)
+                    progress.value = BangumiImportProgress(completed, total)
                 }
                 val message = if (result.skippedCount == 0 && result.failedCount == 0) {
                     resources.getString(R.string.bangumi_import_success, result.importedCount)
@@ -141,7 +148,7 @@ internal fun BangumiImportScreen(
                 Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 if (result.importedCount > 0 || result.failedCount == 0) onImported()
             } finally {
-                progress = null
+                progress.value = null
             }
         }
     }
@@ -151,31 +158,23 @@ internal fun BangumiImportScreen(
         modifier = Modifier.imePadding(),
         topBar = {
             BangumiImportTopBar(
-                query = if (myCollections) collectionQuery else searchDraft,
+                searchKeyword = searchKeyword,
+                collectionQuery = collectionQuery,
+                debounceCollections = entries.size >= 100,
                 myCollections = myCollections,
                 grid = grid,
                 enabled = !importing,
                 searchEnabled = !importing && !needsSignIn,
-                canClear = if (myCollections) collectionQuery.isNotEmpty()
-                    else searchDraft.isNotEmpty() || searchKeyword.isNotEmpty(),
                 onBack = onBack,
-                onQueryChange = { if (myCollections) collectionQuery = it else searchDraft = it },
-                onSearch = { if (!myCollections) searchKeyword = searchDraft.trim() },
-                onClear = {
-                    if (myCollections) {
-                        collectionQuery = ""
-                    } else {
-                        searchDraft = ""
-                        searchKeyword = ""
-                    }
-                },
+                onCollectionQueryChange = { collectionQuery = it },
+                onSearch = { searchKeyword = it },
                 onToggleLayout = { grid = !grid },
             )
         },
         bottomBar = {
             val reducedMotion = rememberReducedMotion()
             AnimatedVisibility(
-                visible = selected.isNotEmpty() || importing,
+                visible = selected.count > 0 || importing,
                 enter = if (reducedMotion) {
                     fadeIn(PocketMotion.enterTween())
                 } else {
@@ -192,14 +191,14 @@ internal fun BangumiImportScreen(
                 BangumiImportActions(
                     includeAliases = includeAliases,
                     onIncludeAliasesChange = { includeAliases = it },
-                    selectedCount = selected.size,
+                    selectedCount = selected.count,
                     canSelectVisible = selectable.isNotEmpty(),
                     allVisibleSelected = allVisibleSelected,
                     onSelectVisible = {
-                        val visibleItems = selectable.associateBy { it.subjectId }
-                        selected = if (allVisibleSelected) selected - visibleItems.keys else selected + visibleItems
+                        val checked = !allVisibleSelected
+                        selectable.forEach { selected.setSelected(it, checked) }
                     },
-                    onClearSelection = { selected = emptyMap() },
+                    onClearSelection = selected::clear,
                     progress = progress,
                     onImport = ::importSelected,
                 )
@@ -229,12 +228,8 @@ internal fun BangumiImportScreen(
                         localQuery = collectionQuery.takeIf { myCollections },
                         grid = grid,
                         boundIds = boundIds,
-                        selectedIds = selected.keys,
+                        selected = selected,
                         enabled = !importing,
-                        onSelectedChange = { item, checked ->
-                            selected = if (checked) selected + (item.subjectId to item)
-                                else selected - item.subjectId
-                        },
                     )
                 }
             }
@@ -249,35 +244,44 @@ private fun BangumiImportResults(
     localQuery: String?,
     grid: Boolean,
     boundIds: Set<Int>,
-    selectedIds: Set<Int>,
+    selected: BangumiImportSelection,
     enabled: Boolean,
-    onSelectedChange: (BangumiImportCandidate, Boolean) -> Unit,
 ) {
     val gridState = rememberLazyGridState()
     LaunchedEffect(localQuery) {
         if (localQuery != null) gridState.requestScrollToItem(0)
     }
+    val placeholderIcon = rememberVectorPainter(Icons.Rounded.AutoStories)
+    val columns = if (grid) 3 else 1
+    val gridPadding = 12.dp
+    val spacing = 8.dp
+    val thumbnailWidth = if (grid) {
+        val availableWidth = LocalWindowInfo.current.containerDpSize.width - gridPadding * 2 - spacing * (columns - 1)
+        maxOf(BookshelfCoverThumbnailWidth, availableWidth / columns)
+    } else {
+        52.dp
+    }
     LazyVerticalGrid(
-        columns = GridCells.Fixed(if (grid) 3 else 1),
+        columns = GridCells.Fixed(columns),
         state = gridState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(gridPadding),
+        horizontalArrangement = Arrangement.spacedBy(spacing),
+        verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
-        items(visible, key = { it.subjectId }) { item ->
+        items(visible, key = { it.subjectId }, contentType = { grid }) { item ->
             val bound = item.subjectId in boundIds
-            val checked = item.subjectId in selectedIds && !bound
-            val onToggle: (Boolean) -> Unit = { onSelectedChange(item, it) }
+            val checked by remember(selected, item.subjectId, bound) { selected.checkedState(item.subjectId, bound) }
+            val onToggle: (Boolean) -> Unit = { selected.setSelected(item, it) }
             if (grid) {
-                BangumiImportCoverCard(item, bound, checked, enabled, onToggle)
+                BangumiImportCoverCard(item, bound, checked, enabled, placeholderIcon, thumbnailWidth, onToggle)
             } else {
-                BangumiImportRow(item, bound, checked, enabled, onToggle)
+                BangumiImportRow(item, bound, checked, enabled, placeholderIcon, thumbnailWidth, onToggle)
             }
         }
         val next = pagination.nextOffset
         if (pagination.loading || pagination.failed || visible.isEmpty() || next != null) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            item(key = "footer", contentType = "footer", span = { GridItemSpan(maxLineSpan) }) {
                 BangumiImportPageFooter(
                     loading = pagination.loading,
                     failed = pagination.failed,
@@ -292,15 +296,58 @@ private fun BangumiImportResults(
     }
 }
 
+internal class BangumiImportSelection {
+    private val selected = mutableStateMapOf<Int, BangumiImportCandidate>()
+    private val order = linkedSetOf<Int>()
+
+    val count by derivedStateOf { selected.size }
+
+    fun checkedState(subjectId: Int, bound: Boolean) = derivedStateOf { !bound && subjectId in selected }
+
+    operator fun contains(subjectId: Int): Boolean = subjectId in selected
+
+    fun setSelected(item: BangumiImportCandidate, checked: Boolean) {
+        if (checked) {
+            selected[item.subjectId] = item
+            order.add(item.subjectId)
+        } else {
+            selected.remove(item.subjectId)
+            order.remove(item.subjectId)
+        }
+    }
+
+    fun removeBound(boundIds: Set<Int>) {
+        order.removeAll(boundIds)
+        selected.keys.removeAll(boundIds)
+    }
+
+    fun clear() {
+        selected.clear()
+        order.clear()
+    }
+
+    fun batch(): List<BangumiImportCandidate> = order.map { selected.getValue(it) }
+}
+
 private data class BangumiImportPageRequest(val offset: Int, val attempt: Int = 0)
 
 private class BangumiImportPagination {
     var request by mutableStateOf(BangumiImportPageRequest(0))
         private set
+    private val subjectIds = HashSet<Int>()
     var entries by mutableStateOf<List<BangumiImportCandidate>>(emptyList())
+        private set
     var nextOffset by mutableStateOf<Int?>(null)
     var loading by mutableStateOf(true)
     var failed by mutableStateOf(false)
+
+    suspend fun append(page: List<BangumiImportCandidate>) {
+        val previous = entries
+        entries = withContext(Dispatchers.Default) {
+            val added = page.filter { subjectIds.add(it.subjectId) }
+            if (added.isEmpty()) previous else previous + added
+        }
+    }
 
     fun retry() = requestPage(request.copy(attempt = request.attempt + 1))
 

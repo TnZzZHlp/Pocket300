@@ -60,7 +60,7 @@ internal fun ReaderThreadContents(
                 contentPadding = PaddingValues(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                items(threads, key = { it.threadId }) { thread ->
+                items(threads, key = { it.threadId }, contentType = { "thread" }) { thread ->
                     Surface(
                         selected = thread.threadId == currentThreadId,
                         onClick = { onSelect(thread) },

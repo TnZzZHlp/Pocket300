@@ -485,6 +485,7 @@
     <string name="logs_filter_empty_title">没有符合条件的日志</string>
     <string name="logs_filter_empty_message">请选择其他日志级别。</string>
     <string name="logs_share">分享日志</string>
+    <string name="logs_copy_entry">复制此条日志</string>
     <string name="logs_share_subject">Pocket300 运行日志</string>
     <string name="logs_clear">清空日志</string>
     <string name="logs_clear_confirmation_title">清空本次运行日志？</string>
@@ -492,6 +493,7 @@
     <string name="logs_cancel">取消</string>
     <string name="favorites_title">收藏</string>
     <string name="profile_title">我的</string>
+    <string name="profile_login_monogram">百</string>
     <string name="profile_login_heading">登录百合会</string>
     <string name="profile_login_subtitle">连接账号后查看个人信息、私信和收藏内容。</string>
     <string name="profile_account_login">账号登录</string>

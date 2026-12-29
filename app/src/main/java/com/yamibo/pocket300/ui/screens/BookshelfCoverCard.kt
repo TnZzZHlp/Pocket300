@@ -64,13 +64,20 @@ import com.yamibo.pocket300.ui.BookshelfDisplaySettings
 import com.yamibo.pocket300.ui.BookshelfLayoutMode
 import com.yamibo.pocket300.ui.rememberBookshelfCoverRequest
 
+private val CoverTitleScrimBrush = Brush.verticalGradient(
+    0f to Color.Transparent,
+    0.35f to Color.Black.copy(alpha = 0.72f),
+    1f to Color.Black.copy(alpha = 0.86f),
+)
+private val BadgeShape = RoundedCornerShape(6.dp)
+
 @Composable
 internal fun BookshelfCover(
     list: CustomThreadList,
     modifier: Modifier = Modifier,
     thumbnailWidth: Dp = BookshelfCoverThumbnailWidth,
     placeholderIcon: Painter? = null,
-    overlay: @Composable BoxScope.() -> Unit = {},
+    clip: Boolean = true,
 ) {
     BookshelfCover(
         list.id,
@@ -80,7 +87,7 @@ internal fun BookshelfCover(
         persistCover = true,
         thumbnailWidth = thumbnailWidth,
         placeholderIcon = placeholderIcon,
-        overlay = overlay,
+        clip = clip,
     )
 }
 
@@ -93,6 +100,7 @@ internal fun BookshelfCover(
     persistCover: Boolean = false,
     thumbnailWidth: Dp? = null,
     placeholderIcon: Painter? = null,
+    clip: Boolean = true,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
@@ -101,34 +109,39 @@ internal fun BookshelfCover(
         1L -> colors.secondaryContainer to colors.onSecondaryContainer
         else -> colors.tertiaryContainer to colors.onTertiaryContainer
     }
-    val initial = remember(title) {
-        val trimmed = title.trimStart()
-        if (trimmed.isEmpty()) "" else trimmed.take(Character.charCount(trimmed.codePointAt(0)))
-    }
-    Box(
-        modifier.aspectRatio(2f / 3f).clip(MaterialTheme.shapes.medium).background(background),
-    ) {
-        Column(
-            modifier = Modifier.align(Alignment.Center).padding(bottom = 16.dp).clearAndSetSemantics {},
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (initial.isNotEmpty()) {
-                Text(initial, color = foreground, style = MaterialTheme.typography.headlineSmall)
+    val url = coverUrl?.takeIf(String::isNotBlank)
+    var loadFailed by remember(coverUrl) { mutableStateOf(false) }
+    val clipModifier = if (clip) Modifier.clip(MaterialTheme.shapes.medium) else Modifier
+    Box(modifier.aspectRatio(2f / 3f).then(clipModifier).background(background)) {
+        if (url == null || loadFailed) {
+            val initial = remember(title) {
+                val trimmed = title.trimStart()
+                if (trimmed.isEmpty()) "" else trimmed.take(Character.charCount(trimmed.codePointAt(0)))
             }
-            Icon(
-                placeholderIcon ?: rememberVectorPainter(Icons.Rounded.AutoStories),
-                null,
-                Modifier.size(16.dp),
-                tint = foreground,
-            )
+            Column(
+                modifier = Modifier.align(Alignment.Center).padding(bottom = 16.dp).clearAndSetSemantics {},
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (initial.isNotEmpty()) {
+                    Text(initial, color = foreground, style = MaterialTheme.typography.headlineSmall)
+                }
+                Icon(
+                    placeholderIcon ?: rememberVectorPainter(Icons.Rounded.AutoStories),
+                    null,
+                    Modifier.size(16.dp),
+                    tint = foreground,
+                )
+            }
         }
-        coverUrl?.takeIf(String::isNotBlank)?.let { url ->
+        if (url != null) {
             AsyncImage(
                 model = rememberBookshelfCoverRequest(url, persist = persistCover, thumbnailWidth = thumbnailWidth),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize(),
+                onError = { loadFailed = true },
+                onSuccess = { loadFailed = false },
             )
         }
         overlay()
@@ -169,12 +182,15 @@ internal fun BookshelfCoverCard(
         ),
     ) {
         if (settings.layoutMode == BookshelfLayoutMode.LIST) {
+            val keywords = remember(list.keywords) { list.keywords.joinToString(" · ") }
+            val nowMillis = remember(list.lastSyncedAt) { System.currentTimeMillis() }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BookshelfCover(list, Modifier.width(68.dp).then(coverModifier), coverThumbnailWidth, placeholderIcon) {
+                Box(Modifier.width(68.dp).then(coverModifier).clip(MaterialTheme.shapes.medium)) {
+                    BookshelfCover(list, Modifier.fillMaxWidth(), coverThumbnailWidth, placeholderIcon, clip = false)
                     if (refreshing) SyncIndicator(Modifier.align(Alignment.TopEnd).padding(4.dp))
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -188,7 +204,7 @@ internal fun BookshelfCoverCard(
                         stringResource(
                             R.string.custom_list_search_summary,
                             stringResource(list.searchType.labelResource()),
-                            list.keywords.joinToString(" · "),
+                            keywords,
                         ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -196,7 +212,7 @@ internal fun BookshelfCoverCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        bookshelfSyncTimeText(list.lastSyncedAt, System.currentTimeMillis()),
+                        bookshelfSyncTimeText(list.lastSyncedAt, nowMillis),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -240,20 +256,15 @@ internal fun BookshelfCoverCard(
         } else {
             val compact = settings.layoutMode == BookshelfLayoutMode.COMPACT_GRID
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                BookshelfCover(list, Modifier.fillMaxWidth().then(coverModifier), coverThumbnailWidth, placeholderIcon) {
+                Box(Modifier.fillMaxWidth().then(coverModifier).clip(MaterialTheme.shapes.medium)) {
+                    BookshelfCover(list, Modifier.fillMaxWidth(), coverThumbnailWidth, placeholderIcon, clip = false)
                     if (compact) {
                         Text(
                             title,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
-                                .background(
-                                    Brush.verticalGradient(
-                                        0f to Color.Transparent,
-                                        0.35f to Color.Black.copy(alpha = 0.72f),
-                                        1f to Color.Black.copy(alpha = 0.86f),
-                                    ),
-                                )
+                                .background(CoverTitleScrimBrush)
                                 .padding(start = 8.dp, end = 8.dp, top = 20.dp, bottom = 8.dp),
                             color = Color.White,
                             style = MaterialTheme.typography.titleSmall,
@@ -282,8 +293,8 @@ internal fun BookshelfCoverCard(
                 }
             }
         }
-        if (hasActions) {
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+        if (menuOpen && hasActions) {
+            DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
                 val dismiss = { menuOpen = false }
                 BookshelfMenuAction(
                     R.string.custom_list_refresh_single,
@@ -335,7 +346,7 @@ private fun ListRuleTag(icon: ImageVector, label: String) {
 private fun BookshelfBadges(downloaded: Int, unread: Int) {
     if (downloaded == 0 && unread == 0) return
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.clip(RoundedCornerShape(6.dp))) {
+    Row(Modifier.clip(BadgeShape)) {
         if (downloaded > 0) {
             CountBadge(
                 downloaded,

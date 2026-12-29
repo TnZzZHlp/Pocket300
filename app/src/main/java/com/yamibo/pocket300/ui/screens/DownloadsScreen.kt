@@ -2,7 +2,9 @@ package com.yamibo.pocket300.ui.screens
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.collection.IntIntMap
 import androidx.collection.MutableIntIntMap
+import androidx.collection.emptyIntIntMap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -39,12 +41,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -77,16 +82,20 @@ import com.yamibo.pocket300.ui.theme.pocketCardColors
 import com.yamibo.pocket300.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
+private const val DOWNLOAD_STATUS_SAMPLE_MS = 150L
 private val defaultDownloadSizeUnits = arrayOf("KB", "MB", "GB", "TB")
 private val downloadRecencyOrder = Comparator<DownloadListItem> { first, second ->
     val byTime = second.downloadedAt.compareTo(first.downloadedAt)
     if (byTime != 0) byTime else first.key.threadId.compareTo(second.key.threadId)
 }
 
+@Immutable
 internal data class DownloadListItem(
     val key: ThreadDownloadKey,
     val subject: String,
@@ -103,7 +112,7 @@ internal data class DownloadListItem(
     val queuePaused: Boolean = false,
 )
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class, FlowPreview::class)
 @Composable
 internal fun DownloadsScreen(
     sharedTransitionScope: SharedTransitionScope,
@@ -112,21 +121,34 @@ internal fun DownloadsScreen(
     onOpen: (DownloadedThread) -> Unit,
 ) {
     val context = LocalContext.current
-    val customListDatabase = remember(context) { CustomListDatabase.getInstance(context) }
     val repository = remember(context.applicationContext) {
         ThreadDownloadManager.getInstance(context.applicationContext)
     }
-    val statuses by repository.statuses.collectAsState()
+    val downloads by repository.downloads.collectAsState()
+    val downloadsByKey = remember(downloads) { downloads.associateBy(DownloadedThread::key) }
+    val latestDownloads by rememberUpdatedState(downloadsByKey)
+    val latestOnOpen by rememberUpdatedState(onOpen)
+    val onOpenKey: (ThreadDownloadKey) -> Unit = remember {
+        { key -> latestDownloads[key]?.let(latestOnOpen) }
+    }
+    var statuses by remember(repository) {
+        mutableStateOf<Map<ThreadDownloadKey, ThreadDownloadStatus>?>(null)
+    }
     val queueState by repository.queueState.collectAsState()
     val coroutineScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    val deleteFailedMessage = stringResource(R.string.downloads_delete_failed)
     val retryFailedMessage = stringResource(R.string.downloads_retry_failed)
-    var initialized by remember(repository) { mutableStateOf(false) }
+    val timePattern = stringResource(R.string.downloads_time_pattern)
+    val byteFormat = stringResource(R.string.downloads_size_bytes_format)
+    val sizeValueFormat = stringResource(R.string.downloads_size_value_format)
+    val sizeUnits = stringArrayResource(R.array.downloads_size_units)
+    val formatSize = remember(byteFormat, sizeValueFormat, sizeUnits.asList()) {
+        { bytes: Long -> formatDownloadSize(bytes, byteFormat, sizeValueFormat, sizeUnits) }
+    }
     var searchActive by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var pendingDelete by remember { mutableStateOf<DownloadListItem?>(null) }
-    var deleteAllPending by remember { mutableStateOf(false) }
+    val pendingDelete = remember { mutableStateOf<DownloadListItem?>(null) }
+    val deleteAllPending = remember { mutableStateOf(false) }
 
     fun closeSearch() {
         searchActive = false
@@ -137,24 +159,23 @@ internal fun DownloadsScreen(
 
     LaunchedEffect(repository) {
         repository.awaitInitialized()
-        initialized = true
+        statuses = repository.statuses.value
+        repository.statuses.sample(DOWNLOAD_STATUS_SAMPLE_MS).collect { statuses = it }
     }
 
-    val allItems = remember(statuses, queueState) {
-        statuses.values.map { status ->
+    val queuedPositions = remember(queueState.queuedKeys, queueState.activeKey) {
+        buildQueuedPositions(queueState.queuedKeys, queueState.activeKey)
+    }
+    val allItems = remember(statuses, queuedPositions, queueState.isPaused) {
+        statuses.orEmpty().values.map { status ->
             status.toDownloadListItem(
-                queuePosition = queueState.queuedPosition(status.key),
+                queuePosition = queuedPositions.getOrDefault(status.key.threadId, 0).takeIf { it > 0 },
                 queuePaused = queueState.isPaused && status.phase == ThreadDownloadPhase.QUEUED,
             )
         }
     }
-    val downloadsByKey = remember(statuses) {
-        statuses.values.mapNotNull(ThreadDownloadStatus::completed)
-            .associateBy(DownloadedThread::key)
-    }
-    val queueOrder = remember(queueState.activeKey, queueState.queuedKeys) { queueState.orderedKeys }
-    val visibleItems = remember(allItems, queueOrder, searchQuery) {
-        filterAndSortDownloads(allItems, searchQuery, queueOrder)
+    val visibleItems = remember(allItems, queuedPositions, searchQuery) {
+        filterAndSortDownloads(allItems, searchQuery, queuedPositions)
     }
 
     LaunchedEffect(searchQuery) {
@@ -185,7 +206,7 @@ internal fun DownloadsScreen(
                     )
                 }
             }
-            if (queueOrder.isNotEmpty()) {
+            if (queuedPositions.isNotEmpty()) {
                 IconButton(
                     onClick = {
                         coroutineScope.launch {
@@ -211,7 +232,7 @@ internal fun DownloadsScreen(
             }
             IconButton(
                 enabled = allItems.isNotEmpty(),
-                onClick = { deleteAllPending = true },
+                onClick = { deleteAllPending.value = true },
             ) {
                 Icon(
                     Icons.Rounded.DeleteSweep,
@@ -235,7 +256,7 @@ internal fun DownloadsScreen(
             }
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 when {
-                    !initialized -> Loading()
+                    statuses == null -> Loading()
 
                     allItems.isEmpty() -> {
                         EmptyState(
@@ -265,7 +286,7 @@ internal fun DownloadsScreen(
                                     stringResource(
                                         R.string.downloads_summary_strip,
                                         visibleItems.size,
-                                        formatDownloadSize(totalBytes),
+                                        remember(totalBytes, formatSize) { formatSize(totalBytes) },
                                     ),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -284,27 +305,16 @@ internal fun DownloadsScreen(
                                 items(
                                     items = visibleItems,
                                     key = { it.key.threadId },
+                                    contentType = { it.phase },
                                 ) { item ->
-                                    val completed = item.phase == ThreadDownloadPhase.COMPLETED
-                                    val cardModifier = if (completed) {
-                                        with(sharedTransitionScope) {
-                                            Modifier.sharedBounds(
-                                                rememberSharedContentState(
-                                                    threadSharedContentKey(item.key.threadId),
-                                                ),
-                                                animatedVisibilityScope,
-                                            )
-                                        }
-                                    } else {
-                                        Modifier
-                                    }
                                     DownloadCard(
                                         item = item,
-                                        modifier = cardModifier,
-                                        onOpen = {
-                                            downloadsByKey[item.key]?.let(onOpen)
-                                        },
-                                        onDelete = { pendingDelete = item },
+                                        sharedTransitionScope = sharedTransitionScope,
+                                        animatedVisibilityScope = animatedVisibilityScope,
+                                        timePattern = timePattern,
+                                        formatSize = formatSize,
+                                        onOpenKey = onOpenKey,
+                                        onDelete = { pendingDelete.value = item },
                                         onPrioritize = if (
                                             item.phase == ThreadDownloadPhase.QUEUED &&
                                             item.queuePosition != null &&
@@ -349,10 +359,31 @@ internal fun DownloadsScreen(
         }
     }
 
-    pendingDelete?.let { item ->
+    DownloadDeleteDialogs(
+        pendingDelete = pendingDelete,
+        deleteAllPending = deleteAllPending,
+        itemCount = allItems.size,
+        repository = repository,
+        closeSearch = ::closeSearch,
+    )
+}
+
+@Composable
+private fun DownloadDeleteDialogs(
+    pendingDelete: MutableState<DownloadListItem?>,
+    deleteAllPending: MutableState<Boolean>,
+    itemCount: Int,
+    repository: ThreadDownloadManager,
+    closeSearch: () -> Unit,
+) {
+    val coroutineScope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val customListDatabase = remember(context) { CustomListDatabase.getInstance(context) }
+    val deleteFailedMessage = stringResource(R.string.downloads_delete_failed)
+    pendingDelete.value?.let { item ->
         val isCompleted = item.phase == ThreadDownloadPhase.COMPLETED
         AlertDialog(
-            onDismissRequest = { pendingDelete = null },
+            onDismissRequest = { pendingDelete.value = null },
             title = {
                 Text(
                     stringResource(
@@ -376,14 +407,14 @@ internal fun DownloadsScreen(
                 )
             },
             dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) {
+                TextButton(onClick = { pendingDelete.value = null }) {
                     Text(stringResource(R.string.downloads_cancel))
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        pendingDelete = null
+                        pendingDelete.value = null
                         coroutineScope.launch {
                             try {
                                 repository.delete(item.key)
@@ -416,27 +447,27 @@ internal fun DownloadsScreen(
         )
     }
 
-    if (deleteAllPending) {
+    if (deleteAllPending.value) {
         AlertDialog(
-            onDismissRequest = { deleteAllPending = false },
+            onDismissRequest = { deleteAllPending.value = false },
             title = { Text(stringResource(R.string.downloads_delete_all_title)) },
             text = {
                 Text(
                     stringResource(
                         R.string.downloads_delete_all_message,
-                        allItems.size,
+                        itemCount,
                     ),
                 )
             },
             dismissButton = {
-                TextButton(onClick = { deleteAllPending = false }) {
+                TextButton(onClick = { deleteAllPending.value = false }) {
                     Text(stringResource(R.string.downloads_cancel))
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        deleteAllPending = false
+                        deleteAllPending.value = false
                         closeSearch()
                         coroutineScope.launch {
                             try {
@@ -463,27 +494,37 @@ internal fun DownloadsScreen(
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun DownloadCard(
     item: DownloadListItem,
-    modifier: Modifier,
-    onOpen: () -> Unit,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    timePattern: String,
+    formatSize: (Long) -> String,
+    onOpenKey: (ThreadDownloadKey) -> Unit,
     onDelete: () -> Unit,
     onPrioritize: (() -> Unit)?,
     onRetry: () -> Unit,
 ) {
-    val timePattern = stringResource(R.string.downloads_time_pattern)
-    val byteFormat = stringResource(R.string.downloads_size_bytes_format)
-    val sizeValueFormat = stringResource(R.string.downloads_size_value_format)
-    val sizeUnits = stringArrayResource(R.array.downloads_size_units)
     val eventTime = remember(item.downloadedAt, timePattern) {
         formatDownloadTime(item.downloadedAt, pattern = timePattern)
     }
     val completed = item.phase == ThreadDownloadPhase.COMPLETED
-    val openDescription = stringResource(R.string.downloads_open_item, item.subject)
-    val actionModifier = if (completed) {
+    val modifier = if (completed) {
+        with(sharedTransitionScope) {
+            Modifier.sharedBounds(
+                rememberSharedContentState(threadSharedContentKey(item.key.threadId)),
+                animatedVisibilityScope,
+            )
+        }
+    } else {
         Modifier
-            .clickable(onClick = onOpen)
+    }
+    val actionModifier = if (completed) {
+        val openDescription = stringResource(R.string.downloads_open_item, item.subject)
+        Modifier
+            .clickable { onOpenKey(item.key) }
             .semantics { contentDescription = openDescription }
     } else {
         Modifier
@@ -510,7 +551,7 @@ private fun DownloadCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                ThreadExternalLinkMenuButton(url = threadWebUrl(item.key.threadId))
+                ThreadExternalLinkMenuButton(urlProvider = { threadWebUrl(item.key.threadId) })
                 if (item.phase == ThreadDownloadPhase.FAILED) {
                     IconButton(onClick = onRetry) {
                         Icon(
@@ -589,12 +630,7 @@ private fun DownloadCard(
             }
             if (completed) {
                 Text(
-                    text = formatDownloadSize(
-                        sizeBytes = item.sizeBytes,
-                        byteFormat = byteFormat,
-                        valueFormat = sizeValueFormat,
-                        units = sizeUnits,
-                    ),
+                    text = remember(item.sizeBytes, formatSize) { formatSize(item.sizeBytes) },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -654,32 +690,55 @@ private fun downloadStatusText(item: DownloadListItem): String = when (item.phas
 internal fun totalDownloadedBytes(items: List<DownloadListItem>): Long =
     items.sumOf { it.sizeBytes.coerceAtLeast(0L) }
 
+internal fun buildQueuedPositions(
+    queuedKeys: List<ThreadDownloadKey>,
+    activeKey: ThreadDownloadKey? = null,
+): IntIntMap {
+    val positions = MutableIntIntMap(queuedKeys.size + 1)
+    activeKey?.let { positions[it.threadId] = 0 }
+    for (key in queuedKeys) {
+        if (key.threadId !in positions) positions[key.threadId] = positions.size + if (activeKey == null) 1 else 0
+    }
+    return positions
+}
+
 internal fun filterAndSortDownloads(
     downloads: List<DownloadListItem>,
     query: String,
     queueOrder: List<ThreadDownloadKey> = emptyList(),
+): List<DownloadListItem> = filterAndSortDownloads(
+    downloads,
+    query,
+    if (queueOrder.isEmpty()) emptyIntIntMap() else buildQueuedPositions(queueOrder),
+)
+
+private fun filterAndSortDownloads(
+    downloads: List<DownloadListItem>,
+    query: String,
+    queueIndexes: IntIntMap,
 ): List<DownloadListItem> {
     val matcher = LocalSearchMatcher(query)
-    val items = if (matcher.size == 0) {
-        ArrayList(downloads)
-    } else {
-        downloads.filterTo(ArrayList(downloads.size)) { matcher.matches(it.subject, it.author) }
-    }
-    if (items.size < 2) return items
-
-    if (queueOrder.isEmpty()) {
-        items.sortWith(downloadRecencyOrder)
-    } else {
-        val queueIndexes = MutableIntIntMap(queueOrder.size)
-        queueOrder.forEachIndexed { index, key -> queueIndexes[key.threadId] = index }
-        items.sortWith { first, second ->
-            val firstIndex = queueIndexes.getOrDefault(first.key.threadId, Int.MAX_VALUE)
-            val secondIndex = queueIndexes.getOrDefault(second.key.threadId, Int.MAX_VALUE)
-            val byQueue = firstIndex.compareTo(secondIndex)
-            if (byQueue != 0) byQueue else downloadRecencyOrder.compare(first, second)
+    val items = ArrayList<DownloadListItem>(downloads.size)
+    val queued = if (queueIndexes.isEmpty()) null else arrayOfNulls<DownloadListItem>(queueIndexes.size + 1)
+    var queuedCount = 0
+    for (item in downloads) {
+        if (matcher.size != 0 && !matcher.matches(item.subject, item.author)) continue
+        if (queued != null) {
+            val position = queueIndexes.getOrDefault(item.key.threadId, -1)
+            if (position >= 0) {
+                if (queued[position] == null) queuedCount++
+                queued[position] = item
+                continue
+            }
         }
+        items.add(item)
     }
-    return items
+    if (items.size > 1) items.sortWith(downloadRecencyOrder)
+    if (queued == null || queuedCount == 0) return items
+    val result = ArrayList<DownloadListItem>(queuedCount + items.size)
+    for (item in queued) if (item != null) result.add(item)
+    result.addAll(items)
+    return result
 }
 
 internal fun formatDownloadSize(
@@ -691,14 +750,25 @@ internal fun formatDownloadSize(
 ): String {
     require(units.isNotEmpty()) { "At least one download size unit is required" }
     val safeSize = sizeBytes.coerceAtLeast(0)
-    if (safeSize < 1_024) return byteFormat.format(locale, safeSize)
-    var value = safeSize.toDouble()
-    var unitIndex = -1
-    do {
-        value /= 1_024
+    if (safeSize < 1_024) {
+        if (locale == Locale.ROOT && (byteFormat == "%d B" || byteFormat == "%1\$d B")) {
+            return "$safeSize B"
+        }
+        return byteFormat.format(locale, safeSize)
+    }
+    var divisor = 1_024L
+    var unitIndex = 0
+    while (safeSize / divisor >= 1_024 && unitIndex < units.lastIndex) {
+        divisor *= 1_024
         unitIndex++
-    } while (value >= 1_024 && unitIndex < units.lastIndex)
-    return valueFormat.format(locale, value, units[unitIndex])
+    }
+    val unit = units[unitIndex]
+    if (locale != Locale.ROOT || (valueFormat != "%.1f %s" && valueFormat != "%1\$.1f %2\$s")) {
+        return valueFormat.format(locale, safeSize.toDouble() / divisor, unit)
+    }
+    val fraction = ((safeSize % divisor) * 5 + divisor / 4) / (divisor / 2)
+    val tenths = (safeSize / divisor) * 10 + fraction
+    return "${tenths / 10}.${tenths % 10} $unit"
 }
 
 internal fun threadSharedContentKey(threadId: Int): String = "thread-$threadId"

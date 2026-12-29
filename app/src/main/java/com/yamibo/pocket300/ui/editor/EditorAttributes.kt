@@ -4,47 +4,57 @@ import java.util.regex.Pattern
 
 private val unicodeEntityDigits = Pattern.compile("\\d").matcher("１").matches()
 
+internal class DecodedEntity(val code: Int, val end: Int)
+
+internal fun decodeEditorEntityAt(value: String, start: Int, limit: Int): DecodedEntity? {
+    var end = start + 1
+    val code = when {
+        end + 4 <= limit && value.startsWith("amp;", end) -> { end += 4; '&'.code }
+        end + 3 <= limit && value.startsWith("lt;", end) -> { end += 3; '<'.code }
+        end + 3 <= limit && value.startsWith("gt;", end) -> { end += 3; '>'.code }
+        end + 5 <= limit && value.startsWith("quot;", end) -> { end += 5; '"'.code }
+        end + 5 <= limit && value.startsWith("apos;", end) -> { end += 5; '\''.code }
+        end + 5 <= limit && value.startsWith("nbsp;", end) -> { end += 5; '\u00a0'.code }
+        end < limit && value[end] == '#' -> {
+            end++
+            val hex = end < limit && (value[end] == 'x' || value[end] == 'X')
+            if (hex) end++
+            val radix = if (hex) 16 else 10
+            val maxEnd = minOf(limit, end + if (hex) 6 else 7)
+            var number = 0
+            while (end < maxEnd) {
+                val ch = value[end]
+                if (ch > '\u007f' && (hex || !unicodeEntityDigits)) break
+                val digit = Character.digit(ch, radix)
+                if (digit < 0) break
+                number = number * radix + digit
+                end++
+            }
+            if (end < limit && value[end] == ';') { end++; number } else 0
+        }
+        else -> 0
+    }
+    return if (code in 1..0x10ffff && code !in 0xd800..0xdfff) DecodedEntity(code, end) else null
+}
+
 internal fun decodeEditorEntities(value: String): String {
     var start = value.indexOf('&')
     if (start < 0) return value
     val result = StringBuilder(value.length)
     var cursor = 0
+    val limit = value.length
     while (start >= 0) {
-        var end = start + 1
-        val code = when {
-            value.startsWith("amp;", end) -> { end += 4; '&'.code }
-            value.startsWith("lt;", end) -> { end += 3; '<'.code }
-            value.startsWith("gt;", end) -> { end += 3; '>'.code }
-            value.startsWith("quot;", end) -> { end += 5; '"'.code }
-            value.startsWith("apos;", end) -> { end += 5; '\''.code }
-            value.startsWith("nbsp;", end) -> { end += 5; '\u00a0'.code }
-            end < value.length && value[end] == '#' -> {
-                end++
-                val hex = end < value.length && (value[end] == 'x' || value[end] == 'X')
-                if (hex) end++
-                val radix = if (hex) 16 else 10
-                val limit = end + if (hex) 6 else 7
-                var number = 0
-                while (end < value.length && end < limit) {
-                    val ch = value[end]
-                    if (ch > '\u007f' && (hex || !unicodeEntityDigits)) break
-                    val digit = Character.digit(ch, radix)
-                    if (digit < 0) break
-                    number = number * radix + digit
-                    end++
-                }
-                if (end < value.length && value[end] == ';') { end++; number } else 0
-            }
-            else -> 0
+        val decoded = decodeEditorEntityAt(value, start, limit)
+        if (decoded != null) {
+            result.append(value, cursor, start).appendCodePoint(decoded.code)
+            cursor = decoded.end
+            start = value.indexOf('&', cursor)
+        } else {
+            start = value.indexOf('&', start + 1)
         }
-        if (code in 1..0x10ffff && code !in 0xd800..0xdfff) {
-            result.append(value, cursor, start).appendCodePoint(code)
-            cursor = end
-        }
-        start = value.indexOf('&', start + 1)
     }
     if (cursor == 0) return value
-    return result.append(value, cursor, value.length).toString()
+    return result.append(value, cursor, limit).toString()
 }
 
 internal fun Char.isHtmlNameChar(): Boolean =
@@ -66,17 +76,25 @@ internal class EditorAttributes {
     var color: String? = null
     var size: String? = null
     var css: EditorCss? = null
-    private var lastStyle: String? = null
-    private var lastCss: EditorCss? = null
+    private val lastStyles = arrayOfNulls<String>(4)
+    private val lastCss = arrayOfNulls<EditorCss>(4)
+    private var styleCacheCursor = 0
 
     private fun style(html: String, from: Int, to: Int): EditorCss {
-        val previous = lastStyle
-        if (previous != null && previous.length == to - from && html.regionMatches(from, previous, 0, previous.length)) {
-            return lastCss!!
+        val len = to - from
+        for (slot in 0 until 4) {
+            val previous = lastStyles[slot]
+            if (previous != null && previous.length == len && html.regionMatches(from, previous, 0, len)) {
+                return lastCss[slot]!!
+            }
         }
         val raw = html.substring(from, to)
-        lastStyle = raw
-        return parseCss(decodeEditorEntities(raw)).also { lastCss = it }
+        val parsed = parseCss(decodeEditorEntities(raw))
+        val slot = styleCacheCursor and 3
+        lastStyles[slot] = raw
+        lastCss[slot] = parsed
+        styleCacheCursor = slot + 1
+        return parsed
     }
 
     fun read(html: String, start: Int, end: Int) {
@@ -140,7 +158,6 @@ internal class EditorAttributes {
     }
 }
 
-private val fontPixels = intArrayOf(10, 13, 16, 18, 24, 32, 48)
 private val fontKeywords = mapOf(
     "xx-small" to 1,
     "x-small" to 1,
@@ -185,7 +202,15 @@ private fun parseCss(style: String): EditorCss {
                     val size = value()
                     css.fontSize = fontKeywords[size] ?: size.takeIf { it.endsWith("px") }
                         ?.removeSuffix("px")?.toIntOrNull()?.let { px ->
-                            fontPixels.indices.minBy { kotlin.math.abs(fontPixels[it] - px) } + 1
+                            when {
+                                px <= 11 -> 1
+                                px <= 14 -> 2
+                                px <= 17 -> 3
+                                px <= 21 -> 4
+                                px <= 28 -> 5
+                                px <= 40 -> 6
+                                else -> 7
+                            }
                         }
                 }
                 matches("text-align") -> css.align = value()

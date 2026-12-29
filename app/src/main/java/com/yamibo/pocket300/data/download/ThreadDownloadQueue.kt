@@ -101,6 +101,14 @@ internal class ThreadDownloadQueue {
         true
     }
 
+    suspend fun enqueueAll(entries: List<ThreadDownloadQueueEntry>) = mutex.withLock {
+        if (entries.isNotEmpty()) {
+            pending.addAll(entries)
+            publishStateLocked()
+            wakeUp.trySend(Unit)
+        }
+    }
+
     suspend fun awaitNext(): ThreadDownloadQueueEntry {
         while (true) {
             val next = mutex.withLock {

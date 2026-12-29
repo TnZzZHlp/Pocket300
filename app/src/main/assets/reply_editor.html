@@ -34,6 +34,9 @@ let savedRange = null;
 let lastHtml = '';
 let originalHtml = '';
 let lastFormat = '';
+let lastHasContent = null;
+let contentTimer = 0;
+let formatRaf = 0;
 const commands = new Set(['bold', 'italic', 'underline', 'strikeThrough', 'foreColor', 'fontSize',
     'justifyLeft', 'justifyCenter', 'justifyRight', 'insertUnorderedList', 'insertOrderedList', 'undo', 'redo']);
 
@@ -43,7 +46,20 @@ function currentRange() {
     return editor.contains(range.commonAncestorContainer) ? range : null;
 }
 
+function detectAlignment(element) {
+    let node = element;
+    while (node && node !== editor) {
+        if (node.style && node.style.textAlign) return node.style.textAlign;
+        const align = node.getAttribute && node.getAttribute('align');
+        if (align) return align;
+        if (node.localName === 'center') return 'center';
+        node = node.parentElement;
+    }
+    return 'left';
+}
+
 function formatState() {
+    formatRaf = 0;
     const range = currentRange();
     if (range) savedRange = range.cloneRange();
     const active = selection.focusNode;
@@ -51,14 +67,14 @@ function formatState() {
     const inEditor = element && editor.contains(element);
     const query = name => inEditor && document.queryCommandState(name);
     const value = name => inEditor ? document.queryCommandValue(name) : '';
-    const alignment = inEditor ? getComputedStyle(element).textAlign : 'left';
+    const alignment = inEditor ? detectAlignment(element) : 'left';
     const fontSizeNode = inEditor ? element.closest('font[size]') : null;
     const detectedSize = Number(fontSizeNode?.getAttribute('size')) || Number(value('fontSize')) || 3;
     const state = JSON.stringify({
         bold: !!query('bold'), italic: !!query('italic'), underline: !!query('underline'),
         strike: !!query('strikeThrough'), quote: !!(inEditor && element.closest('blockquote')),
         list: query('insertOrderedList') ? 'ordered' : query('insertUnorderedList') ? 'unordered' : '',
-        align: alignment.includes('center') ? 'center' : /right|end/.test(alignment) ? 'right' : 'left',
+        align: alignment.includes('center') ? 'center' : /right|end/i.test(alignment) ? 'right' : 'left',
         color: value('foreColor'), size: detectedSize
     });
     if (state !== lastFormat && range) {
@@ -67,13 +83,44 @@ function formatState() {
     }
 }
 
-function update() {
+function scheduleFormatState() {
+    if (formatRaf) return;
+    formatRaf = requestAnimationFrame(formatState);
+}
+
+function notifyHasContent() {
+    const has = editor.textContent.trim().length > 0 || editor.querySelector('img') !== null;
+    if (has !== lastHasContent) {
+        lastHasContent = has;
+        if (typeof ReplyEditor.hasContentChanged === 'function') {
+            ReplyEditor.hasContentChanged(has);
+        }
+    }
+}
+
+function flushContent() {
+    if (contentTimer) {
+        clearTimeout(contentTimer);
+        contentTimer = 0;
+    }
+    notifyHasContent();
     const html = editor.innerHTML;
     if (lastHtml !== html) {
         lastHtml = html;
         ReplyEditor.contentChanged(html, html === originalHtml);
     }
-    formatState();
+}
+
+function scheduleContentSync() {
+    notifyHasContent();
+    if (contentTimer) clearTimeout(contentTimer);
+    contentTimer = setTimeout(flushContent, 450);
+    scheduleFormatState();
+}
+
+function update() {
+    flushContent();
+    scheduleFormatState();
 }
 
 function restoreSelection() {
@@ -102,9 +149,12 @@ function imageMarkup(kind, id, url) {
 
 window.replyEditor = {
     load(html) {
+        if (contentTimer) { clearTimeout(contentTimer); contentTimer = 0; }
         editor.innerHTML = html;
         originalHtml = lastHtml = editor.innerHTML;
         savedRange = null;
+        lastHasContent = null;
+        notifyHasContent();
     },
     setTheme(colors) {
         if (colors.scheme) document.documentElement.style.colorScheme = colors.scheme;
@@ -130,7 +180,10 @@ window.replyEditor = {
         lastHtml = editor.innerHTML;
         if (unchanged) originalHtml = lastHtml;
     },
-    editedHtml() { return editor.innerHTML === originalHtml ? null : editor.innerHTML; },
+    editedHtml() {
+        flushContent();
+        return editor.innerHTML === originalHtml ? null : editor.innerHTML;
+    },
     command(name, value) {
         if (!editor.isContentEditable) return;
         restoreSelection();
@@ -370,8 +423,8 @@ editor.addEventListener('paste', event => {
 });
 editor.addEventListener('drop', event => event.preventDefault());
 editor.addEventListener('click', event => { if (event.target.closest('a')) event.preventDefault(); });
-editor.addEventListener('input', update);
-document.addEventListener('selectionchange', formatState);
+editor.addEventListener('input', scheduleContentSync);
+document.addEventListener('selectionchange', scheduleFormatState);
 </script>
 </body>
 </html>

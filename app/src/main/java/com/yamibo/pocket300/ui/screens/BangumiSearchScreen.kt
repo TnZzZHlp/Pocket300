@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,7 +51,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -72,6 +75,8 @@ import kotlinx.coroutines.launch
 
 internal const val BANGUMI_SEARCH_RESULT_KEY = "bangumi_search_selected_binding"
 
+private val searchKeyboardOptions = KeyboardOptions(imeAction = ImeAction.Search)
+
 private enum class BangumiSearchSubjectFilter(val label: Int, val types: List<Int>) {
     BOOK(R.string.bangumi_filter_book, listOf(1)),
     ANIME(R.string.bangumi_filter_anime, listOf(2)),
@@ -81,50 +86,7 @@ private enum class BangumiSearchSubjectFilter(val label: Int, val types: List<In
 internal fun bangumiSearchDisplayTags(
     item: BangumiSubjectSearchItem,
     maxCount: Int = 6,
-): List<String> {
-    require(maxCount >= 0) { "Requested element count $maxCount is less than zero." }
-    if (maxCount == 0) return emptyList()
-
-    val tags = ArrayList<String>(minOf(maxCount, 12))
-    item.platform?.let { tags.addDisplayTag(it) }
-    if (tags.size < maxCount) tags.addDisplayTags(item.metaTags, maxCount)
-    if (tags.size < maxCount) tags.addDisplayTags(item.tags, maxCount)
-    return tags
-}
-
-private fun ArrayList<String>.addDisplayTags(source: List<String>, limit: Int) {
-    if (source is RandomAccess) {
-        for (index in source.indices) {
-            addDisplayTag(source[index])
-            if (size == limit) break
-        }
-    } else {
-        for (tag in source) {
-            addDisplayTag(tag)
-            if (size == limit) break
-        }
-    }
-}
-
-private class DisplayTag(val raw: String, val value: String)
-
-private val displayTags = arrayOfNulls<DisplayTag>(64)
-
-private fun String.trimmedDisplayTag(): String {
-    if (length > 64) return trim()
-    val hash = hashCode()
-    val slot = (hash xor (hash ushr 16)) and displayTags.lastIndex
-    val previous = displayTags[slot]
-    if (previous != null && previous.raw == this) return previous.value
-    val value = trim()
-    displayTags[slot] = DisplayTag(this, value)
-    return value
-}
-
-private fun ArrayList<String>.addDisplayTag(raw: String) {
-    val tag = raw.trimmedDisplayTag()
-    if (tag.isNotEmpty() && !contains(tag)) add(tag)
-}
+): List<String> = item.prioritizedTags(maxCount)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -186,6 +148,14 @@ internal fun BangumiSearchScreen(
                 error = R.string.bangumi_detail_failed
                 selecting = false
             }
+        }
+    }
+
+    val latestSelect by rememberUpdatedState(::select)
+    val onSelectResult = remember(focusManager) {
+        { item: BangumiSubjectSearchItem ->
+            focusManager.clearFocus()
+            latestSelect(item)
         }
     }
 
@@ -301,27 +271,34 @@ internal fun BangumiSearchScreen(
                         message = stringResource(R.string.bangumi_search_prompt),
                         icon = Icons.Rounded.Search,
                     )
-                    else -> LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            horizontal = PocketSpacing.screen,
-                            vertical = 8.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(PocketSpacing.itemGap),
-                    ) {
-                        items(results.orEmpty(), key = { it.id }) { item ->
-                            BangumiSearchResultCard(
-                                item = item,
-                                enabled = !selecting,
-                                onClick = {
-                                    focusManager.clearFocus()
-                                    select(item)
-                                },
-                            )
-                        }
-                    }
+                    else -> BangumiSearchResultsList(
+                        results = results.orEmpty(),
+                        enabled = !selecting,
+                        onSelect = onSelectResult,
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun BangumiSearchResultsList(
+    results: List<BangumiSubjectSearchItem>,
+    enabled: Boolean,
+    onSelect: (BangumiSubjectSearchItem) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = PocketSpacing.screen, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(PocketSpacing.itemGap),
+    ) {
+        items(results, key = { it.id }, contentType = { "subject" }) { item ->
+            BangumiSearchResultCard(
+                item = item,
+                enabled = enabled,
+                onClick = { onSelect(item) },
+            )
         }
     }
 }
@@ -339,6 +316,9 @@ private fun BangumiSearchTopBar(
     onSearch: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val baseStyle = MaterialTheme.typography.bodyMedium
+    val textStyle = remember(baseStyle, colors.onSurface) { baseStyle.copy(color = colors.onSurface) }
+    val cursorBrush = remember(colors.primary) { SolidColor(colors.primary) }
     val searchLabel = stringResource(R.string.bangumi_import_search_subjects)
     TopAppBar(
         navigationIcon = {
@@ -356,9 +336,9 @@ private fun BangumiSearchTopBar(
                     .semantics { contentDescription = searchLabel },
                 enabled = enabled,
                 singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
-                cursorBrush = SolidColor(colors.primary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                textStyle = textStyle,
+                cursorBrush = cursorBrush,
+                keyboardOptions = searchKeyboardOptions,
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
                 decorationBox = { innerTextField ->
                     Row(
@@ -416,7 +396,7 @@ private fun BangumiSearchResultCard(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    val tags = remember(item) { bangumiSearchDisplayTags(item) }
+    val tags = bangumiSearchDisplayTags(item)
     val platformTag = remember(item.platform) { item.platform?.trim()?.takeIf(String::isNotEmpty) }
     Card(
         onClick = onClick,
@@ -433,45 +413,38 @@ private fun BangumiSearchResultCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             BangumiSubjectRow(item.coverUrl, item.nameCn, item.name) {
-                val metadata = buildList {
-                    item.score?.let { add(stringResource(R.string.bangumi_score, it)) }
-                    item.date?.let { add(stringResource(R.string.bangumi_release_date, it)) }
+                val resources = LocalResources.current
+                val metadata = remember(item.score, item.date, LocalConfiguration.current) {
+                    buildList {
+                        item.score?.let { add(resources.getString(R.string.bangumi_score, it)) }
+                        item.date?.let { add(resources.getString(R.string.bangumi_release_date, it)) }
+                    }.joinToString(resources.getString(R.string.bangumi_import_metadata_separator))
                 }
-                if (metadata.isNotEmpty()) {
-                    BangumiSubjectMetadata(
-                        metadata.joinToString(stringResource(R.string.bangumi_import_metadata_separator)),
-                    )
-                }
+                if (metadata.isNotEmpty()) BangumiSubjectMetadata(metadata)
                 if (tags.isNotEmpty()) {
                     FlowRow(
                         modifier = Modifier.padding(top = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        val colors = MaterialTheme.colorScheme
+                        val tagShape = MaterialTheme.shapes.small
                         tags.forEach { tag ->
                             val isPlatform = tag == platformTag
-                            Surface(
-                                shape = MaterialTheme.shapes.small,
-                                color = if (isPlatform) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                },
-                                contentColor = if (isPlatform) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            ) {
-                                Text(
-                                    text = tag,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (isPlatform) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            Text(
+                                text = tag,
+                                modifier = Modifier
+                                    .background(
+                                        if (isPlatform) colors.secondaryContainer else colors.surfaceContainerHigh,
+                                        tagShape,
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                color = if (isPlatform) colors.onSecondaryContainer else colors.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isPlatform) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }

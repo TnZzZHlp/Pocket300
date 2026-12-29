@@ -17,7 +17,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +44,9 @@ import com.yamibo.pocket300.ui.theme.pocketCardColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+private val tokenKeyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+private val tokenVisualTransformation = PasswordVisualTransformation()
+
 @Composable
 internal fun BangumiAccountCard(session: BangumiSession) {
     val account by session.account.collectAsState()
@@ -54,12 +56,7 @@ internal fun BangumiAccountCard(session: BangumiSession) {
     val scope = rememberCoroutineScope()
     val oauthConfigured = BangumiOAuthCredentials.isConfigured
     var personalTokenExpanded by rememberSaveable { mutableStateOf(false) }
-    var token by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-
-    LaunchedEffect(active?.user?.userId) {
-        if (active != null) token = ""
-    }
 
     fun launchAction(
         failureMessage: Int = R.string.bangumi_sign_in_failed,
@@ -146,40 +143,50 @@ internal fun BangumiAccountCard(session: BangumiSession) {
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                if (!oauthConfigured || personalTokenExpanded) {
-                    OutlinedTextField(
-                        value = token,
-                        onValueChange = { token = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(stringResource(R.string.bangumi_access_token)) },
-                        singleLine = true,
-                        enabled = !busy,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        visualTransformation = PasswordVisualTransformation(),
-                    )
-                    TextButton(
-                        onClick = {
-                            launchAction(R.string.bookshelf_open_bangumi_failed) {
-                                uriHandler.openUri("https://next.bgm.tv/demo/access-token")
-                            }
-                        },
-                        enabled = !busy,
-                    ) {
-                        Text(stringResource(R.string.bangumi_create_access_token))
-                    }
-                    Button(
-                        enabled = !busy && token.isNotBlank(),
-                        onClick = {
-                            launchAction {
-                                session.signInWithPersonalToken(token)
-                                Toast.makeText(context, R.string.bangumi_sign_in_success, Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                    ) {
-                        Text(stringResource(R.string.bangumi_verify_access_token))
-                    }
-                }
+                PersonalTokenForm(
+                    visible = !oauthConfigured || personalTokenExpanded,
+                    enabled = !busy,
+                    onCreate = {
+                        launchAction(R.string.bookshelf_open_bangumi_failed) {
+                            uriHandler.openUri("https://next.bgm.tv/demo/access-token")
+                        }
+                    },
+                    onVerify = { token ->
+                        launchAction {
+                            session.signInWithPersonalToken(token)
+                            Toast.makeText(context, R.string.bangumi_sign_in_success, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun PersonalTokenForm(
+    visible: Boolean,
+    enabled: Boolean,
+    onCreate: () -> Unit,
+    onVerify: (String) -> Unit,
+) {
+    var token by remember { mutableStateOf("") }
+    if (!visible) return
+
+    OutlinedTextField(
+        value = token,
+        onValueChange = { token = it },
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(stringResource(R.string.bangumi_access_token)) },
+        singleLine = true,
+        enabled = enabled,
+        keyboardOptions = tokenKeyboardOptions,
+        visualTransformation = tokenVisualTransformation,
+    )
+    TextButton(onClick = onCreate, enabled = enabled) {
+        Text(stringResource(R.string.bangumi_create_access_token))
+    }
+    Button(enabled = enabled && token.isNotBlank(), onClick = { onVerify(token) }) {
+        Text(stringResource(R.string.bangumi_verify_access_token))
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -67,6 +69,7 @@ import com.yamibo.pocket300.ui.theme.pocketCardColors
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+@Immutable
 private data class NotificationsContent(
     val items: List<YamiboNotification>,
     val page: Int,
@@ -270,7 +273,11 @@ internal fun NotificationsScreen(
                 contentPadding = PaddingValues(horizontal = PocketSpacing.screen, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(YamiboNotificationCategory.entries) { entry ->
+                items(
+                    items = YamiboNotificationCategory.entries,
+                    key = { it.name },
+                    contentType = { "category" },
+                ) { entry ->
                     FilterChip(
                         selected = category == entry,
                         onClick = {
@@ -297,8 +304,11 @@ internal fun NotificationsScreen(
                 } else {
                     state
                 }
-                val contentIdentityKey = if (contentMatchesScope) readyContent.ownerScope else authScopeKey
-                key(contentIdentityKey) {
+                val accountEpoch = rememberInboxAccountEpoch(
+                    authScopeKey = authScopeKey,
+                    visibleOwner = if (contentMatchesScope) readyContent.ownerScope else null,
+                )
+                key(accountEpoch) {
                     LoadContent(
                         state = visibleState,
                         padding = PaddingValues(0.dp),
@@ -331,7 +341,11 @@ internal fun NotificationsScreen(
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                items(content.items, key = { it.id }) { notification ->
+                                items(
+                                    items = content.items,
+                                    key = { it.id },
+                                    contentType = { if (it.author != null) "user-notif" else "sys-notif" },
+                                ) { notification ->
                                     NotificationCard(
                                         notification = notification,
                                         onClick = notification.target?.let { target ->
@@ -342,7 +356,7 @@ internal fun NotificationsScreen(
                                         },
                                     )
                                 }
-                                item(key = "footer") {
+                                item(key = "footer", contentType = "footer") {
                                     ListFooter(
                                         hasNextPage = content.hasNextPage,
                                         isLoadingMore = content.isLoadingMore,
@@ -366,16 +380,7 @@ private fun NotificationCard(
     onClick: (() -> Unit)?,
     onAuthor: (() -> Unit)?,
 ) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(
-                if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
-            ),
-        shape = MaterialTheme.shapes.large,
-        colors = pocketCardColors(),
-        border = pocketCardBorder(),
-    ) {
+    val content: @Composable ColumnScope.() -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -458,6 +463,24 @@ private fun NotificationCard(
                 }
             }
         }
+    }
+    if (onClick != null) {
+        Card(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            colors = pocketCardColors(),
+            border = pocketCardBorder(),
+            content = content,
+        )
+    } else {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            colors = pocketCardColors(),
+            border = pocketCardBorder(),
+            content = content,
+        )
     }
 }
 

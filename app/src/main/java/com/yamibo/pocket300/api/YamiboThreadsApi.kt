@@ -1,5 +1,8 @@
 package com.yamibo.pocket300.api
 
+import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -14,6 +17,7 @@ data class GetUserRepliesInput(
     val page: Int = 1,
 )
 
+@Immutable
 data class YamiboUserReply(
     val threadId: Int,
     val postId: Int?,
@@ -24,12 +28,14 @@ data class YamiboUserReply(
     val webUrl: String,
 )
 
+@Immutable
 data class YamiboUserRepliesPage(
     val uid: Int,
     val replies: List<YamiboUserReply>,
     val pagination: YamiboForumPagination,
 )
 
+@Immutable
 data class YamiboUserThread(
     val id: Int,
     val subject: String,
@@ -40,6 +46,7 @@ data class YamiboUserThread(
     val webUrl: String,
 )
 
+@Immutable
 data class YamiboUserThreadsPage(
     val uid: Int,
     val threads: List<YamiboUserThread>,
@@ -65,11 +72,19 @@ enum class YamiboForumThreadSort(
     NEWEST("dateline", "dateline"),
 }
 
+@Immutable
 data class YamiboForumDetails(val name: String, val threadCount: Int)
+
+@Immutable
 data class YamiboForumChild(val id: Int, val name: String, val threadCount: Int)
+
+@Immutable
 data class YamiboThreadType(val id: Int, val name: String)
+
+@Immutable
 data class YamiboThreadAuthor(val name: String, val id: Int? = null)
 
+@Immutable
 data class YamiboThread(
     val author: YamiboThreadAuthor,
     val createdAtText: String,
@@ -80,8 +95,10 @@ data class YamiboThread(
     val typeName: String?,
 )
 
+@Immutable
 data class YamiboForumPagination(val hasNextPage: Boolean, val page: Int)
 
+@Immutable
 data class YamiboForumThreadsPage(
     val forum: YamiboForumDetails,
     val pagination: YamiboForumPagination,
@@ -102,11 +119,13 @@ class YamiboThreadsApi(private val client: YamiboClient) {
             }
             throw YamiboApiException(YamiboApiErrorCode.SERVER_ERROR, message, serverCode)
         }
-        return parseForumThreads(
-            response.variables ?: invalidResponse("百合会未返回帖子列表数据"),
-            hasUnknownTotal = input.typeId != null ||
-                input.sort != YamiboForumThreadSort.LATEST_REPLY,
-        )
+        return withContext(Dispatchers.Default) {
+            parseForumThreads(
+                response.variables ?: invalidResponse("百合会未返回帖子列表数据"),
+                hasUnknownTotal = input.typeId != null ||
+                    input.sort != YamiboForumThreadSort.LATEST_REPLY,
+            )
+        }
     }
 
     suspend fun getUserThreads(input: GetUserThreadsInput): YamiboUserThreadsPage {
@@ -125,7 +144,9 @@ class YamiboThreadsApi(private val client: YamiboClient) {
                 "view" to "me",
             ),
         )
-        return parseUserThreadsPage(response.html, response.url, input.uid, input.page)
+        return withContext(Dispatchers.Default) {
+            parseUserThreadsPage(response.html, response.url, input.uid, input.page)
+        }
     }
 
     suspend fun getUserReplies(input: GetUserRepliesInput): YamiboUserRepliesPage {
@@ -144,7 +165,9 @@ class YamiboThreadsApi(private val client: YamiboClient) {
                 "view" to "me",
             ),
         )
-        return parseUserRepliesPage(response.html, response.url, input.uid, input.page)
+        return withContext(Dispatchers.Default) {
+            parseUserRepliesPage(response.html, response.url, input.uid, input.page)
+        }
     }
 }
 

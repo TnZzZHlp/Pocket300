@@ -117,6 +117,46 @@ internal class ThreadDownloadRepository internal constructor(
     suspend fun enqueueIfMissing(request: ThreadDownloadRequest): Boolean =
         enqueueInternal(request, skipCompleted = true)
 
+    suspend fun enqueueIfMissing(requests: List<ThreadDownloadRequest>): ThreadDownloadBatchResult {
+        initialization.await()
+        return withContext(NonCancellable + Dispatchers.IO) {
+            mutationMutex.withLock {
+                val unavailable = _downloads.value.mapTo(HashSet()) { it.key }
+                unavailable.addAll(downloadQueue.state.value.orderedKeys)
+                val entries = ArrayList<ThreadDownloadQueueEntry>()
+                val failures = mutableMapOf<ThreadDownloadKey, Exception>()
+                val statuses = _statuses.value
+                for (request in requests) {
+                    val key = request.key
+                    if (!unavailable.add(key)) continue
+                    val phase = statuses[key]?.phase
+                    if (phase != null && phase != ThreadDownloadPhase.FAILED) continue
+                    val entry = downloadQueue.reserve(request)
+                    try {
+                        store.persistRequest(request, queueOrder = entry.order)
+                    } catch (failure: Exception) {
+                        if (failure is CancellationException) throw failure
+                        failures[key] = failure
+                        continue
+                    }
+                    cancelledKeys.remove(key)
+                    entries.add(entry)
+                }
+                if (entries.isNotEmpty()) {
+                    _statuses.update { current ->
+                        current.toMutableMap().apply {
+                            for (entry in entries) {
+                                this[entry.request.key] = entry.request.queuedStatus(existing = null)
+                            }
+                        }
+                    }
+                    downloadQueue.enqueueAll(entries)
+                }
+                ThreadDownloadBatchResult(entries.size, failures)
+            }
+        }
+    }
+
     private suspend fun enqueueInternal(
         request: ThreadDownloadRequest,
         skipCompleted: Boolean,
@@ -669,6 +709,11 @@ internal suspend fun fetchCompleteThreadSnapshot(
 
 private const val MAX_THREAD_PAGES = 1_000
 private const val MAX_THREAD_POSTS = 100_000
+
+internal data class ThreadDownloadBatchResult(
+    val queuedCount: Int,
+    val failures: Map<ThreadDownloadKey, Exception>,
+)
 
 private fun DownloadedThread?.isAtLeastAsNewAs(request: ThreadDownloadRequest): Boolean =
     this != null && manifest.requestedAt >= request.requestedAt

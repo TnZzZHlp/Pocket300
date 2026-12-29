@@ -1,8 +1,11 @@
 package com.yamibo.pocket300.data
 
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
@@ -142,6 +145,46 @@ class BookshelfCoverCacheTest {
         assertTrue(fresh.isFile)
         assertFalse(orphan.exists())
         assertFalse(stale.exists())
+    }
+
+    @Test
+    fun pruneUnusedKeepsAReplacementPublishedDuringTheDirectoryScan() = runBlocking {
+        val scanned = CompletableDeferred<Unit>()
+        val resumeScan = CountDownLatch(1)
+        val directory = object : File(temporaryFolder.root.path) {
+            override fun listFiles(): Array<File>? {
+                val files = super.listFiles()
+                scanned.complete(Unit)
+                check(resumeScan.await(5, TimeUnit.SECONDS))
+                return files
+            }
+        }
+        val cache = BookshelfCoverCache(directory, scope = this, downloadToFile = { _, destination ->
+            destination.writeBytes(JPEG_HEADER)
+        })
+        val cover = requireNotNull(cache.ensureCached(COVER_URL)).file
+        val prune = async(Dispatchers.IO) { cache.pruneUnused(emptyList()) }
+        try {
+            withTimeout(5_000) { scanned.await() }
+            assertTrue(cache.invalidate(COVER_URL))
+            assertFalse(requireNotNull(cache.ensureCached(COVER_URL)).fromDiskCache)
+        } finally {
+            resumeScan.countDown()
+        }
+        assertEquals(0, prune.await())
+        assertTrue(cover.isFile)
+    }
+
+    @Test
+    fun pruneUnusedKeepsAnActiveTemporaryFileEvenWhenItLooksStale() = runBlocking {
+        val now = System.currentTimeMillis()
+        lateinit var cache: BookshelfCoverCache
+        cache = BookshelfCoverCache(temporaryFolder.root, nowMillis = { now }, scope = this, downloadToFile = { _, temp ->
+            temp.writeBytes(JPEG_HEADER)
+            assertTrue(temp.setLastModified(now - 11 * 60 * 1000))
+            assertEquals(0, cache.pruneUnused(emptyList()))
+        })
+        assertTrue(requireNotNull(cache.ensureCached(COVER_URL)).file.isFile)
     }
 
     @Test

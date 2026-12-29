@@ -19,11 +19,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.ui.theme.PocketMotion
+import kotlinx.coroutines.CoroutineScope
 
 private val NEXT_FLOOR_PULL_THRESHOLD = 64.dp
 private val NEXT_FLOOR_MAX_PULL = 112.dp
@@ -119,11 +120,55 @@ internal fun shouldTriggerReaderNextFloorOnRelease(
     enabled: Boolean,
 ): Boolean = enabled && state.readyToTrigger
 
-internal data class ReaderNextFloorPullController(
-    val pullState: ReaderNextFloorPullState,
-    val pullProgress: Float,
-    val nestedScrollConnection: NestedScrollConnection,
-)
+@Stable
+internal class ReaderNextFloorPullController(
+    scope: CoroutineScope,
+    onThreshold: () -> Unit,
+    private val thresholdPx: Float,
+    private val maxPullPx: Float,
+    private val enabled: () -> Boolean,
+    private val onLoadNextFloor: () -> Unit,
+) : ReaderPullController(scope, onThreshold) {
+    private var state = ReaderNextFloorPullState()
+
+    private fun applyUpdate(update: ReaderPullUpdate): Offset {
+        val (next, consumedY) = update
+        if (state != next) {
+            state = next
+            updatePull(next.pullDistancePx, next.readyToTrigger)
+        }
+        return if (consumedY != 0f) Offset(0f, consumedY) else Offset.Zero
+    }
+
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (state.pullDistancePx <= 0f) return Offset.Zero
+        return applyUpdate(updateReaderNextFloorPullOnPreScroll(state, available.y, thresholdPx))
+    }
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (available.y >= 0f) return Offset.Zero
+        return applyUpdate(
+            updateReaderNextFloorPullOnPostScroll(
+                state, available.y, source == NestedScrollSource.UserInput, enabled(), thresholdPx, maxPullPx,
+            ),
+        )
+    }
+
+    fun reset() {
+        state = ReaderNextFloorPullState()
+        cancelPull()
+    }
+
+    override suspend fun onPreFling(available: Velocity): Velocity {
+        if (state.pullDistancePx <= 0f) return Velocity.Zero
+        val trigger = shouldTriggerReaderNextFloorOnRelease(state, enabled())
+        state = ReaderNextFloorPullState()
+        release()
+        if (!trigger) return Velocity.Zero
+        onLoadNextFloor()
+        return available
+    }
+}
 
 @Composable
 internal fun rememberReaderNextFloorPullController(
@@ -131,77 +176,24 @@ internal fun rememberReaderNextFloorPullController(
     onLoadNextFloor: () -> Unit,
 ): ReaderNextFloorPullController {
     val density = LocalDensity.current
-    val haptic = LocalHapticFeedback.current
-    val thresholdPx = with(density) { NEXT_FLOOR_PULL_THRESHOLD.toPx() }
-    val maxPullPx = with(density) { NEXT_FLOOR_MAX_PULL.toPx() }
+    val haptic by rememberUpdatedState(LocalHapticFeedback.current)
+    val scope = rememberCoroutineScope()
     val currentEnabled by rememberUpdatedState(enabled)
     val currentOnLoadNextFloor by rememberUpdatedState(onLoadNextFloor)
-    var pullState by remember { mutableStateOf(ReaderNextFloorPullState()) }
-
-    LaunchedEffect(enabled) {
-        if (!enabled && pullState.pullDistancePx > 0f) {
-            pullState = ReaderNextFloorPullState()
-        }
+    val controller = remember(density, scope) {
+        ReaderNextFloorPullController(
+            scope = scope,
+            onThreshold = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
+            thresholdPx = with(density) { NEXT_FLOOR_PULL_THRESHOLD.toPx() },
+            maxPullPx = with(density) { NEXT_FLOOR_MAX_PULL.toPx() },
+            enabled = { currentEnabled },
+            onLoadNextFloor = { currentOnLoadNextFloor() },
+        )
     }
-
-    LaunchedEffect(pullState.readyToTrigger) {
-        if (pullState.readyToTrigger) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        }
+    LaunchedEffect(controller, enabled) {
+        if (!enabled) controller.reset()
     }
-
-    val nestedScrollConnection = remember(thresholdPx, maxPullPx) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                val (next, consumedY) = updateReaderNextFloorPullOnPreScroll(
-                    state = pullState,
-                    availableDeltaY = available.y,
-                    thresholdPx = thresholdPx,
-                )
-                pullState = next
-                return if (consumedY != 0f) Offset(0f, consumedY) else Offset.Zero
-            }
-
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource,
-            ): Offset {
-                val (next, consumedY) = updateReaderNextFloorPullOnPostScroll(
-                    state = pullState,
-                    availableDeltaY = available.y,
-                    isUserInput = source == NestedScrollSource.UserInput,
-                    enabled = currentEnabled,
-                    thresholdPx = thresholdPx,
-                    maxPullPx = maxPullPx,
-                )
-                pullState = next
-                return if (consumedY != 0f) Offset(0f, consumedY) else Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                val snapshot = pullState
-                if (snapshot.pullDistancePx <= 0f) return Velocity.Zero
-                pullState = ReaderNextFloorPullState()
-                if (shouldTriggerReaderNextFloorOnRelease(snapshot, currentEnabled)) {
-                    currentOnLoadNextFloor()
-                    return available
-                }
-                return Velocity.Zero
-            }
-        }
-    }
-
-    val progress = if (thresholdPx > 0f) {
-        (pullState.pullDistancePx / thresholdPx).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-    return ReaderNextFloorPullController(
-        pullState = pullState,
-        pullProgress = progress,
-        nestedScrollConnection = nestedScrollConnection,
-    )
+    return controller
 }
 
 internal data class ReaderNextFooterLabels(
@@ -216,18 +208,18 @@ internal fun ReaderNextFloorFooter(
     hasNextFloor: Boolean,
     nextFloorNumber: Int?,
     switchingFloor: Boolean,
-    pullState: ReaderNextFloorPullState,
+    readyToTrigger: Boolean,
     onLoadNextFloor: (() -> Unit)?,
     modifier: Modifier = Modifier,
     labels: ReaderNextFooterLabels? = null,
 ) {
-    val arrowRotation by animateFloatAsState(
-        targetValue = if (pullState.readyToTrigger) 180f else 0f,
+    val arrowRotation = animateFloatAsState(
+        targetValue = if (readyToTrigger) 180f else 0f,
         animationSpec = PocketMotion.floatPullSpring(),
         label = "nextFloorArrowRotation",
     )
     val contentColor by animateColorAsState(
-        targetValue = if (pullState.readyToTrigger) {
+        targetValue = if (readyToTrigger) {
             MaterialTheme.colorScheme.primary
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
@@ -251,7 +243,7 @@ internal fun ReaderNextFloorFooter(
             Modifier
         }
         Surface(
-            color = if (pullState.readyToTrigger) {
+            color = if (readyToTrigger) {
                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
             } else {
                 MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.6f)
@@ -289,15 +281,15 @@ internal fun ReaderNextFloorFooter(
                             tint = contentColor,
                             modifier = Modifier
                                 .size(18.dp)
-                                .graphicsLayer { rotationZ = arrowRotation },
+                                .graphicsLayer { rotationZ = arrowRotation.value },
                         )
                         val label = when {
-                            labels != null -> if (pullState.readyToTrigger) labels.release else labels.pull
-                            pullState.readyToTrigger && nextFloorNumber != null -> stringResource(
+                            labels != null -> if (readyToTrigger) labels.release else labels.pull
+                            readyToTrigger && nextFloorNumber != null -> stringResource(
                                 R.string.reader_release_next_floor_numbered,
                                 nextFloorNumber,
                             )
-                            pullState.readyToTrigger -> stringResource(R.string.reader_release_next_floor)
+                            readyToTrigger -> stringResource(R.string.reader_release_next_floor)
                             nextFloorNumber != null -> stringResource(
                                 R.string.reader_pull_next_floor_numbered,
                                 nextFloorNumber,

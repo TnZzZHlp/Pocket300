@@ -1,6 +1,7 @@
 package com.yamibo.pocket300.ui.components
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.yamibo.pocket300.api.YamiboPostAuthor
 import com.yamibo.pocket300.api.YamiboThread
@@ -17,14 +18,16 @@ internal fun ThreadCard(
         onClick = { onClick(thread) },
         modifier = modifier,
         colors = threadCardColors(sticky = isSticky),
-        browserUrl = threadWebUrl(thread.id),
+        browserUrlProvider = { threadWebUrl(thread.id) },
     ) {
         ThreadCardContent(
             threadId = thread.id,
             subject = thread.subject,
             category = thread.typeName,
             isSticky = isSticky,
-            author = YamiboPostAuthor(null, thread.author.id, thread.author.name),
+            author = remember(thread.author.id, thread.author.name) {
+                YamiboPostAuthor(null, thread.author.id, thread.author.name)
+            },
             dateText = thread.createdAtText,
             replyCount = thread.replyCount,
         )

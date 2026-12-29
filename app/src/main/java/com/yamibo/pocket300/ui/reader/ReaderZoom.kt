@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,7 +41,7 @@ internal class ReaderZoom {
     var offset by mutableStateOf(Offset.Zero)
         private set
 
-    val isZoomed: Boolean get() = scale > MIN_READER_ZOOM
+    val isZoomed: Boolean by derivedStateOf { scale > MIN_READER_ZOOM }
 
     fun transformFitScreen(viewport: IntSize, image: Size, centroid: Offset, zoom: Float, pan: Offset) {
         if (viewport.width == 0 || viewport.height == 0) return

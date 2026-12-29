@@ -3,7 +3,6 @@ package com.yamibo.pocket300.data
 import com.yamibo.pocket300.api.BangumiApi
 import com.yamibo.pocket300.api.BangumiSubjectDetail
 import com.yamibo.pocket300.api.YamiboForumIndex
-import com.yamibo.pocket300.api.YamiboThreadSearchType
 import com.yamibo.pocket300.logging.AppLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +13,13 @@ internal data class BangumiImportResult(
     val importedCount: Int,
     val skippedCount: Int,
     val failedCount: Int,
+)
+
+internal data class BangumiListImport(
+    val binding: BangumiSubjectBinding,
+    val keywords: List<String>,
+    val searchForumId: Int?,
+    val searchForumName: String?,
 )
 
 internal class BangumiCollectionImporter(
@@ -60,7 +66,11 @@ internal class BangumiCollectionImporter(
         includeAliases: Boolean,
         onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> },
     ): BangumiImportResult {
-        var imported = 0
+        if (items.isEmpty()) {
+            onProgress(0, 0)
+            return BangumiImportResult(0, 0, 0)
+        }
+        val pending = ArrayList<BangumiListImport>(items.size)
         var skipped = 0
         var failed = 0
         val forumIndex = try {
@@ -72,32 +82,41 @@ internal class BangumiCollectionImporter(
             null
         }
         onProgress(0, items.size)
+        val bound = try {
+            withContext(Dispatchers.IO) { database.getBoundBangumiSubjectIds().toMutableSet() }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            AppLogger.warn("BangumiCollectionImporter", error) { "Could not load bound subjects" }
+            onProgress(items.size, items.size)
+            return BangumiImportResult(0, 0, items.size)
+        }
         items.forEachIndexed { index, item ->
             try {
-                if (withContext(Dispatchers.IO) { database.hasBangumiSubject(item.subjectId) }) {
+                if (item.subjectId in bound) {
                     skipped++
                 } else {
-                    importItem(item, includeAliases, forumIndex)
-                    imported++
+                    pending.add(prepareImport(item, includeAliases, forumIndex))
+                    bound.add(item.subjectId)
                 }
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: BangumiSubjectAlreadyBoundException) {
-                skipped++
             } catch (error: Exception) {
                 AppLogger.warn("BangumiCollectionImporter", error) { "Could not import subject ${item.subjectId}" }
                 failed++
             }
-            onProgress(index + 1, items.size)
+            if (index + 1 < items.size) onProgress(index + 1, items.size)
         }
-        return BangumiImportResult(imported, skipped, failed)
+        val result = withContext(Dispatchers.IO) { database.importBangumiLists(pending) }
+        onProgress(items.size, items.size)
+        return BangumiImportResult(result.importedCount, skipped + result.skippedCount, failed + result.failedCount)
     }
 
-    private suspend fun importItem(
+    private suspend fun prepareImport(
         item: BangumiImportCandidate,
         includeAliases: Boolean,
         forumIndex: YamiboForumIndex?,
-    ) {
+    ): BangumiListImport {
         val detail = try {
             api.getSubjectDetail(item.subjectId)
         } catch (error: CancellationException) {
@@ -116,22 +135,7 @@ internal class BangumiCollectionImporter(
                 findDefaultForumForTarget(index, target)
             }
         }
-        withContext(Dispatchers.IO) {
-            database.saveList(
-                listId = null,
-                name = name,
-                keywords = keywords,
-                searchType = YamiboThreadSearchType.TITLE,
-                autoRefreshIntervalHours = DEFAULT_CUSTOM_LIST_AUTO_REFRESH_INTERVAL_HOURS,
-                autoDownloadNewThreads = DEFAULT_CUSTOM_LIST_AUTO_DOWNLOAD_NEW_THREADS,
-                autoDeleteAfterImageReading = DEFAULT_CUSTOM_LIST_AUTO_DELETE_AFTER_IMAGE_READING,
-                bangumi = binding,
-                searchForumId = defaultForum?.id,
-                searchForumName = defaultForum?.name,
-                now = now,
-                requireUnboundBangumiSubject = true,
-            )
-        }
+        return BangumiListImport(binding, keywords, defaultForum?.id, defaultForum?.name)
     }
 }
 

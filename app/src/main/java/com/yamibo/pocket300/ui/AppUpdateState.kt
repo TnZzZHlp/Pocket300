@@ -15,18 +15,24 @@ import com.yamibo.pocket300.api.AppUpdateChecker
 import com.yamibo.pocket300.api.AppUpdateCheckResult
 import com.yamibo.pocket300.api.AvailableAppUpdate
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private const val STARTUP_UPDATE_CHECK_DELAY_MS = 3_000L
 
 @Composable
 internal fun rememberAppUpdateState(): AppUpdateState {
-    val context = LocalContext.current
+    val appContext = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    val state = remember(context, scope) {
+    val state = remember(appContext, scope) {
         AppUpdateState(scope) { message ->
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
         }
     }
-    LaunchedEffect(state) { state.checkOnStartup() }
+    LaunchedEffect(state) {
+        delay(STARTUP_UPDATE_CHECK_DELAY_MS)
+        state.checkOnStartup()
+    }
     return state
 }
 

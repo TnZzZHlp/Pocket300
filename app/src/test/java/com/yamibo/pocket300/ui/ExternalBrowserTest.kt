@@ -44,6 +44,17 @@ class ExternalBrowserTest {
     }
 
     @Test
+    fun validatesUnusualAuthoritiesAndEscapesWithUriRules() {
+        assertTrue(isSafeExternalHttpUrl("HTTPS://[::1]:8080/a%20b"))
+        assertFalse(isSafeExternalHttpUrl("https:///thread-1"))
+        assertFalse(isSafeExternalHttpUrl("http://example..com/path"))
+        assertFalse(isSafeExternalHttpUrl("https://example.com/a b"))
+        assertFalse(isSafeExternalHttpUrl("https://example.com/\nthread"))
+        assertFalse(isSafeExternalHttpUrl("https://example.com/%xx"))
+        assertFalse(isSafeExternalHttpUrl("https://example.com:bad/path"))
+    }
+
+    @Test
     fun validatesSafeExternalHttpUrls() {
         assertTrue(isSafeExternalHttpUrl("https://bbs.yamibo.com/thread-1-1-1.html"))
         assertTrue(isSafeExternalHttpUrl("http://example.com/path"))

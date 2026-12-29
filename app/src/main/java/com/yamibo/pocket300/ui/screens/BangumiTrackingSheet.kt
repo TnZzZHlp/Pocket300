@@ -60,6 +60,9 @@ import com.yamibo.pocket300.logging.AppLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+private val collectionStatusOptions = listOf(1, 3, 2, 4, 5)
+private val progressKeyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BangumiTrackingSheet(
@@ -185,7 +188,7 @@ private fun BangumiTrackingForm(
 
     Text(stringResource(R.string.bangumi_collection_status), style = MaterialTheme.typography.titleSmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (status in listOf(1, 3, 2, 4, 5)) {
+        for (status in collectionStatusOptions) {
             FilterChip(
                 selected = type == status,
                 onClick = { type = status },
@@ -294,7 +297,7 @@ private fun BangumiProgressStepper(
             } else {
                 null
             },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            keyboardOptions = progressKeyboardOptions,
             singleLine = true,
             enabled = enabled,
         )

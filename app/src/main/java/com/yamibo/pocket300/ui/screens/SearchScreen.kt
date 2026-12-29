@@ -101,43 +101,20 @@ internal fun SearchScreen(
         onTopBarDoubleClick = { coroutineScope.launch { listState.animateScrollToItem(0) } },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            SearchForm(
-                query = viewModel.query,
-                searchType = viewModel.searchType,
-                isForumScoped = viewModel.isForumScoped,
-                queryError = viewModel.queryError,
-                focusRequester = focusRequester,
-                onQueryChange = viewModel::updateQuery,
-                onClear = viewModel::clearQuery,
-                onSearchTypeChange = viewModel::updateSearchType,
-                onSubmit = ::submit,
-            )
+            SearchForm(viewModel, focusRequester, onSubmit = ::submit)
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                when (val current = viewModel.state) {
-                    null -> SearchMessage(
-                        title = stringResource(R.string.search_initial_title),
-                        message = "",
-                    )
-                    LoadState.Loading -> ThreadListLoadingSkeleton()
-                    is LoadState.Failed -> SearchMessage(
-                        title = stringResource(R.string.search_failed_title),
-                        message = current.message,
-                        actionLabel = stringResource(R.string.search_retry),
-                        onAction = ::submit,
-                    )
-                    is LoadState.Ready -> SearchResults(
-                        content = current.value,
-                        sharedTransitionScope = sharedTransitionScope,
-                        animatedVisibilityScope = animatedVisibilityScope,
-                        onThread = onThread,
-                        onLoadMore = viewModel::loadMore,
-                        onEditQuery = {
-                            focusRequester.requestFocus()
-                            keyboardController?.show()
-                        },
-                        listState = listState,
-                    )
-                }
+                SearchResultsPane(
+                    viewModel = viewModel,
+                    sharedTransitionScope = sharedTransitionScope,
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    onThread = onThread,
+                    onSubmit = ::submit,
+                    onEditQuery = {
+                        focusRequester.requestFocus()
+                        keyboardController?.show()
+                    },
+                    listState = listState,
+                )
             }
         }
     }
@@ -145,80 +122,22 @@ internal fun SearchScreen(
 
 @Composable
 private fun SearchForm(
-    query: String,
-    searchType: YamiboThreadSearchType,
-    isForumScoped: Boolean,
-    queryError: SearchQueryError?,
+    viewModel: SearchViewModel,
     focusRequester: FocusRequester,
-    onQueryChange: (String) -> Unit,
-    onClear: () -> Unit,
-    onSearchTypeChange: (YamiboThreadSearchType) -> Unit,
     onSubmit: () -> Unit,
 ) {
+    val searchType = viewModel.searchType
     val searchTypeDescription = stringResource(R.string.search_type_label)
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester)
-                    .testTag(SEARCH_QUERY_FIELD_TEST_TAG),
-                label = { Text(stringResource(R.string.search_input_label)) },
-                placeholder = { Text(stringResource(R.string.search_input_placeholder)) },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(end = 6.dp),
-                    ) {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = onClear) {
-                                Icon(
-                                    Icons.Rounded.Clear,
-                                    contentDescription = stringResource(R.string.search_clear),
-                                )
-                            }
-                        }
-                        FilledTonalIconButton(
-                            onClick = onSubmit,
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = stringResource(R.string.search_action),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                },
-                supportingText = queryError?.let { error ->
-                    {
-                        Text(
-                            stringResource(
-                                when (error) {
-                                    SearchQueryError.EMPTY -> R.string.search_error_empty
-                                    SearchQueryError.INVALID_USER_ID -> R.string.search_error_user_id
-                                },
-                            ),
-                        )
-                    }
-                },
-                isError = queryError != null,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = if (searchType == YamiboThreadSearchType.USER_ID) {
-                        KeyboardType.Number
-                    } else {
-                        KeyboardType.Text
-                    },
-                    imeAction = ImeAction.Search,
-                ),
-                keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-                singleLine = true,
+            SearchInputField(
+                viewModel = viewModel,
+                searchType = searchType,
+                focusRequester = focusRequester,
+                onSubmit = onSubmit,
             )
             Row(
                 modifier = Modifier
@@ -235,7 +154,7 @@ private fun SearchForm(
                 ) {
                     Text(
                         text = stringResource(
-                            if (isForumScoped) R.string.search_scope_forum else R.string.search_scope_site,
+                            if (viewModel.isForumScoped) R.string.search_scope_forum else R.string.search_scope_site,
                         ),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.labelMedium,
@@ -248,7 +167,7 @@ private fun SearchForm(
                 YamiboThreadSearchType.entries.forEach { type ->
                     FilterChip(
                         selected = searchType == type,
-                        onClick = { onSearchTypeChange(type) },
+                        onClick = { viewModel.updateSearchType(type) },
                         label = { Text(stringResource(type.labelResource())) },
                         leadingIcon = if (searchType == type) {
                             { Icon(Icons.Rounded.Check, contentDescription = null) }
@@ -260,6 +179,111 @@ private fun SearchForm(
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
+}
+
+@Composable
+private fun SearchInputField(
+    viewModel: SearchViewModel,
+    searchType: YamiboThreadSearchType,
+    focusRequester: FocusRequester,
+    onSubmit: () -> Unit,
+) {
+    val query = viewModel.query
+    val queryError = viewModel.queryError
+    OutlinedTextField(
+        value = query,
+        onValueChange = viewModel::updateQuery,
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(focusRequester)
+            .testTag(SEARCH_QUERY_FIELD_TEST_TAG),
+        label = { Text(stringResource(R.string.search_input_label)) },
+        placeholder = { Text(stringResource(R.string.search_input_placeholder)) },
+        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+        trailingIcon = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(end = 6.dp),
+            ) {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = viewModel::clearQuery) {
+                        Icon(
+                            Icons.Rounded.Clear,
+                            contentDescription = stringResource(R.string.search_clear),
+                        )
+                    }
+                }
+                FilledTonalIconButton(
+                    onClick = onSubmit,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = stringResource(R.string.search_action),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        },
+        supportingText = queryError?.let { error ->
+            {
+                Text(
+                    stringResource(
+                        when (error) {
+                            SearchQueryError.EMPTY -> R.string.search_error_empty
+                            SearchQueryError.INVALID_USER_ID -> R.string.search_error_user_id
+                        },
+                    ),
+                )
+            }
+        },
+        isError = queryError != null,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (searchType == YamiboThreadSearchType.USER_ID) {
+                KeyboardType.Number
+            } else {
+                KeyboardType.Text
+            },
+            imeAction = ImeAction.Search,
+        ),
+        keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+        singleLine = true,
+    )
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun SearchResultsPane(
+    viewModel: SearchViewModel,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    onThread: (YamiboSearchThread) -> Unit,
+    onSubmit: () -> Unit,
+    onEditQuery: () -> Unit,
+    listState: LazyListState,
+) {
+    when (val current = viewModel.state) {
+        null -> SearchMessage(
+            title = stringResource(R.string.search_initial_title),
+            message = "",
+        )
+        LoadState.Loading -> ThreadListLoadingSkeleton()
+        is LoadState.Failed -> SearchMessage(
+            title = stringResource(R.string.search_failed_title),
+            message = current.message,
+            actionLabel = stringResource(R.string.search_retry),
+            onAction = onSubmit,
+        )
+        is LoadState.Ready -> SearchResults(
+            content = current.value,
+            sharedTransitionScope = sharedTransitionScope,
+            animatedVisibilityScope = animatedVisibilityScope,
+            onThread = onThread,
+            onLoadMore = viewModel::loadMore,
+            onEditQuery = onEditQuery,
+            listState = listState,
+        )
     }
 }
 
@@ -301,7 +325,7 @@ private fun SearchResults(
     }
     AutoLoadNextPage(
         listState = listState,
-        hasNextPage = content.page.pagination.hasNextPage,
+        hasNextPage = content.page.pagination.hasNextPage && !content.isLoadingMore && content.loadMoreError == null,
         onLoadMore = onLoadMore,
     )
     LazyColumn(
@@ -309,7 +333,7 @@ private fun SearchResults(
         contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        item(key = "search-summary") {
+        item(key = "search-summary", contentType = "search-summary") {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -329,19 +353,24 @@ private fun SearchResults(
                 )
             }
         }
-        items(content.threads, key = { it.id }) { thread ->
+        items(
+            items = content.threads,
+            key = { it.id },
+            contentType = { "search-thread" },
+        ) { thread ->
+            val sharedKey = remember(thread.id) { "thread-${thread.id}" }
             SearchThreadCard(
                 thread = thread,
                 onClick = onThread,
                 modifier = with(sharedTransitionScope) {
                     Modifier.sharedBounds(
-                        rememberSharedContentState("thread-${thread.id}"),
+                        rememberSharedContentState(sharedKey),
                         animatedVisibilityScope,
                     )
                 },
             )
         }
-        item {
+        item(key = "search-footer", contentType = "search-footer") {
             SearchListFooter(content = content, onLoadMore = onLoadMore)
         }
     }
@@ -397,7 +426,9 @@ private fun SearchThreadCard(
             threadId = thread.id,
             subject = thread.subject,
             category = thread.forum.name,
-            author = YamiboPostAuthor(thread.author.avatarUrl, thread.author.id, thread.author.name),
+            author = remember(thread.author) {
+                YamiboPostAuthor(thread.author.avatarUrl, thread.author.id, thread.author.name)
+            },
             dateText = thread.createdAtText,
             replyCount = thread.replyCount,
             viewCount = thread.viewCount,

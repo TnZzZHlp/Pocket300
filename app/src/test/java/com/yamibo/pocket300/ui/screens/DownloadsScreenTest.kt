@@ -8,6 +8,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 class DownloadsScreenTest {
     private val downloads = listOf(
@@ -101,12 +102,44 @@ class DownloadsScreenTest {
     }
 
     @Test
+    fun activeDownloadPrecedesOneBasedQueuePositions() {
+        val positions = buildQueuedPositions(
+            queuedKeys = listOf(downloads[2].key, downloads[1].key),
+            activeKey = downloads[0].key,
+        )
+
+        assertEquals(0, positions[101])
+        assertEquals(1, positions[103])
+        assertEquals(2, positions[102])
+        assertEquals(-1, positions.getOrDefault(104, -1))
+    }
+
+    @Test
     fun formatsDownloadSizesAtBinaryUnitBoundaries() {
         assertEquals("0 B", formatDownloadSize(-1))
         assertEquals("1023 B", formatDownloadSize(1_023))
         assertEquals("1.0 KB", formatDownloadSize(1_024))
         assertEquals("1.5 MB", formatDownloadSize(1_572_864))
         assertEquals("2.0 GB", formatDownloadSize(2_147_483_648))
+    }
+
+    @Test
+    fun roundsDownloadSizesHalfUpWithoutOverflowOrEarlyUnitChanges() {
+        assertEquals("1.2 KB", formatDownloadSize(1_279))
+        assertEquals("1.3 KB", formatDownloadSize(1_280, valueFormat = "%1\$.1f %2\$s"))
+        assertEquals("1024.0 KB", formatDownloadSize(1_048_575))
+        assertEquals("8388608.0 TB", formatDownloadSize(Long.MAX_VALUE))
+        assertEquals("42 B", formatDownloadSize(42, byteFormat = "%1\$d B"))
+    }
+
+    @Test
+    fun honorsCustomDownloadSizeFormatsAndUnits() {
+        assertEquals("12 bytes", formatDownloadSize(12, byteFormat = "%1\$d bytes"))
+        assertEquals("1024.0 KiB", formatDownloadSize(1_048_576, units = arrayOf("KiB")))
+        assertEquals(
+            "KB: 1,50",
+            formatDownloadSize(1_536, valueFormat = "%2\$s: %1\$.2f", locale = Locale.GERMANY),
+        )
     }
 
     @Test

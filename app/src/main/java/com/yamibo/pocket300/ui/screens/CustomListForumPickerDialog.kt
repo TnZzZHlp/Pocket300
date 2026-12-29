@@ -151,7 +151,7 @@ internal fun CustomListForumPickerDialog(
                                 )
                             } else {
                                 LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                                    items(state.value, key = { it.id }) { subforum ->
+                                    items(state.value, key = { it.id }, contentType = { "subforum" }) { subforum ->
                                         ForumPickerRow(
                                             title = subforum.name,
                                             selected = selectedForumId == subforum.id,
@@ -190,7 +190,7 @@ internal fun CustomListForumPickerDialog(
                             }
                         }
                         is LoadState.Ready -> LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                            item(key = "site") {
+                            item(key = "site", contentType = "site") {
                                 ForumPickerRow(
                                     title = stringResource(R.string.custom_list_search_scope_site),
                                     selected = selectedForumId == null,
@@ -202,7 +202,7 @@ internal fun CustomListForumPickerDialog(
                             }
                             state.value.categories.forEach { category ->
                                 if (category.forums.isNotEmpty()) {
-                                    item(key = "cat-${category.id}") {
+                                    item(key = "cat-${category.id}", contentType = "category") {
                                         Text(
                                             category.name,
                                             style = MaterialTheme.typography.labelMedium,
@@ -210,7 +210,11 @@ internal fun CustomListForumPickerDialog(
                                             modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
                                         )
                                     }
-                                    items(category.forums, key = { "forum-${it.id}" }) { forum ->
+                                    items(
+                                        category.forums,
+                                        key = { "forum-${it.id}" },
+                                        contentType = { "forum" },
+                                    ) { forum ->
                                         ForumPickerRow(
                                             title = forum.name,
                                             selected = selectedForumId == forum.id,

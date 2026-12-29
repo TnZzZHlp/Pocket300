@@ -2,6 +2,7 @@ package com.yamibo.pocket300.ui.screens
 
 import com.yamibo.pocket300.data.CustomListThread
 import com.yamibo.pocket300.data.ItemRank
+import com.yamibo.pocket300.data.PublicationDay
 import com.yamibo.pocket300.data.RankGroup
 import com.yamibo.pocket300.ui.components.LocalSearchMatcher
 import java.time.LocalDate
@@ -26,14 +27,17 @@ internal fun buildCustomListThreadsDisplaySnapshot(
     today: LocalDate = LocalDate.now(),
     query: String = "",
 ): CustomListThreadsDisplaySnapshot {
-    val matcher = LocalSearchMatcher(query)
+    val matcher = if (query.isEmpty()) null else LocalSearchMatcher(query)
     val filtered = ArrayList<CustomListThread>(threads.size)
     val selectAll = readFilter == ThreadReadFilter.ALL
     val selectRead = readFilter == ThreadReadFilter.READ
     val counts = customListFilterCounts(threads, readThreadIds) { thread, read ->
-        if ((selectAll || selectRead == read) && matcher.matches(thread.subject, thread.authorName, thread.forumName)) {
-            filtered.add(thread)
+        if (!selectAll && selectRead != read) return@customListFilterCounts
+        if (matcher != null && thread.lastMatchingQuery != query) {
+            if (!matcher.matches(thread.subject, thread.authorName, thread.forumName)) return@customListFilterCounts
+            thread.lastMatchingQuery = query
         }
+        filtered.add(thread)
     }
     return CustomListThreadsDisplaySnapshot(
         threads = threads,
@@ -93,7 +97,7 @@ private fun sortByPublication(
     val todayEpochDay = today.toEpochDay()
     val ascending = publicationOrder == ThreadPublicationOrder.OLDEST_FIRST
     filtered.byExistingRank(todayEpochDay, reverse = !ascending) { it.publicationRank }?.let { return it }
-    val days = LongArray(filtered.size) { publicationEpochDay(filtered[it].createdAtText, today, todayEpochDay) }
+    val days = LongArray(filtered.size) { filtered[it].publicationEpochDay(today, todayEpochDay) }
     var hasTies = false
     val sorted = filtered.sortedByIndex { left, right ->
         val byDay = days[left].compareTo(days[right])
@@ -117,14 +121,24 @@ private val datePatternUsesUnicodeWhitespace = dateWhitespacePattern.matches("\u
 private val datePatternMatchesVerticalTab = dateWhitespacePattern.matches("\u000b")
 private val datePatternMatchesNextLine = dateWhitespacePattern.matches("\u0085")
 
-private fun publicationEpochDay(text: String, today: LocalDate, todayEpochDay: Long): Long {
+private fun CustomListThread.publicationEpochDay(today: LocalDate, todayEpochDay: Long): Long {
+    val cached = publicationDay
+    if (cached != null && (cached.relativeTo == Long.MIN_VALUE || cached.relativeTo == todayEpochDay)) {
+        return cached.epochDay
+    }
+    val parsed = parsePublicationDay(createdAtText, today, todayEpochDay)
+    publicationDay = parsed
+    return parsed.epochDay
+}
+
+private fun parsePublicationDay(text: String, today: LocalDate, todayEpochDay: Long): PublicationDay {
     var cursor = 0
     while (cursor < text.length && text[cursor].isWhitespace()) cursor++
     if (cursor + 1 < text.length && text[cursor + 1] == '天') {
         when (text[cursor]) {
-            '今' -> return todayEpochDay
-            '昨' -> return today.relativeEpochDay(todayEpochDay, 1)
-            '前' -> return today.relativeEpochDay(todayEpochDay, 2)
+            '今' -> return PublicationDay(todayEpochDay, todayEpochDay)
+            '昨' -> return PublicationDay(today.relativeEpochDay(todayEpochDay, 1), todayEpochDay)
+            '前' -> return PublicationDay(today.relativeEpochDay(todayEpochDay, 2), todayEpochDay)
         }
     }
 
@@ -134,7 +148,7 @@ private fun publicationEpochDay(text: String, today: LocalDate, todayEpochDay: L
         val unit = text.skipDateWhitespace(end)
         if (text.length - unit == 2 && text.startsWith("天前", unit) ||
             text.length - unit == 3 && text.startsWith("小时前", unit)
-        ) return unknownPublicationEpochDay
+        ) return PublicationDay(unknownPublicationEpochDay)
     }
 
     var firstMonthDayStart = -1
@@ -166,7 +180,7 @@ private fun publicationEpochDay(text: String, today: LocalDate, todayEpochDay: L
                     text.datePartValue(monthStart, monthEnd),
                     text.datePartValue(dayStart, dayEnd),
                 )
-                if (date != unknownPublicationEpochDay) return date
+                if (date != unknownPublicationEpochDay) return PublicationDay(date)
                 if (firstMonthDayStart < 0) firstMonthDayStart = monthStart
                 break
             }
@@ -180,15 +194,15 @@ private fun publicationEpochDay(text: String, today: LocalDate, todayEpochDay: L
         val month = text.datePartValue(firstMonthDayStart, monthEnd)
         val day = text.datePartValue(dayStart, dayEnd)
         val candidate = publicationDay(today.year, month, day)
-        if (candidate > todayEpochDay) {
-            if (today.year == Year.MIN_VALUE) return LocalDate.of(today.year, month, day).minusYears(1).toEpochDay()
-            val previousDay = if (month == 2 && day == 29) 28 else day
-            return publicationDay(today.year - 1, month, previousDay)
+        val epochDay = when {
+            candidate <= todayEpochDay -> candidate
+            today.year == Year.MIN_VALUE -> LocalDate.of(today.year, month, day).minusYears(1).toEpochDay()
+            else -> publicationDay(today.year - 1, month, if (month == 2 && day == 29) 28 else day)
         }
-        return candidate
+        return PublicationDay(epochDay, todayEpochDay)
     }
 
-    return unknownPublicationEpochDay
+    return PublicationDay(unknownPublicationEpochDay)
 }
 
 private fun LocalDate.relativeEpochDay(todayEpochDay: Long, daysAgo: Long): Long {

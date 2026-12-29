@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,11 +55,6 @@ import com.yamibo.pocket300.ui.theme.PocketMotion
 import com.yamibo.pocket300.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-
-private val historyTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
@@ -72,13 +68,13 @@ internal fun ReadingHistoryScreen(
     val database = remember(context) { ReadingHistoryDatabase.getInstance(context) }
     val entriesMap by database.entries.collectAsState()
     val entries = remember(entriesMap) {
-        entriesMap.values.sortedByDescending(ReadingHistoryEntry::readAt)
+        entriesMap.values.toList()
     }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     var searchActive by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var clearAllPending by remember { mutableStateOf(false) }
+    val clearAllPending = remember { mutableStateOf(false) }
 
     fun closeSearch() {
         searchActive = false
@@ -105,7 +101,7 @@ internal fun ReadingHistoryScreen(
                     )
                 }
             } else if (entries.isNotEmpty()) {
-                IconButton(onClick = { clearAllPending = true }) {
+                IconButton(onClick = { clearAllPending.value = true }) {
                     Icon(
                         Icons.Rounded.DeleteSweep,
                         contentDescription = stringResource(R.string.history_clear_all),
@@ -152,7 +148,11 @@ internal fun ReadingHistoryScreen(
                             contentPadding = PaddingValues(bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(0.dp),
                         ) {
-                            items(filteredEntries, key = { it.threadId }) { entry ->
+                            items(
+                                items = filteredEntries,
+                                key = { it.threadId },
+                                contentType = { "history" },
+                            ) { entry ->
                                 ReadingHistoryCard(
                                     entry = entry,
                                     onClick = onThread,
@@ -176,33 +176,39 @@ internal fun ReadingHistoryScreen(
         }
     }
 
-    if (clearAllPending) {
-        AlertDialog(
-            onDismissRequest = { clearAllPending = false },
-            title = { Text(stringResource(R.string.history_clear_all_title)) },
-            text = {
-                Text(stringResource(R.string.history_clear_all_message, entries.size))
-            },
-            dismissButton = {
-                TextButton(onClick = { clearAllPending = false }) {
-                    Text(stringResource(R.string.logs_cancel))
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        clearAllPending = false
-                        closeSearch()
-                        coroutineScope.launch(Dispatchers.IO) {
-                            database.clearAll()
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.history_clear_confirm))
-                }
-            },
-        )
+    ClearReadingHistoryDialog(clearAllPending, entries.size) {
+        closeSearch()
+        coroutineScope.launch(Dispatchers.IO) { database.clearAll() }
     }
+}
+
+@Composable
+private fun ClearReadingHistoryDialog(
+    pending: MutableState<Boolean>,
+    entryCount: Int,
+    onConfirm: () -> Unit,
+) {
+    if (!pending.value) return
+    AlertDialog(
+        onDismissRequest = { pending.value = false },
+        title = { Text(stringResource(R.string.history_clear_all_title)) },
+        text = { Text(stringResource(R.string.history_clear_all_message, entryCount)) },
+        dismissButton = {
+            TextButton(onClick = { pending.value = false }) {
+                Text(stringResource(R.string.logs_cancel))
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    pending.value = false
+                    onConfirm()
+                },
+            ) {
+                Text(stringResource(R.string.history_clear_confirm))
+            }
+        },
+    )
 }
 
 internal fun filterReadingHistoryEntries(
@@ -211,7 +217,7 @@ internal fun filterReadingHistoryEntries(
 ): List<ReadingHistoryEntry> {
     val matcher = LocalSearchMatcher(query)
     if (matcher.size == 0) return entries
-    return entries.filter { matcher.matches(it.subject, it.authorName) }
+    return matcher.filter(entries) { matches(it.subject, it.authorName) }
 }
 
 @Composable
@@ -221,18 +227,19 @@ private fun ReadingHistoryCard(
     onDelete: (ReadingHistoryEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val readAtText = remember(entry.readAt) {
-        Instant.ofEpochMilli(entry.readAt).atZone(ZoneId.systemDefault()).format(historyTimeFormatter)
+    val readAtText = remember(entry.readAt) { formatHistoryTime(entry.readAt) }
+    val author = remember(entry.authorAvatarUrl, entry.authorId, entry.authorName) {
+        YamiboPostAuthor(entry.authorAvatarUrl, entry.authorId, entry.authorName)
     }
     ThreadCardSurface(
         onClick = { onClick(entry) },
         modifier = modifier,
-        browserUrl = threadWebUrl(entry.threadId),
+        browserUrlProvider = { threadWebUrl(entry.threadId) },
     ) {
         ThreadCardContent(
             subject = entry.subject,
             threadId = entry.threadId,
-            author = YamiboPostAuthor(entry.authorAvatarUrl, entry.authorId, entry.authorName),
+            author = author,
             dateText = stringResource(R.string.history_read_at, readAtText),
             resolveMissingAuthor = true,
             supporting = entry.lastPostAtText.takeIf(String::isNotBlank)?.let {

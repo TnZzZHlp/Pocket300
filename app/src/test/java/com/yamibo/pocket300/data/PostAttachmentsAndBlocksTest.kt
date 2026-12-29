@@ -45,6 +45,27 @@ class PostAttachmentsAndBlocksTest {
     }
 
     @Test
+    fun keepsOrdinaryPostContentIntactAndSkipsBlankPosts() {
+        assertEquals(emptyList<PostContentSegment>(), parsePostContentSegments(" \n\t"))
+        for (html in listOf("  正文\n第二行  ", "<p>正文 &amp; <b>加粗</b></p>")) {
+            assertEquals(listOf(PostContentSegment.Html(html)), parsePostContentSegments(html))
+        }
+    }
+
+    @Test
+    fun recognizesMixedCaseSpecialBlocksAndBalancesNestedTags() {
+        val nested = "<details>内层</DETAILS>尾声"
+        assertEquals(
+            listOf(PostContentSegment.Spoiler("剧透 预警", nested)),
+            parsePostContentSegments("<DETAILS><summary>剧透&nbsp; <b>预警</b></summary>$nested</Details>"),
+        )
+        assertEquals(
+            listOf(PostContentSegment.Locked("请 回复", requiresReply = true)),
+            parsePostContentSegments("<DiV class='locked'>请\n<div>回复</div></DIV>"),
+        )
+    }
+
+    @Test
     fun parsesNestedSpoilerAndLockedSegmentsAccurately() {
         val html = """
             <p>前言内容</p>

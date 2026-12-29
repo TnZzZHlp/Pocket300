@@ -25,7 +25,7 @@ internal class BangumiSession(
     private val exchanger: BangumiTokenExchanger = BangumiDirectTokenExchanger(),
 ) {
     private val mutex = Mutex()
-    private val random = SecureRandom()
+    private val random by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { SecureRandom() }
     val account = store.account
 
     suspend fun beginOAuth(): String = mutex.withLock {

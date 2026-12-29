@@ -6,6 +6,17 @@ import org.junit.Test
 
 class RatingsScreenTest {
     @Test
+    fun repeatedRatingsHaveUniqueRowKeysEvenForAnonymousUsers() {
+        val anonymous = rating(creditName = "百合花", score = 1, unit = "朵", userId = 0)
+        val identified = anonymous.copy(userId = 42)
+        val ratings = listOf(anonymous, anonymous, identified, identified)
+
+        val keys = ratings.mapIndexed(::ratingRowKey)
+
+        assertEquals(ratings.size, keys.toSet().size)
+    }
+
+    @Test
     fun summarizesRatingDeltasByCreditTypeAndUnitInEncounterOrder() {
         val ratings = listOf(
             rating(creditName = "百合花", score = 2, unit = "朵", userId = 1),

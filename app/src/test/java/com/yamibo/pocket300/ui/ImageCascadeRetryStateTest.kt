@@ -1,11 +1,37 @@
 package com.yamibo.pocket300.ui
 
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.snapshots.SnapshotStateObserver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ImageCascadeRetryStateTest {
+    @Test
+    fun changesOnlyInvalidateObserversOfTheAffectedImage() {
+        val state = ImageCascadeRetryState()
+        val observer = SnapshotStateObserver { it() }
+        val invalidated = mutableSetOf<Int>()
+        observer.start()
+        try {
+            for (index in 1..2) {
+                observer.observeReads(index, { invalidated.add(it) }) {
+                    state.retryCount(index)
+                    state.isFailed(index)
+                }
+            }
+            Snapshot.withMutableSnapshot { state.markFailed(2) }
+            assertEquals(setOf(2), invalidated)
+
+            invalidated.clear()
+            Snapshot.withMutableSnapshot { state.retryFrom(2) }
+            assertEquals(setOf(2), invalidated)
+        } finally {
+            observer.stop()
+        }
+    }
+
     @Test
     fun retriesClickedImageAndLaterFailuresInOrder() {
         val state = ImageCascadeRetryState()

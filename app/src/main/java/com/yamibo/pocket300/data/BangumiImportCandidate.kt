@@ -1,13 +1,16 @@
 package com.yamibo.pocket300.data
 
+import androidx.compose.runtime.Immutable
 import com.yamibo.pocket300.api.BangumiCollectionItem
 import com.yamibo.pocket300.api.BangumiSubjectSearchItem
 
+@Immutable
 internal data class BangumiImportPage(
     val data: List<BangumiImportCandidate>,
     val nextOffset: Int?,
 )
 
+@Immutable
 internal data class BangumiImportCandidate(
     val subjectId: Int,
     val subjectType: Int,

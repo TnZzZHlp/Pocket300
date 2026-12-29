@@ -32,8 +32,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -46,6 +49,8 @@ import com.yamibo.pocket300.data.CustomListQuickReaderNavigation
 import com.yamibo.pocket300.data.CustomThreadList
 import com.yamibo.pocket300.data.resolveEffectiveQuickReaderMode
 import com.yamibo.pocket300.data.resolveEffectiveQuickReaderNavigation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 internal fun hasNonDefaultBookshelfDetailFilterOrSort(
     readFilter: ThreadReadFilter,
@@ -58,7 +63,40 @@ private enum class BookshelfDetailSheetTab(@param:StringRes val label: Int) {
     READER(R.string.bookshelf_detail_tab_reader),
 }
 
-private val QUICK_READER_POST_INDEX_PRESETS = listOf(1, 2, 3)
+internal val QUICK_READER_POST_INDEX_PRESETS = listOf(1, 2, 3)
+private val readFilterOptions = listOf(ThreadReadFilter.UNREAD, ThreadReadFilter.READ, ThreadReadFilter.ALL)
+private val publicationOrderOptions = listOf(
+    ThreadPublicationOrder.NEWEST_FIRST to R.string.custom_list_newest_first,
+    ThreadPublicationOrder.OLDEST_FIRST to R.string.custom_list_oldest_first,
+)
+private val postIndexKeyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+
+internal class QuickReaderPostIndexDraft(initialIndex: Int) {
+    var text by mutableStateOf(initialIndex.toString())
+    private var committedIndex = initialIndex
+
+    val validIndex: Int? get() = text.trim().toIntOrNull()?.takeIf { it > 0 }
+
+    fun sync(index: Int) {
+        if (index == committedIndex) return
+        committedIndex = index
+        text = index.toString()
+    }
+
+    fun commit(onChange: (Int) -> Unit) {
+        val index = validIndex ?: return
+        if (index == committedIndex) return
+        committedIndex = index
+        onChange(index)
+    }
+
+    companion object {
+        val Saver = listSaver<QuickReaderPostIndexDraft, Any>(
+            save = { listOf(it.committedIndex, it.text) },
+            restore = { saved -> QuickReaderPostIndexDraft(saved[0] as Int).apply { text = saved[1] as String } },
+        )
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -93,15 +131,27 @@ internal fun BookshelfDetailFilterSheet(
     }
 
     var tab by rememberSaveable { mutableStateOf(BookshelfDetailSheetTab.FILTER) }
-    var postIndexText by remember { mutableStateOf(quickReaderPostIndex.toString()) }
+    val postIndexDraft = rememberSaveable(list.id, saver = QuickReaderPostIndexDraft.Saver) {
+        QuickReaderPostIndexDraft(quickReaderPostIndex)
+    }
+    val commitPostIndex by rememberUpdatedState {
+        postIndexDraft.commit { updateQuickReader(postIndex = it) }
+    }
     LaunchedEffect(quickReaderPostIndex) {
-        if (postIndexText.trim().toIntOrNull() != quickReaderPostIndex) {
-            postIndexText = quickReaderPostIndex.toString()
+        postIndexDraft.sync(quickReaderPostIndex)
+    }
+    LaunchedEffect(postIndexDraft) {
+        snapshotFlow { postIndexDraft.text }.collectLatest { text ->
+            delay(300)
+            if (text == postIndexDraft.text) commitPostIndex()
         }
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            commitPostIndex()
+            onDismiss()
+        },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         PrimaryTabRow(selectedTabIndex = tab.ordinal) {
@@ -122,13 +172,8 @@ internal fun BookshelfDetailFilterSheet(
         ) {
             when (tab) {
                 BookshelfDetailSheetTab.FILTER -> {
-                    val options = listOf(
-                        ThreadReadFilter.UNREAD,
-                        ThreadReadFilter.READ,
-                        ThreadReadFilter.ALL,
-                    )
                     Column(Modifier.selectableGroup()) {
-                        options.forEach { filter ->
+                        readFilterOptions.forEach { filter ->
                             val labelText = when (filter) {
                                 ThreadReadFilter.UNREAD -> if (counts.all > 0) {
                                     stringResource(R.string.custom_list_filter_unread_count, counts.unread)
@@ -155,12 +200,8 @@ internal fun BookshelfDetailFilterSheet(
                     }
                 }
                 BookshelfDetailSheetTab.SORT -> {
-                    val options = listOf(
-                        ThreadPublicationOrder.NEWEST_FIRST to R.string.custom_list_newest_first,
-                        ThreadPublicationOrder.OLDEST_FIRST to R.string.custom_list_oldest_first,
-                    )
                     Column(Modifier.selectableGroup()) {
-                        options.forEach { (order, labelRes) ->
+                        publicationOrderOptions.forEach { (order, labelRes) ->
                             SheetRadioRow(
                                 label = stringResource(labelRes),
                                 selected = publicationOrder == order,
@@ -176,17 +217,25 @@ internal fun BookshelfDetailFilterSheet(
                             .padding(horizontal = 24.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        val navigation = list.quickReaderNavigation
+                        val tags = list.bangumi?.tags
+                        val effectiveMode = remember(quickReaderMode, navigation, tags, list.searchForumName) {
+                            resolveEffectiveQuickReaderMode(list)
+                        }
+                        val effectiveNavigation = remember(quickReaderMode, navigation, tags, list.searchForumName) {
+                            resolveEffectiveQuickReaderNavigation(list)
+                        }
                         QuickReaderModePicker(
                             mode = quickReaderMode,
-                            effectiveMode = resolveEffectiveQuickReaderMode(list),
+                            effectiveMode = effectiveMode,
                             onModeChange = { updateQuickReader(mode = it) },
                         )
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                         QuickReaderNavigationPicker(
-                            navigation = list.quickReaderNavigation,
-                            effectiveNavigation = resolveEffectiveQuickReaderNavigation(list),
+                            navigation = navigation,
+                            effectiveNavigation = effectiveNavigation,
                             onNavigationChange = { updateQuickReader(navigation = it) },
                         )
 
@@ -205,8 +254,8 @@ internal fun BookshelfDetailFilterSheet(
                                 FilterChip(
                                     selected = quickReaderPostIndex == preset,
                                     onClick = {
-                                        postIndexText = preset.toString()
-                                        updateQuickReader(postIndex = preset)
+                                        postIndexDraft.text = preset.toString()
+                                        commitPostIndex()
                                     },
                                     label = {
                                         Text(stringResource(R.string.bookshelf_quick_reader_post_index_preset, preset))
@@ -214,31 +263,7 @@ internal fun BookshelfDetailFilterSheet(
                                 )
                             }
                         }
-                        val parsedPostIndex = postIndexText.trim().toIntOrNull()
-                        val isInvalid = postIndexText.isNotBlank() && (parsedPostIndex == null || parsedPostIndex <= 0)
-                        OutlinedTextField(
-                            value = postIndexText,
-                            onValueChange = { raw ->
-                                postIndexText = raw
-                                val valid = raw.trim().toIntOrNull()?.takeIf { it > 0 }
-                                if (valid != null && valid != quickReaderPostIndex) {
-                                    updateQuickReader(postIndex = valid)
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text(stringResource(R.string.bookshelf_quick_reader_post_index)) },
-                            isError = isInvalid,
-                            supportingText = {
-                                Text(
-                                    stringResource(
-                                        if (isInvalid) R.string.bookshelf_quick_reader_post_index_invalid
-                                        else R.string.bookshelf_quick_reader_post_index_hint,
-                                    ),
-                                )
-                            },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                        )
+                        QuickReaderPostIndexField(postIndexDraft)
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
@@ -272,6 +297,28 @@ internal fun BookshelfDetailFilterSheet(
             }
         }
     }
+}
+
+@Composable
+private fun QuickReaderPostIndexField(draft: QuickReaderPostIndexDraft) {
+    val isInvalid = draft.text.isNotBlank() && draft.validIndex == null
+    OutlinedTextField(
+        value = draft.text,
+        onValueChange = { draft.text = it },
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(stringResource(R.string.bookshelf_quick_reader_post_index)) },
+        isError = isInvalid,
+        supportingText = {
+            Text(
+                stringResource(
+                    if (isInvalid) R.string.bookshelf_quick_reader_post_index_invalid
+                    else R.string.bookshelf_quick_reader_post_index_hint,
+                ),
+            )
+        },
+        keyboardOptions = postIndexKeyboardOptions,
+        singleLine = true,
+    )
 }
 
 @Composable

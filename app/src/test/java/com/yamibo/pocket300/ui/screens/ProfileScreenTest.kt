@@ -1,5 +1,6 @@
 package com.yamibo.pocket300.ui.screens
 
+import com.yamibo.pocket300.api.GUEST_AUTH_SCOPE_KEY
 import com.yamibo.pocket300.api.YamiboDailyCheckInState
 import com.yamibo.pocket300.api.YamiboDailyCheckInStatus
 import com.yamibo.pocket300.api.YamiboProfileField
@@ -67,6 +68,19 @@ class ProfileScreenTest {
         assertEquals(loaded, mergeProfileRefresh(loaded, failed))
         assertEquals(updated, mergeProfileRefresh(loaded, updated))
         assertEquals(failed, mergeProfileRefresh(LoadState.Loading, failed))
+    }
+
+    @Test
+    fun initialSessionReadMasksOtherScopesWithoutMutatingTheCache() {
+        val store = ProfileCacheStore()
+        val session = YamiboSession("a", "h", 10, 20, 42, "alice")
+        assertEquals(LoadState.Loading, store.initialSessionState(GUEST_AUTH_SCOPE_KEY))
+        store.saveSession(session)
+
+        assertEquals(LoadState.Loading, store.initialSessionState("uid_43"))
+        assertEquals(LoadState.Loading, store.initialSessionState("auth_pending"))
+        assertEquals(LoadState.Ready(null), store.initialSessionState(GUEST_AUTH_SCOPE_KEY))
+        assertEquals(LoadState.Ready(session), store.initialSessionState("uid_42"))
     }
 
     @Test

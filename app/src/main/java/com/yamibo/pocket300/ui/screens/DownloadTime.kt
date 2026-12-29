@@ -20,32 +20,91 @@ internal fun formatDownloadTime(
     pattern: String = DEFAULT_DOWNLOAD_TIME_PATTERN,
 ): String {
     if (pattern == DEFAULT_DOWNLOAD_TIME_PATTERN) {
-        val offsetSeconds = if (zoneId is ZoneOffset) zoneId.totalSeconds else {
-            val rules = zoneId.rules
-            rules.getOffset(if (rules.isFixedOffset) Instant.EPOCH else Instant.ofEpochMilli(downloadedAt)).totalSeconds
-        }
-        val localMillis = downloadedAt + offsetSeconds * 1000L
+        val buffer = localMinuteBuffer.get()!!
+        val localMillis = buffer.localMillis(downloadedAt, zoneId)
         val epochDay = if (localMillis >= 0) localMillis / MILLIS_PER_DAY else Math.floorDiv(localMillis, MILLIS_PER_DAY)
         if (epochDay in fourDigitYearDays) {
             val minute = (localMillis - epochDay * MILLIS_PER_DAY).toInt() / 60_000
-            return localMinuteBuffer.get()!!.format(epochDay.toInt(), minute)
+            return buffer.format(epochDay.toInt(), minute)
         }
     }
     return Instant.ofEpochMilli(downloadedAt).atZone(zoneId).format(downloadTimeFormatter(pattern))
 }
 
-private class CivilMinuteBuffer {
-    private val output = "0000-00-00 00:00".toCharArray()
-    private var day = Int.MIN_VALUE
+internal fun formatHistoryTime(readAt: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {
+    val buffer = localMinuteBuffer.get()!!
+    val localMillis = buffer.localMillis(readAt, zoneId)
+    val epochDay = Math.floorDiv(localMillis, MILLIS_PER_DAY)
+    if (epochDay !in fourDigitYearDays) {
+        return Instant.ofEpochMilli(readAt).atZone(zoneId).format(downloadTimeFormatter("MM-dd HH:mm"))
+    }
+    val minute = (localMillis - epochDay * MILLIS_PER_DAY).toInt() / 60_000
+    return buffer.format(epochDay.toInt(), minute, start = 5)
+}
 
-    fun format(epochDay: Int, minute: Int): String {
+internal fun formatLogTimestamp(timestamp: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {
+    val buffer = localMinuteBuffer.get()!!
+    val localMillis = buffer.localMillis(timestamp, zoneId)
+    val epochDay = Math.floorDiv(localMillis, MILLIS_PER_DAY)
+    if (epochDay !in fourDigitYearDays) {
+        return Instant.ofEpochMilli(timestamp).atZone(zoneId).format(downloadTimeFormatter("MM-dd HH:mm:ss.SSS"))
+    }
+    val dayMillis = (localMillis - epochDay * MILLIS_PER_DAY).toInt()
+    return buffer.formatLog(epochDay.toInt(), dayMillis)
+}
+
+private class CivilMinuteBuffer {
+    private val output = "0000-00-00 00:00:00.000".toCharArray()
+    private var day = Int.MIN_VALUE
+    private var cachedZone: ZoneId? = null
+    private var windowStartMillis = Long.MAX_VALUE
+    private var windowEndMillis = Long.MIN_VALUE
+    private var cachedOffsetSeconds = 0
+
+    fun localMillis(timestamp: Long, zoneId: ZoneId): Long {
+        if (zoneId is ZoneOffset) return timestamp + zoneId.totalSeconds * 1000L
+        if (zoneId === cachedZone && timestamp >= windowStartMillis && timestamp < windowEndMillis) {
+            return timestamp + cachedOffsetSeconds * 1000L
+        }
+        val zoneRules = zoneId.rules
+        val seconds: Int
+        if (zoneRules.isFixedOffset) {
+            seconds = zoneRules.getOffset(Instant.EPOCH).totalSeconds
+            windowStartMillis = Long.MIN_VALUE
+            windowEndMillis = Long.MAX_VALUE
+        } else {
+            val instant = Instant.ofEpochMilli(timestamp)
+            seconds = zoneRules.getOffset(instant).totalSeconds
+            val prev = zoneRules.previousTransition(instant)
+            val next = zoneRules.nextTransition(instant)
+            windowStartMillis = prev?.instant?.let { runCatching { it.toEpochMilli() }.getOrNull() } ?: Long.MIN_VALUE
+            windowEndMillis = next?.instant?.let { runCatching { it.toEpochMilli() }.getOrNull() } ?: Long.MAX_VALUE
+        }
+        cachedZone = zoneId
+        cachedOffsetSeconds = seconds
+        return timestamp + seconds * 1000L
+    }
+
+    fun format(epochDay: Int, minute: Int, start: Int = 0): String {
+        writeMinute(epochDay, minute)
+        return String(output, start, 16 - start)
+    }
+
+    fun formatLog(epochDay: Int, dayMillis: Int): String {
+        writeMinute(epochDay, dayMillis / 60_000)
+        output.putDigits(17, dayMillis / 1000 % 60)
+        output[20] = '0' + dayMillis / 100 % 10
+        output.putDigits(21, dayMillis % 100)
+        return String(output, 5, 18)
+    }
+
+    private fun writeMinute(epochDay: Int, minute: Int) {
         if (day != epochDay) {
             output.putDate(epochDay)
             day = epochDay
         }
         output.putDigits(11, minute / 60)
         output.putDigits(14, minute % 60)
-        return String(output)
     }
 }
 

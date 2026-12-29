@@ -211,12 +211,16 @@ class YamiboClient(
     private var pushUpdatedForCurrentAuth: Boolean = false
 
     @Volatile
+    internal var currentCachedUid: Int? = null
+        private set
+
+    @Volatile
     internal var authVersion: Long = 0L
         private set
 
     internal val effectiveCookieJar: CookieJar = AuthVersionedCookieJar(cookieJar)
 
-    private val actualCallFactory: Call.Factory = callFactory ?: OkHttpClient.Builder()
+    private val actualCallFactory: Call.Factory = callFactory ?: SharedHttpClients.base.newBuilder()
         .cookieJar(effectiveCookieJar)
         .addInterceptor(Pocket300UserAgentInterceptor(userAgent))
         .connectTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
@@ -259,6 +263,7 @@ class YamiboClient(
                         activeExplicitAuthToken = null
                         if (authVersion == authVersionBefore && cookieScopeAfter != cookieScopeBefore) {
                             cachedSessionEntry = null
+                            currentCachedUid = null
                             sessionCookieScopeKey = GUEST_AUTH_SCOPE_KEY
                             lastKnownUid = null
                             coldStartResolvedFromVersion = null
@@ -344,6 +349,7 @@ class YamiboClient(
             _isAuthenticated.value = authenticated
             if (!authenticated) {
                 cachedSessionEntry = CachedSessionEntry(null, clockMillis())
+                currentCachedUid = null
                 _noticeCounts.value = YamiboNoticeCounts()
                 _authScopeKey.value = GUEST_AUTH_SCOPE_KEY
                 _authState.value = YamiboAuthState(GUEST_AUTH_SCOPE_KEY, explicitAuthEpoch)
@@ -606,6 +612,7 @@ class YamiboClient(
             }
         }
         cachedSessionEntry = CachedSessionEntry(merged, clockMillis())
+        currentCachedUid = merged?.uid
         sessionCookieScopeKey = if (merged != null) readCookieScopeKey() else GUEST_AUTH_SCOPE_KEY
         _isAuthenticated.value = nextAuth
         val nextScope = if (nextUid != null && nextUid > 0) {
@@ -737,6 +744,7 @@ class YamiboClient(
     internal fun invalidateSessionCache() {
         synchronized(sessionLock) {
             cachedSessionEntry = null
+            currentCachedUid = null
         }
     }
 

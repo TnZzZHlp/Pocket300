@@ -47,12 +47,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -88,9 +90,7 @@ import com.yamibo.pocket300.ui.theme.rememberReducedMotion
 import com.yamibo.pocket300.ui.viewmodels.ForumIndexError
 import com.yamibo.pocket300.ui.viewmodels.ForumIndexRefreshMode
 import com.yamibo.pocket300.ui.viewmodels.ForumIndexViewModel
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import java.text.NumberFormat
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
@@ -133,7 +133,7 @@ internal fun ForumIndexScreen(
             cacheLoaded = viewModel.cacheLoaded,
             statsLoaded = viewModel.statsLoaded,
             loadError = resolvedErrorMessage,
-            isRetrying = viewModel.isRetrying || viewModel.isRefreshing,
+            isRetrying = resolvedErrorMessage != null && (viewModel.isRetrying || viewModel.isRefreshing),
             onRetry = { viewModel.refresh(ForumIndexRefreshMode.BANNER_RETRY) },
             sharedTransitionScope = sharedTransitionScope,
             animatedVisibilityScope = animatedVisibilityScope,
@@ -149,6 +149,7 @@ internal fun ForumIndexScreen(
 internal fun toggleCollapsedCategory(collapsedIds: Set<Int>, categoryId: Int): Set<Int> =
     if (categoryId in collapsedIds) collapsedIds - categoryId else collapsedIds + categoryId
 
+private val forumIconShape = RoundedCornerShape(12.dp)
 private val forumIcons = arrayOfNulls<ImageVector>(ForumTopic.entries.size)
 
 internal fun forumIconFor(forum: YamiboForum): ImageVector {
@@ -176,6 +177,22 @@ internal fun forumIconFor(forum: YamiboForum): ImageVector {
     }.also { forumIcons[topic.ordinal] = it }
 }
 
+private class ForumScrollAnchor(var key: String? = null, var offset: Int = 0) {
+    fun capture(listState: LazyListState) {
+        val firstIndex = listState.firstVisibleItemIndex
+        val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstIndex } ?: return
+        key = item.key.toString()
+        offset = listState.firstVisibleItemScrollOffset
+    }
+
+    companion object {
+        val Saver = listSaver<ForumScrollAnchor, Any>(
+            save = { anchor -> anchor.key?.let { listOf(it, anchor.offset) }.orEmpty() },
+            restore = { ForumScrollAnchor(it[0] as String, it[1] as Int) },
+        )
+    }
+}
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun ForumIndexContent(
@@ -193,10 +210,11 @@ private fun ForumIndexContent(
 ) {
     var collapsedCategoryIds by rememberSaveable { mutableStateOf(emptyList<Int>()) }
     val collapsedSet = remember(collapsedCategoryIds) { collapsedCategoryIds.toSet() }
-    var savedFirstVisibleKey by rememberSaveable { mutableStateOf<String?>(null) }
-    var savedFirstVisibleOffset by rememberSaveable { mutableIntStateOf(0) }
-    var scrollRestored by remember { mutableStateOf(savedFirstVisibleKey == null) }
-    var userScrolled by remember { mutableStateOf(false) }
+    val toggleCategory = remember {
+        { id: Int -> collapsedCategoryIds = toggleCollapsedCategory(collapsedCategoryIds.toSet(), id).toList() }
+    }
+    val anchor = rememberSaveable(saver = ForumScrollAnchor.Saver) { ForumScrollAnchor() }
+    var scrollRestored by remember { mutableStateOf(anchor.key == null) }
     val reducedMotion = rememberReducedMotion()
     val placementSpec = if (reducedMotion) null else PocketMotion.offsetEnterTween()
     var displayedError by remember { mutableStateOf<String?>(null) }
@@ -206,46 +224,35 @@ private fun ForumIndexContent(
     }
 
     LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }
-            .distinctUntilChanged()
-            .collect { scrolling ->
-                if (scrolling) userScrolled = true
+        var wasScrolling = false
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (scrolling) {
+                // User input takes precedence over a pending cache/network restore.
+                scrollRestored = true
+            } else if (wasScrolling) {
+                anchor.capture(listState)
             }
+            wasScrolling = scrolling
+        }
+    }
+    DisposableEffect(listState) {
+        onDispose {
+            if (scrollRestored) anchor.capture(listState)
+        }
     }
 
-    LaunchedEffect(cacheLoaded, statsLoaded, loadError, index, collapsedSet, userScrolled) {
-        if (scrollRestored) return@LaunchedEffect
-        val targetKey = savedFirstVisibleKey
-        if (targetKey == null || userScrolled) {
-            scrollRestored = true
-            return@LaunchedEffect
-        }
-        if (!cacheLoaded && !statsLoaded) return@LaunchedEffect
-        val targetIndex = findItemIndexByKey(index, collapsedSet, targetKey)
-        if (targetIndex >= 0) {
-            listState.scrollToItem(targetIndex, savedFirstVisibleOffset.coerceAtLeast(0))
+    if (!scrollRestored) {
+        LaunchedEffect(cacheLoaded, statsLoaded, loadError, index, collapsedSet) {
+            if (!cacheLoaded && !statsLoaded) return@LaunchedEffect
+            val targetKey = anchor.key ?: return@LaunchedEffect
+            val targetIndex = findItemIndexByKey(index, collapsedSet, targetKey)
+            if (targetIndex >= 0) {
+                listState.scrollToItem(targetIndex, anchor.offset.coerceAtLeast(0))
+            }
             if (statsLoaded || (cacheLoaded && loadError != null)) {
                 scrollRestored = true
             }
-        } else if (statsLoaded || (cacheLoaded && loadError != null)) {
-            scrollRestored = true
         }
-    }
-
-    LaunchedEffect(listState, scrollRestored) {
-        if (!scrollRestored) return@LaunchedEffect
-        snapshotFlow {
-            val firstIndex = listState.firstVisibleItemIndex
-            val firstItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstIndex }
-            (firstItem?.key?.toString()) to listState.firstVisibleItemScrollOffset
-        }
-            .distinctUntilChanged()
-            .collect { (key, offset) ->
-                if (key != null) {
-                    savedFirstVisibleKey = key
-                    savedFirstVisibleOffset = offset
-                }
-            }
     }
 
     Column(modifier = modifier) {
@@ -277,21 +284,20 @@ private fun ForumIndexContent(
         ) {
             index.categories.forEachIndexed { categoryIndex, category ->
                 val collapsed = category.id in collapsedSet
-                item(key = "category-${category.id}") {
+                item(key = "category-${category.id}", contentType = "category-header") {
                     CategoryHeader(
                         name = category.name,
                         count = category.forums.size,
                         collapsed = collapsed,
-                        onToggle = {
-                            collapsedCategoryIds = toggleCollapsedCategory(collapsedSet, category.id).toList()
-                        },
+                        onToggle = remember(category.id) { { toggleCategory(category.id) } },
                         modifier = Modifier
                             .animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = placementSpec)
                             .padding(top = if (categoryIndex == 0) 0.dp else 14.dp),
                     )
                 }
                 if (!collapsed) {
-                    items(category.forums, key = { it.id }) { forum ->
+                    items(category.forums, key = { it.id }, contentType = { "forum-card" }) { forum ->
+                        val forumKey = remember(forum.id) { "forum-${forum.id}" }
                         ForumCard(
                             forum = forum,
                             statsLoaded = statsLoaded,
@@ -304,7 +310,7 @@ private fun ForumIndexContent(
                                 )
                                 .then(with(sharedTransitionScope) {
                                     Modifier.sharedBounds(
-                                        rememberSharedContentState("forum-${forum.id}"),
+                                        rememberSharedContentState(forumKey),
                                         animatedVisibilityScope,
                                     )
                                 }),
@@ -441,7 +447,7 @@ private fun ForumCard(
         ) {
             Surface(
                 modifier = Modifier.size(40.dp),
-                shape = RoundedCornerShape(12.dp),
+                shape = forumIconShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.primary,
             ) {
@@ -481,7 +487,6 @@ private fun ForumCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                val statsLoadingDescription = stringResource(R.string.home_forum_stats_loading_description)
                 Text(
                     text = if (statsLoaded) {
                         stringResource(
@@ -495,6 +500,7 @@ private fun ForumCard(
                     modifier = if (statsLoaded) {
                         Modifier
                     } else {
+                        val statsLoadingDescription = stringResource(R.string.home_forum_stats_loading_description)
                         Modifier.clearAndSetSemantics { text = AnnotatedString(statsLoadingDescription) }
                     },
                     style = MaterialTheme.typography.labelSmall,
@@ -546,4 +552,17 @@ internal fun findItemIndexByKey(
     return -1
 }
 
-private fun formatCount(value: Int): String = NumberFormat.getIntegerInstance().format(value)
+internal fun formatCount(value: Int): String {
+    val digits = value.toString()
+    if (value < 1_000) return digits
+    val commas = (digits.length - 1) / 3
+    return buildString(digits.length + commas) {
+        var start = digits.length - 3 * commas
+        append(digits, 0, start)
+        while (start < digits.length) {
+            append(',')
+            append(digits, start, start + 3)
+            start += 3
+        }
+    }
+}

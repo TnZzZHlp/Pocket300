@@ -28,7 +28,7 @@ internal object AppUpdateChecker {
         "https://api.github.com/repos/TnZzZHlp/Pocket300/releases/latest"
 
     private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        SharedHttpClients.base.newBuilder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .followRedirects(true)

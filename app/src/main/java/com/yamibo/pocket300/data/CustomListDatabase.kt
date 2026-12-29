@@ -8,24 +8,42 @@ import androidx.core.database.sqlite.transaction
 import com.yamibo.pocket300.api.YamiboSearchThread
 import com.yamibo.pocket300.api.YamiboThreadSearchType
 import com.yamibo.pocket300.logging.AppLogger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 internal class BangumiSubjectAlreadyBoundException : IllegalStateException()
 
-class CustomListDatabase internal constructor(context: Context, databaseName: String = DATABASE_NAME) :
-    SQLiteOpenHelper(context, databaseName, null, DATABASE_VERSION) {
+internal data class CustomListAutoRefreshSchedule(
+    val id: Long,
+    val lastSyncedAt: Long?,
+    val autoRefreshIntervalHours: Int,
+)
+
+class CustomListDatabase internal constructor(
+    context: Context,
+    databaseName: String = DATABASE_NAME,
+    eagerLoad: Boolean = true,
+) : SQLiteOpenHelper(context, databaseName, null, DATABASE_VERSION) {
 
     private val _listCount = MutableStateFlow(0)
     val listCount: StateFlow<Int> = _listCount.asStateFlow()
 
     init {
-        refreshListCount()
+        if (eagerLoad) {
+            refreshListCount()
+        } else {
+            initScope.launch { refreshListCount() }
+        }
     }
 
     override fun onConfigure(database: SQLiteDatabase) {
         super.onConfigure(database)
+        database.enableWriteAheadLogging()
         database.setForeignKeyConstraintsEnabled(true)
     }
 
@@ -182,6 +200,7 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         quickReaderNavigation: CustomListQuickReaderNavigation = CustomListQuickReaderNavigation.AUTO,
         now: Long = System.currentTimeMillis(),
         requireUnboundBangumiSubject: Boolean = false,
+        refreshCount: Boolean = true,
     ): Long = writableDatabase.transaction {
         if (requireUnboundBangumiSubject && bangumi != null && this.hasBangumiSubject(bangumi.subjectId)) {
             throw BangumiSubjectAlreadyBoundException()
@@ -204,10 +223,67 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         if (bangumi != null) upsertBangumiBinding(id, bangumi) else deleteBangumiBinding(id)
         id
     }.also { id ->
-        if (listId == null) {
+        if (listId == null && refreshCount) {
             refreshListCount()
             AppLogger.info(TAG) { "Created custom list $id" }
         }
+    }
+
+    internal fun importBangumiLists(items: List<BangumiListImport>): BangumiImportResult {
+        if (items.isEmpty()) return BangumiImportResult(0, 0, 0)
+        val result = try {
+            writableDatabase.transaction {
+                val bound = getBoundBangumiSubjectIds().toMutableSet()
+                var imported = 0
+                for (item in items) {
+                    if (!bound.add(item.binding.subjectId)) continue
+                    saveBangumiImport(item, requireUnbound = false)
+                    imported++
+                }
+                BangumiImportResult(imported, items.size - imported, 0)
+            }
+        } catch (error: Exception) {
+            AppLogger.warn(TAG, error) { "Batch import rolled back; retrying lists individually" }
+            var imported = 0
+            var skipped = 0
+            for (item in items) {
+                try {
+                    saveBangumiImport(item, requireUnbound = true)
+                    imported++
+                } catch (_: BangumiSubjectAlreadyBoundException) {
+                    skipped++
+                } catch (error: Exception) {
+                    AppLogger.warn(TAG, error) { "Could not import subject ${item.binding.subjectId}" }
+                }
+            }
+            BangumiImportResult(imported, skipped, items.size - imported - skipped)
+        }
+        if (result.importedCount > 0) {
+            try {
+                refreshListCount()
+            } catch (error: Exception) {
+                AppLogger.warn(TAG, error) { "Could not refresh list count after import" }
+            }
+        }
+        return result
+    }
+
+    private fun saveBangumiImport(item: BangumiListImport, requireUnbound: Boolean) {
+        saveList(
+            listId = null,
+            name = item.binding.nameCn.ifBlank { item.binding.name },
+            keywords = item.keywords,
+            searchType = YamiboThreadSearchType.TITLE,
+            autoRefreshIntervalHours = DEFAULT_CUSTOM_LIST_AUTO_REFRESH_INTERVAL_HOURS,
+            autoDownloadNewThreads = DEFAULT_CUSTOM_LIST_AUTO_DOWNLOAD_NEW_THREADS,
+            autoDeleteAfterImageReading = DEFAULT_CUSTOM_LIST_AUTO_DELETE_AFTER_IMAGE_READING,
+            bangumi = item.binding,
+            searchForumId = item.searchForumId,
+            searchForumName = item.searchForumName,
+            now = item.binding.metadataUpdatedAt,
+            requireUnboundBangumiSubject = requireUnbound,
+            refreshCount = false,
+        )
     }
 
     fun updateList(
@@ -227,7 +303,18 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         quickReaderResumeLastFloor: Boolean = DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR,
         quickReaderNavigation: CustomListQuickReaderNavigation = CustomListQuickReaderNavigation.AUTO,
     ) {
-        val existing = getList(id)
+        val existingSyncKey = readableDatabase.rawQuery(
+            "SELECT keywords, search_type, search_forum_id FROM custom_lists WHERE id = ?",
+            arrayOf(id.toString()),
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) null else {
+                Triple(
+                    cursor.getString(0).lineSequence().filter(String::isNotBlank).toList(),
+                    parseCustomListSearchType(cursor.getString(1)),
+                    if (cursor.isNull(2)) null else cursor.getInt(2).takeIf { it > 0 },
+                )
+            }
+        }
         val values = listValues(
             name = name,
             keywords = keywords,
@@ -243,10 +330,10 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
             quickReaderResumeLastFloor = quickReaderResumeLastFloor,
             quickReaderNavigation = quickReaderNavigation,
         ).apply {
-            if (existing == null ||
-                existing.keywords != keywords ||
-                existing.searchType != searchType ||
-                existing.searchForumId != searchForumId
+            if (existingSyncKey == null ||
+                existingSyncKey.first != keywords ||
+                existingSyncKey.second != searchType ||
+                existingSyncKey.third != searchForumId
             ) {
                 putNull("last_synced_at")
             }
@@ -297,11 +384,34 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         }
     }
 
-    fun getLists(): List<CustomThreadList> = readableDatabase.rawQuery(
-        "$LIST_SELECT ORDER BY l.updated_at DESC, l.id DESC",
+    internal fun refreshListCountPublic() {
+        refreshListCount()
+    }
+
+    internal fun getAutoRefreshSchedules(): List<CustomListAutoRefreshSchedule> = readableDatabase.rawQuery(
+        "SELECT id, last_synced_at, auto_refresh_interval_hours FROM custom_lists",
         null,
     ).use { cursor ->
-        buildList {
+        buildList(cursor.count) {
+            while (cursor.moveToNext()) {
+                add(
+                    CustomListAutoRefreshSchedule(
+                        id = cursor.getLong(0),
+                        lastSyncedAt = if (cursor.isNull(1)) null else cursor.getLong(1),
+                        autoRefreshIntervalHours = cursor.getInt(2)
+                            .takeIf { it > 0 }
+                            ?: DEFAULT_CUSTOM_LIST_AUTO_REFRESH_INTERVAL_HOURS,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun getLists(): List<CustomThreadList> = readableDatabase.rawQuery(
+        "$LIST_SELECT_ALL ORDER BY l.updated_at DESC, l.id DESC",
+        null,
+    ).use { cursor ->
+        buildList(cursor.count) {
             while (cursor.moveToNext()) add(cursor.toCustomList())
         }
     }
@@ -404,12 +514,12 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         null,
         null,
         null,
-        "list_id ASC, thread_id ASC",
+        null,
     ).use { cursor ->
-        val threadIdsByList = mutableMapOf<Long, MutableSet<Int>>()
+        val threadIdsByList = HashMap<Long, MutableSet<Int>>()
         while (cursor.moveToNext()) {
             threadIdsByList
-                .getOrPut(cursor.getLong(0)) { mutableSetOf() }
+                .getOrPut(cursor.getLong(0)) { HashSet() }
                 .add(cursor.getInt(1))
         }
         threadIdsByList
@@ -680,33 +790,32 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
     )
 
     private fun android.database.Cursor.toCustomList(): CustomThreadList {
-        val searchForumIdIndex = getColumnIndexOrThrow("search_forum_id")
-        val searchForumNameIndex = getColumnIndexOrThrow("search_forum_name")
-        val quickReaderPostIndexColumn = getColumnIndexOrThrow("quick_reader_post_index")
-        val quickReaderModeColumn = getColumnIndexOrThrow("quick_reader_mode")
-        val quickReaderResumeColumn = getColumnIndexOrThrow("quick_reader_resume_last_floor")
-        val quickReaderNavigationColumn = getColumnIndexOrThrow("quick_reader_navigation")
-        val searchForumId = if (isNull(searchForumIdIndex)) null else getInt(searchForumIdIndex).takeIf { it > 0 }
-        val searchForumName = if (searchForumId == null || isNull(searchForumNameIndex)) {
+        val searchForumId = if (isNull(12)) null else getInt(12).takeIf { it > 0 }
+        val searchForumName = if (searchForumId == null || isNull(13)) {
             null
         } else {
-            getString(searchForumNameIndex)?.takeIf(String::isNotBlank)
+            getString(13)?.takeIf(String::isNotBlank)
         }
-        val quickReaderPostIndex = if (isNull(quickReaderPostIndexColumn)) {
+        val quickReaderPostIndex = if (isNull(14)) {
             DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX
         } else {
-            getInt(quickReaderPostIndexColumn).takeIf { it > 0 }
+            getInt(14).takeIf { it > 0 }
                 ?: DEFAULT_CUSTOM_LIST_QUICK_READER_POST_INDEX
         }
-        val quickReaderMode = if (isNull(quickReaderModeColumn)) {
+        val quickReaderMode = if (isNull(15)) {
             CustomListQuickReaderMode.AUTO
         } else {
-            parseCustomListQuickReaderMode(getString(quickReaderModeColumn))
+            parseCustomListQuickReaderMode(getString(15))
         }
-        val quickReaderResumeLastFloor = if (isNull(quickReaderResumeColumn)) {
+        val quickReaderResumeLastFloor = if (isNull(16)) {
             DEFAULT_CUSTOM_LIST_QUICK_READER_RESUME_LAST_FLOOR
         } else {
-            getInt(quickReaderResumeColumn) != 0
+            getInt(16) != 0
+        }
+        val quickReaderNavigation = if (isNull(17)) {
+            CustomListQuickReaderNavigation.AUTO
+        } else {
+            parseCustomListQuickReaderNavigation(getString(17))
         }
         return CustomThreadList(
             id = getLong(0),
@@ -723,13 +832,13 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
                 ?: DEFAULT_CUSTOM_LIST_AUTO_REFRESH_INTERVAL_HOURS,
             autoDownloadNewThreads = getInt(10) != 0,
             autoDeleteAfterImageReading = getInt(11) != 0,
-            bangumi = toBangumiBinding(),
+            bangumi = toBangumiBinding(startColumn = 18),
             searchForumId = searchForumId,
             searchForumName = searchForumName,
             quickReaderPostIndex = quickReaderPostIndex,
             quickReaderMode = quickReaderMode,
             quickReaderResumeLastFloor = quickReaderResumeLastFloor,
-            quickReaderNavigation = parseCustomListQuickReaderNavigation(getString(quickReaderNavigationColumn)),
+            quickReaderNavigation = quickReaderNavigation,
         )
     }
 
@@ -737,6 +846,7 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         private const val TAG = "CustomListDatabase"
         private const val DATABASE_NAME = "custom_lists.db"
         private const val DATABASE_VERSION = 10
+        private val initScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val LIST_SELECT = """
             SELECT l.id, l.name, l.keywords, l.search_type, l.created_at, l.updated_at, l.last_synced_at,
                    l.auto_refresh_interval_hours,
@@ -751,6 +861,24 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
                    b.collection_type, b.ep_status, b.vol_status, b.user_rate, b.metadata_updated_at,
                    b.collection_synced_at
             FROM custom_lists l LEFT JOIN $BANGUMI_TABLE b ON b.list_id = l.id
+        """.trimIndent()
+        private val LIST_SELECT_ALL = """
+            SELECT l.id, l.name, l.keywords, l.search_type, l.created_at, l.updated_at, l.last_synced_at,
+                   l.auto_refresh_interval_hours,
+                   COALESCE(tc.cnt, 0),
+                   COALESCE(ec.cnt, 0),
+                   l.auto_download_new_threads, l.auto_delete_after_image_reading,
+                   l.search_forum_id, l.search_forum_name,
+                   l.quick_reader_post_index, l.quick_reader_mode, l.quick_reader_resume_last_floor,
+                   l.quick_reader_navigation,
+                   b.name AS bangumi_name, b.subject_id, b.subject_type, b.name_cn, b.cover_url,
+                   b.summary, b.score, b.rank, b.total_eps, b.total_volumes, b.tags_json, b.aliases_json,
+                   b.collection_type, b.ep_status, b.vol_status, b.user_rate, b.metadata_updated_at,
+                   b.collection_synced_at
+            FROM custom_lists l
+            LEFT JOIN (SELECT list_id, COUNT(*) AS cnt FROM custom_list_threads GROUP BY list_id) tc ON tc.list_id = l.id
+            LEFT JOIN (SELECT list_id, COUNT(*) AS cnt FROM custom_list_exclusions GROUP BY list_id) ec ON ec.list_id = l.id
+            LEFT JOIN $BANGUMI_TABLE b ON b.list_id = l.id
         """.trimIndent()
         private val THREAD_COLUMNS = arrayOf(
             "list_id", "thread_id", "forum_id", "forum_name", "subject", "author_name",
@@ -779,7 +907,10 @@ class CustomListDatabase internal constructor(context: Context, databaseName: St
         private var instance: CustomListDatabase? = null
 
         fun getInstance(context: Context): CustomListDatabase = instance ?: synchronized(this) {
-            instance ?: CustomListDatabase(context.applicationContext).also { instance = it }
+            instance ?: CustomListDatabase(
+                context = context.applicationContext,
+                eagerLoad = false,
+            ).also { instance = it }
         }
     }
 }

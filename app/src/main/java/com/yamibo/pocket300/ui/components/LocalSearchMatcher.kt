@@ -1,8 +1,13 @@
 package com.yamibo.pocket300.ui.components
 
-private val whitespace = Regex("\\s")
-private val unicodeSpaces = whitespace.matches("\u00a0")
-private val nextLineSeparator = whitespace.matches("\u0085")
+private val unicodeSpaces: Boolean
+private val nextLineSeparator: Boolean
+
+private val whitespaceFlagsInit = run {
+    val whitespace = Regex("\\s")
+    unicodeSpaces = whitespace.matches("\u00a0")
+    nextLineSeparator = whitespace.matches("\u0085")
+}
 
 private fun Char.isSearchTermSeparator(): Boolean = when (this) {
     ' ', in '\t'..'\r' -> true
@@ -51,13 +56,31 @@ internal fun matchesLocalSearch(query: String, vararg values: String): Boolean {
 }
 
 internal class LocalSearchMatcher(val query: String) {
-    private val terms = ArrayList<SearchTerm>(3)
+    private val terms: List<SearchTerm>
     val size: Int get() = terms.size
 
     init {
+        var list: ArrayList<SearchTerm>? = null
         query.forEachSearchTerm { start, length ->
-            terms.add(SearchTerm(query.substring(start, start + length)))
+            val target = list ?: ArrayList<SearchTerm>(3).also { list = it }
+            target.add(SearchTerm(query.substring(start, start + length)))
         }
+        terms = list ?: emptyList()
+    }
+
+    inline fun <T> filter(items: List<T>, match: LocalSearchMatcher.(T) -> Boolean): List<T> {
+        if (items !is RandomAccess) return items.filter { match(it) }
+        for (index in items.indices) {
+            if (match(items[index])) continue
+            val result = ArrayList<T>(index)
+            for (i in 0 until index) result.add(items[i])
+            for (i in index + 1 until items.size) {
+                val item = items[i]
+                if (match(item)) result.add(item)
+            }
+            return result
+        }
+        return items
     }
 
     fun term(index: Int): String = terms[index].text

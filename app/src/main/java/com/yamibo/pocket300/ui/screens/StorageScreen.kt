@@ -39,7 +39,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -113,6 +112,14 @@ internal fun storageUsageSegments(usage: AppStorageUsage): List<StorageSegment> 
     }
 }
 
+private class StorageRefreshState {
+    var job: Job? = null
+    var generation = 0L
+}
+
+@Composable
+private fun rememberStorageBytes(bytes: Long): String = remember(bytes) { formatStorageBytes(bytes) }
+
 private sealed interface StorageConfirmDialog {
     data object ClearAllFonts : StorageConfirmDialog
     data class DeleteFont(val item: DownloadedFontStorageItem) : StorageConfirmDialog
@@ -143,31 +150,30 @@ internal fun StorageScreen(
     var isRefreshing by remember { mutableStateOf(true) }
     var busyAction by remember { mutableStateOf<StorageBusyAction?>(null) }
     var confirmDialog by remember { mutableStateOf<StorageConfirmDialog?>(null) }
-    var refreshJob by remember { mutableStateOf<Job?>(null) }
-    var usageGeneration by remember { mutableLongStateOf(0L) }
+    val refresh = remember(manager) { StorageRefreshState() }
 
-    fun refreshUsage() {
+    fun refreshUsage(forceRefresh: Boolean = false) {
         if (busyAction != null) return
-        refreshJob?.cancel()
-        val generation = ++usageGeneration
-        refreshJob = scope.launch {
+        refresh.job?.cancel()
+        val generation = ++refresh.generation
+        refresh.job = scope.launch {
             isRefreshing = true
             try {
-                val measured = manager.measureUsage()
-                if (generation == usageGeneration) {
+                val measured = manager.measureUsage(forceRefresh = forceRefresh)
+                if (generation == refresh.generation) {
                     usage = measured
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 AppLogger.warn("StorageScreen", error) { "Failed to measure storage usage" }
-                if (generation == usageGeneration) {
+                if (generation == refresh.generation) {
                     snackbarHostState.showSnackbar(
                         resources.getString(R.string.storage_measure_failed_message),
                     )
                 }
             } finally {
-                if (generation == usageGeneration) {
+                if (generation == refresh.generation) {
                     isRefreshing = false
                 }
             }
@@ -176,14 +182,15 @@ internal fun StorageScreen(
 
     fun runClearAction(action: StorageBusyAction, block: suspend () -> StorageClearResult) {
         if (busyAction != null) return
-        refreshJob?.cancel()
-        val generation = ++usageGeneration
+        refresh.job?.cancel()
+        val generation = ++refresh.generation
+        isRefreshing = false
+        busyAction = action
         scope.launch {
-            busyAction = action
             val feedbackMessage: String? = try {
                 // Keep confirmed disk cleanup running to completion even if the user leaves the screen.
                 val result = withContext(NonCancellable) { block() }
-                if (generation == usageGeneration) {
+                if (generation == refresh.generation) {
                     usage = result.usage
                 }
                 when {
@@ -221,7 +228,7 @@ internal fun StorageScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            refreshJob?.cancel()
+            refresh.job?.cancel()
         }
     }
 
@@ -230,11 +237,11 @@ internal fun StorageScreen(
     ScreenScaffold(
         title = stringResource(R.string.storage_title),
         onBack = onBack,
-        onRefresh = { if (busyAction == null) refreshUsage() },
+        onRefresh = { refreshUsage(forceRefresh = true) },
         isRefreshing = isRefreshing && currentUsage != null,
         actions = {
             IconButton(
-                onClick = { if (busyAction == null) refreshUsage() },
+                onClick = { refreshUsage(forceRefresh = true) },
                 enabled = !isRefreshing && busyAction == null,
             ) {
                 Icon(
@@ -294,7 +301,7 @@ internal fun StorageScreen(
                                 iconTint = MaterialTheme.colorScheme.primary,
                                 title = stringResource(R.string.storage_bucket_image_cache),
                                 description = stringResource(R.string.storage_bucket_image_cache_desc),
-                                sizeText = currentUsage?.let { formatStorageBytes(it.imageAndTempCacheBytes) },
+                                sizeText = currentUsage?.let { rememberStorageBytes(it.imageAndTempCacheBytes) },
                                 actionLabel = stringResource(R.string.storage_action_clear),
                                 actionEnabled = (currentUsage?.imageAndTempCacheBytes ?: 0L) > 0L && busyAction == null,
                                 isBusy = busyAction == StorageBusyAction.IMAGE_CACHE,
@@ -313,7 +320,7 @@ internal fun StorageScreen(
                                 iconTint = MaterialTheme.colorScheme.secondary,
                                 title = stringResource(R.string.storage_bucket_bookshelf_covers),
                                 description = stringResource(R.string.storage_bucket_bookshelf_covers_desc),
-                                sizeText = currentUsage?.let { formatStorageBytes(it.bookshelfCoverBytes) },
+                                sizeText = currentUsage?.let { rememberStorageBytes(it.bookshelfCoverBytes) },
                                 actionLabel = stringResource(R.string.storage_action_clear),
                                 actionEnabled = (currentUsage?.bookshelfCoverBytes ?: 0L) > 0L && busyAction == null,
                                 isBusy = busyAction == StorageBusyAction.BOOKSHELF_COVERS,
@@ -353,7 +360,7 @@ internal fun StorageScreen(
                                 } else {
                                     stringResource(R.string.storage_bucket_reader_fonts_empty)
                                 },
-                                sizeText = currentUsage?.let { formatStorageBytes(it.readerFontsBytes) },
+                                sizeText = currentUsage?.let { rememberStorageBytes(it.readerFontsBytes) },
                                 actionLabel = stringResource(R.string.storage_action_clear_all),
                                 actionEnabled = (currentUsage?.readerFontsBytes ?: 0L) > 0L && busyAction == null,
                                 isBusy = busyAction == StorageBusyAction.READER_FONTS,
@@ -373,7 +380,7 @@ internal fun StorageScreen(
                             val offlineCount = currentUsage?.offlineThreadCount ?: 0
                             StorageOfflineBucketRow(
                                 offlineCount = offlineCount,
-                                sizeText = currentUsage?.let { formatStorageBytes(it.offlineDownloadsBytes) },
+                                sizeText = currentUsage?.let { rememberStorageBytes(it.offlineDownloadsBytes) },
                                 manageEnabled = busyAction != StorageBusyAction.OFFLINE_DOWNLOADS,
                                 clearEnabled = ((currentUsage?.offlineDownloadsBytes ?: 0L) > 0L || offlineCount > 0) &&
                                     busyAction == null,
@@ -397,121 +404,86 @@ internal fun StorageScreen(
         }
     }
 
-    when (val dialog = confirmDialog) {
-        StorageConfirmDialog.ClearAllFonts -> {
-            val fontCount = currentUsage?.downloadedFonts?.size ?: 0
-            val fontBytes = formatStorageBytes(currentUsage?.readerFontsBytes ?: 0L)
-            AlertDialog(
-                onDismissRequest = { confirmDialog = null },
-                title = { Text(stringResource(R.string.storage_confirm_clear_fonts_title)) },
-                text = {
-                    Text(
-                        stringResource(
-                            R.string.storage_confirm_clear_fonts_message,
-                            fontCount,
-                            fontBytes,
-                        ),
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            confirmDialog = null
-                            runClearAction(StorageBusyAction.READER_FONTS) {
-                                manager.clearDownloadedFonts()
-                            }
-                        },
-                    ) {
-                        Text(
-                            stringResource(R.string.storage_action_clear_all),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { confirmDialog = null }) {
-                        Text(stringResource(R.string.storage_confirm_cancel))
-                    }
-                },
-            )
-        }
+    StorageConfirmationDialog(
+        currentDialog = { confirmDialog },
+        usage = currentUsage,
+        onDismiss = { confirmDialog = null },
+        onConfirm = { dialog ->
+            when (dialog) {
+                StorageConfirmDialog.ClearAllFonts -> runClearAction(StorageBusyAction.READER_FONTS) {
+                    manager.clearDownloadedFonts()
+                }
+                is StorageConfirmDialog.DeleteFont -> runClearAction(StorageBusyAction.READER_FONTS) {
+                    manager.deleteReaderFont(dialog.item.font)
+                }
+                StorageConfirmDialog.ClearOfflineDownloads -> runClearAction(StorageBusyAction.OFFLINE_DOWNLOADS) {
+                    manager.clearOfflineDownloads()
+                }
+            }
+        },
+    )
+}
 
+@Composable
+private fun StorageConfirmationDialog(
+    currentDialog: () -> StorageConfirmDialog?,
+    usage: AppStorageUsage?,
+    onDismiss: () -> Unit,
+    onConfirm: (StorageConfirmDialog) -> Unit,
+) {
+    val dialog = currentDialog() ?: return
+    val title: String
+    val message: String
+    val actionLabel: Int
+    when (dialog) {
+        StorageConfirmDialog.ClearAllFonts -> {
+            title = stringResource(R.string.storage_confirm_clear_fonts_title)
+            message = stringResource(
+                R.string.storage_confirm_clear_fonts_message,
+                usage?.downloadedFonts?.size ?: 0,
+                rememberStorageBytes(usage?.readerFontsBytes ?: 0L),
+            )
+            actionLabel = R.string.storage_action_clear_all
+        }
         is StorageConfirmDialog.DeleteFont -> {
             val fontName = stringResource(readerFontLabelResource(dialog.item.font))
-            AlertDialog(
-                onDismissRequest = { confirmDialog = null },
-                title = { Text(stringResource(R.string.storage_confirm_delete_font_title, fontName)) },
-                text = {
-                    Text(
-                        stringResource(
-                            R.string.storage_confirm_delete_font_message,
-                            formatStorageBytes(dialog.item.sizeBytes),
-                        ),
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            confirmDialog = null
-                            runClearAction(StorageBusyAction.READER_FONTS) {
-                                manager.deleteReaderFont(dialog.item.font)
-                            }
-                        },
-                    ) {
-                        Text(
-                            stringResource(R.string.storage_action_clear),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { confirmDialog = null }) {
-                        Text(stringResource(R.string.storage_confirm_cancel))
-                    }
-                },
+            title = stringResource(R.string.storage_confirm_delete_font_title, fontName)
+            message = stringResource(
+                R.string.storage_confirm_delete_font_message,
+                rememberStorageBytes(dialog.item.sizeBytes),
             )
+            actionLabel = R.string.storage_action_clear
         }
-
         StorageConfirmDialog.ClearOfflineDownloads -> {
-            val count = currentUsage?.offlineThreadCount ?: 0
-            val sizeText = formatStorageBytes(currentUsage?.offlineDownloadsBytes ?: 0L)
-            AlertDialog(
-                onDismissRequest = { confirmDialog = null },
-                title = { Text(stringResource(R.string.storage_confirm_clear_offline_title)) },
-                text = {
-                    Text(
-                        stringResource(
-                            R.string.storage_confirm_clear_offline_message,
-                            count,
-                            sizeText,
-                        ),
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            confirmDialog = null
-                            runClearAction(StorageBusyAction.OFFLINE_DOWNLOADS) {
-                                manager.clearOfflineDownloads()
-                            }
-                        },
-                    ) {
-                        Text(
-                            stringResource(R.string.storage_action_clear_all),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { confirmDialog = null }) {
-                        Text(stringResource(R.string.storage_confirm_cancel))
-                    }
-                },
+            title = stringResource(R.string.storage_confirm_clear_offline_title)
+            message = stringResource(
+                R.string.storage_confirm_clear_offline_message,
+                usage?.offlineThreadCount ?: 0,
+                rememberStorageBytes(usage?.offlineDownloadsBytes ?: 0L),
             )
+            actionLabel = R.string.storage_action_clear_all
         }
-
-        null -> Unit
     }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onDismiss()
+                    onConfirm(dialog)
+                },
+            ) {
+                Text(stringResource(actionLabel), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.storage_confirm_cancel))
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -547,9 +519,9 @@ private fun StorageOverviewCard(
                     )
                     Text(
                         text = when {
-                            usage != null -> formatStorageBytes(usage.totalBytes)
+                            usage != null -> rememberStorageBytes(usage.totalBytes)
                             isRefreshing -> stringResource(R.string.storage_overview_measuring)
-                            else -> formatStorageBytes(0L)
+                            else -> rememberStorageBytes(0L)
                         },
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.SemiBold,
@@ -598,7 +570,7 @@ private fun StorageOverviewCard(
                                     .background(storageBucketColor(segment.bucket)),
                             )
                             Text(
-                                text = "${stringResource(storageBucketLabel(segment.bucket))} ${formatStorageBytes(segment.bytes)}",
+                                text = "${stringResource(storageBucketLabel(segment.bucket))} ${rememberStorageBytes(segment.bytes)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -727,7 +699,7 @@ private fun DownloadedFontItemRow(
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(
-                text = formatStorageBytes(item.sizeBytes),
+                text = rememberStorageBytes(item.sizeBytes),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

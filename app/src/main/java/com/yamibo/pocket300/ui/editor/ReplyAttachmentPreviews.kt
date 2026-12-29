@@ -16,11 +16,11 @@ private val previewMimeTypes = mapOf(
     "gif" to "image/gif",
     "webp" to "image/webp",
 )
+private val previewExtensionsByMime = previewMimeTypes.entries.associate { (ext, mime) -> mime to ext }
 
 internal suspend fun cacheReplyAttachmentPreview(cacheDir: File, image: ReplyImageFile): String? =
     withContext(Dispatchers.IO) {
-        val extension = previewMimeTypes.entries.firstOrNull { it.value == image.mediaType }?.key
-            ?: return@withContext null
+        val extension = previewExtensionsByMime[image.mediaType] ?: return@withContext null
         val name = "${UUID.randomUUID()}.$extension"
         val directory = File(cacheDir, PREVIEW_DIRECTORY)
         val file = File(directory, name)

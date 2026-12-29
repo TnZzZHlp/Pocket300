@@ -40,6 +40,36 @@ class UserProfileScreenTest {
     }
 
     @Test
+    fun bothCachesEvictLeastRecentlyReadAndRejectStaleScopeChanges() {
+        val profiles = UserProfileCacheStore(maxEntries = 2)
+        val threads = UserThreadsCacheStore(maxEntries = 2)
+        fun put(uid: Int, scope: Int) {
+            profiles.put(uid, YamiboUserProfile("", "User $uid", emptyList(), "", uid), scope)
+            threads.put(uid, YamiboUserThreadsPage(uid, emptyList(), YamiboForumPagination(false, 1)), scope)
+        }
+
+        profiles.setScope(1)
+        threads.setScope(1)
+        put(1, 1)
+        put(2, 1)
+        assertTrue(profiles.isFresh(1))
+        assertTrue(threads.isFresh(1))
+        put(3, 1)
+        assertNull(profiles.get(2))
+        assertNull(threads.get(2))
+
+        put(4, 0)
+        profiles.remove(1, expectedScopeKey = 0)
+        threads.remove(1, expectedScopeKey = 0)
+        assertNull(profiles.get(4))
+        assertNull(threads.get(4))
+        assertTrue(profiles.isFresh(1))
+        assertTrue(threads.isFresh(1))
+        assertTrue(profiles.isFresh(3))
+        assertTrue(threads.isFresh(3))
+    }
+
+    @Test
     fun mergesUserThreadPagesWithoutDuplicateIds() {
         val t1 = YamiboUserThread(1, "A", "板块", "2026-01-01", 1, 10, "https://bbs.yamibo.com/thread-1-1-1.html")
         val t2 = YamiboUserThread(2, "B", "板块", "2026-01-02", 2, 20, "https://bbs.yamibo.com/thread-2-1-1.html")

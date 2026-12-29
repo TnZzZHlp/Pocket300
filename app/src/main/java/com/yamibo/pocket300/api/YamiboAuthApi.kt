@@ -1,7 +1,9 @@
 package com.yamibo.pocket300.api
 
+import androidx.compose.runtime.Immutable
 import com.yamibo.pocket300.logging.AppLogger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -13,6 +15,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+@Immutable
 data class SecurityQuestionOption(val id: Int, val label: String)
 
 val DEFAULT_SECURITY_QUESTIONS: List<SecurityQuestionOption> = listOf(
@@ -26,6 +29,7 @@ val DEFAULT_SECURITY_QUESTIONS: List<SecurityQuestionOption> = listOf(
     SecurityQuestionOption(7, "驾驶执照最后四位数字"),
 )
 
+@Immutable
 data class YamiboSession(
     val avatarUrl: String,
     val formHash: String,
@@ -35,6 +39,7 @@ data class YamiboSession(
     val username: String,
 )
 
+@Immutable
 data class LoginInput(
     val account: String,
     val password: String,
@@ -42,8 +47,10 @@ data class LoginInput(
     val securityQuestionId: Int = 0,
 )
 
+@Immutable
 data class YamiboProfileField(val label: String, val value: String)
 
+@Immutable
 data class YamiboUserProfile(
     val avatarUrl: String,
     val displayName: String?,
@@ -56,6 +63,7 @@ class YamiboAuthApi(private val client: YamiboClient) {
     val isAuthenticated: StateFlow<Boolean> get() = client.isAuthenticated
     val authScopeKey: StateFlow<String> get() = client.authScopeKey
     internal val authState: StateFlow<YamiboAuthState> get() = client.authState
+    internal val currentCachedUid: Int? get() = client.currentCachedUid
 
     internal fun peekCurrentSession(): YamiboSession? = client.getCurrentCachedSession()
 
@@ -117,7 +125,8 @@ class YamiboAuthApi(private val client: YamiboClient) {
         if (!isSelf) {
             val mobileResult = request(mapOf("module" to "profile", "uid" to uid.toString()))
             parseMobileProfileError(mobileResult)?.let { throw it }
-            parseMobileProfileResponse(mobileResult, uid)?.let { mobileProfile ->
+            val profile = withContext(Dispatchers.Default) { parseMobileProfileResponse(mobileResult, uid) }
+            profile?.let { mobileProfile ->
                 if (mobileProfile.fields.any { it.label == LAST_VISIT_LABEL } || !client.isAuthenticated.value) {
                     return mobileProfile
                 }
@@ -133,7 +142,9 @@ class YamiboAuthApi(private val client: YamiboClient) {
             put("uid", uid.toString())
         }
         val response = client.requestPage("/home.php", params)
-        val htmlProfile = parseUserProfilePage(response.html, response.url, uid, requireValidProfile = !isSelf)
+        val htmlProfile = withContext(Dispatchers.Default) {
+            parseUserProfilePage(response.html, response.url, uid, requireValidProfile = !isSelf)
+        }
         if (isSelf && htmlProfile.fields.none { it.label == LAST_VISIT_LABEL }) {
             val supplemental = fetchSupplementalMobileProfile(uid)
             if (supplemental != null) return mergeUserProfiles(htmlProfile, supplemental)
@@ -146,7 +157,9 @@ class YamiboAuthApi(private val client: YamiboClient) {
             "/home.php",
             mapOf("do" to "profile", "mobile" to "no", "mod" to "space", "uid" to uid.toString()),
         )
-        parseUserProfilePage(response.html, response.url, uid, requireValidProfile = true)
+        withContext(Dispatchers.Default) {
+            parseUserProfilePage(response.html, response.url, uid, requireValidProfile = true)
+        }
     } catch (error: CancellationException) {
         throw error
     } catch (_: Exception) {
@@ -156,7 +169,7 @@ class YamiboAuthApi(private val client: YamiboClient) {
     private suspend fun fetchSupplementalMobileProfile(uid: Int): YamiboUserProfile? = try {
         val mobileResult = request(mapOf("module" to "profile", "uid" to uid.toString()))
         if (parseMobileProfileError(mobileResult) != null) null
-        else parseMobileProfileResponse(mobileResult, uid)
+        else withContext(Dispatchers.Default) { parseMobileProfileResponse(mobileResult, uid) }
     } catch (error: CancellationException) {
         throw error
     } catch (_: Exception) {

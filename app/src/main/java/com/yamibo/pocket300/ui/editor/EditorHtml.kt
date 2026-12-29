@@ -14,17 +14,31 @@ internal fun editorHtmlToBbcode(html: String): String {
 private fun String.withoutNonContent(): String {
     var i = indexOf('<')
     while (i >= 0 && i + 4 < length) {
-        when (this[i + 1]) {
-            's', 'S' -> when (this[i + 2]) {
-                'c', 'C', 'v', 'V' -> return nonContent.replace(this, "")
-                't', 'T' -> if (this[i + 3] == 'y' || this[i + 3] == 'Y') return nonContent.replace(this, "")
-            }
-            'i', 'I' -> if (this[i + 2] == 'f' || this[i + 2] == 'F') return nonContent.replace(this, "")
-            'n', 'N', 'o', 'O', 't', 'T', in '\u0080'..'\uffff' -> return nonContent.replace(this, "")
-        }
+        if (matchesNonContentTag(i + 1)) return nonContent.replace(this, "")
         i = indexOf('<', i + 1)
     }
     return this
+}
+
+private fun String.matchesNonContentTag(start: Int): Boolean {
+    val name = when (this[start]) {
+        's', 'S' -> when (this[start + 1]) {
+            'c', 'C' -> "script"
+            't', 'T' -> "style"
+            'v', 'V' -> "svg"
+            else -> return false
+        }
+        'n', 'N' -> "noscript"
+        'i', 'I' -> "iframe"
+        'o', 'O' -> "object"
+        't', 'T' -> "template"
+        else -> return false
+    }
+    val end = start + name.length
+    if (end > length || !asciiMatches(start, name)) return false
+    if (end == length) return true
+    val boundary = this[end]
+    return boundary !in 'a'..'z' && boundary !in 'A'..'Z' && boundary !in '0'..'9' && boundary != '_'
 }
 
 private fun String.htmlName(start: Int, end: Int): String {
@@ -53,6 +67,7 @@ private fun String.htmlName(start: Int, end: Int): String {
         4 -> when {
             asciiMatches(start, "span") -> return "span"
             asciiMatches(start, "font") -> return "font"
+            asciiMatches(start, "code") -> return "code"
         }
         6 -> when {
             asciiMatches(start, "center") -> return "center"
@@ -80,10 +95,10 @@ private class EditorHtml(private val html: String) {
     private val out = StringBuilder(html.length)
     private val stack = arrayOfNulls<String>(MAX_NESTING + 1)
     private val attributes = EditorAttributes()
-    private val simpleText = '&' !in html && '\u00a0' !in html && '\u200b' !in html
     private var cursor = 0
     private var closing = MAX_NESTING + 1
     private var hasContent = false
+    private var unclosedQuoteEnd = -1
 
     fun render(): String {
         children(0, inList = false, plain = false)
@@ -177,13 +192,32 @@ private class EditorHtml(private val html: String) {
     }
 
     private fun tagEnd(start: Int): Int {
+        if (unclosedQuoteEnd >= 0 && start <= unclosedQuoteEnd) {
+            // A previous scan already proved a quote starting at unclosedQuoteEnd is unclosed through EOF.
+            var i = start
+            while (i < unclosedQuoteEnd) {
+                when (val c = html[i]) {
+                    '>' -> return i
+                    '"', '\'' -> {
+                        i = html.indexOf(c, i + 1)
+                        if (i < 0) return -1
+                    }
+                }
+                i++
+            }
+            if (i == unclosedQuoteEnd) return -1
+        }
         var i = start
         while (i < html.length) {
             when (val c = html[i]) {
                 '>' -> return i
                 '"', '\'' -> {
-                    i = html.indexOf(c, i + 1)
-                    if (i < 0) return -1
+                    val next = html.indexOf(c, i + 1)
+                    if (next < 0) {
+                        unclosedQuoteEnd = i
+                        return -1
+                    }
+                    i = next
                 }
             }
             i++
@@ -193,29 +227,39 @@ private class EditorHtml(private val html: String) {
 
     private fun text(start: Int, end: Int, plain: Boolean) {
         if (start == end) return
-        if (simpleText && hasContent) {
-            out.append(html, start, end)
-            return
-        }
         var from = start
-        for (i in start until end) {
+        var i = start
+        while (i < end) {
             val ch = html[i]
             if (ch == '&') {
-                out.append(html, from, i)
-                val decoded = decodeEditorEntities(html.substring(i, end))
-                if (!hasContent) hasContent = decoded.any { it != '\u200b' && !it.isWhitespace() }
-                if (plain) out.append(decoded)
-                else out.append(decoded.replace('\u00a0', ' ').replace("\u200b", ""))
-                return
+                val decoded = decodeEditorEntityAt(html, i, end)
+                if (decoded != null) {
+                    if (i > from) out.append(html, from, i)
+                    val code = decoded.code
+                    if (!hasContent && code != 0x200b && !Character.isWhitespace(code)) hasContent = true
+                    if (plain) {
+                        out.appendCodePoint(code)
+                    } else if (code == 0x00a0) {
+                        out.append(' ')
+                    } else if (code != 0x200b) {
+                        out.appendCodePoint(code)
+                    }
+                    i = decoded.end
+                    from = i
+                    continue
+                }
+                if (!hasContent) hasContent = true
+            } else {
+                if (!hasContent && ch != '\u200b' && !ch.isWhitespace()) hasContent = true
+                if (!plain && (ch == '\u00a0' || ch == '\u200b')) {
+                    if (i > from) out.append(html, from, i)
+                    if (ch == '\u00a0') out.append(' ')
+                    from = i + 1
+                }
             }
-            if (!hasContent && ch != '\u200b' && !ch.isWhitespace()) hasContent = true
-            if (!plain && (ch == '\u00a0' || ch == '\u200b')) {
-                out.append(html, from, i)
-                if (ch == '\u00a0') out.append(' ')
-                from = i + 1
-            }
+            i++
         }
-        out.append(html, from, end)
+        if (from < end) out.append(html, from, end)
     }
 
     private fun image(plain: Boolean) {

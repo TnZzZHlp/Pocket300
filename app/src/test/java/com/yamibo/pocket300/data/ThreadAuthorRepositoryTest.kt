@@ -40,7 +40,9 @@ class ThreadAuthorRepositoryTest {
             requested += it
             YamiboPostAuthor(null, 42, "actual author")
         })
+        assertNull(repository.peekCached(100))
         val author = repository.resolve(100, YamiboPostAuthor(null, null, "old nickname"))!!
+        assertEquals(author, repository.peekCached(100))
         assertEquals("actual author", author.name)
         assertEquals(yamiboAvatarUrl(42), author.avatarUrl)
         assertEquals(author, repository.resolve(100, null))
@@ -96,6 +98,7 @@ class ThreadAuthorRepositoryTest {
         )
         val known = YamiboPostAuthor(null, null, "alice")
         assertEquals(known, repository.resolve(100, known))
+        assertNull(repository.peekCached(100))
         assertNull(repository.resolve(100, null))
         assertEquals(1, calls)
         now = 30_001

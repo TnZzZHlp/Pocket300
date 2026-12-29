@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import com.yamibo.pocket300.ui.icons.ExpandMore
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -58,6 +59,8 @@ import com.yamibo.pocket300.data.BangumiSubjectBinding
 import com.yamibo.pocket300.data.CustomThreadList
 import com.yamibo.pocket300.ui.BookshelfCoverThumbnailWidth
 import com.yamibo.pocket300.ui.ContentFadeInDurationMillis
+import com.yamibo.pocket300.ui.icons.AutoStories
+import com.yamibo.pocket300.ui.icons.ExpandMore
 import com.yamibo.pocket300.ui.rememberBookshelfCoverRequest
 import com.yamibo.pocket300.ui.theme.PocketMotion
 
@@ -72,31 +75,35 @@ internal fun BookshelfDetailHeader(
     val bangumi = list.bangumi
     val coverUrl = bangumi?.coverUrl?.takeIf(String::isNotBlank)
     val title = list.bookshelfTitle()
-    val subtitles = listOfNotNull(bangumi?.nameCn, bangumi?.name)
-        .filter { it.isNotBlank() && it != title }
-        .distinct()
+    val subtitles = remember(bangumi?.nameCn, bangumi?.name, title) {
+        listOfNotNull(bangumi?.nameCn, bangumi?.name)
+            .filter { it.isNotBlank() && it != title }
+            .distinct()
+            .joinToString(" · ")
+    }
+    val nowMillis = remember(list.lastSyncedAt) { System.currentTimeMillis() }
     val colors = MaterialTheme.colorScheme
     var previewOpen by rememberSaveable(list.id, coverUrl) { mutableStateOf(false) }
-    val backgroundAlpha by animateFloatAsState(
+    val backgroundAlphaState = animateFloatAsState(
         targetValue = if (showBackground) 1f else 0f,
         animationSpec = tween(ContentFadeInDurationMillis),
         label = "bookshelf-background-alpha",
     )
+    val showBackdrop by remember(showBackground) {
+        derivedStateOf { showBackground || backgroundAlphaState.value > 0f }
+    }
     Box(Modifier.fillMaxWidth()) {
-        if (coverUrl != null && (showBackground || backgroundAlpha > 0f)) {
-            Box(Modifier.matchParentSize().graphicsLayer { alpha = backgroundAlpha }) {
-                AsyncImage(
-                    model = rememberBookshelfCoverRequest(coverUrl, thumbnailWidth = BookshelfCoverThumbnailWidth),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alpha = 0.18f,
-                    modifier = Modifier.matchParentSize(),
-                )
-                Box(
-                    Modifier.matchParentSize()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, colors.surface))),
-                )
+        if (coverUrl != null && showBackdrop) {
+            val gradient = remember(colors.surface) {
+                Brush.verticalGradient(listOf(Color.Transparent, colors.surface))
             }
+            AsyncImage(
+                model = rememberBookshelfCoverRequest(coverUrl, thumbnailWidth = BookshelfCoverThumbnailWidth),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize().graphicsLayer { alpha = 0.18f * backgroundAlphaState.value },
+            )
+            Box(Modifier.matchParentSize().background(gradient))
         }
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, top = topPadding + 8.dp, end = 16.dp, bottom = 16.dp),
@@ -111,6 +118,8 @@ internal fun BookshelfDetailHeader(
                     .clip(MaterialTheme.shapes.medium)
                     .clickable(role = Role.Button, onClick = { previewOpen = true })
                     .semantics { contentDescription = previewLabel },
+                placeholderIcon = rememberVectorPainter(Icons.Rounded.AutoStories),
+                clip = coverUrl == null,
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -121,7 +130,7 @@ internal fun BookshelfDetailHeader(
                 )
                 if (subtitles.isNotEmpty()) {
                     Text(
-                        subtitles.joinToString(" · "),
+                        subtitles,
                         color = colors.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -169,7 +178,7 @@ internal fun BookshelfDetailHeader(
                     }
                 }
                 Text(
-                    bookshelfSyncTimeText(list.lastSyncedAt, System.currentTimeMillis()),
+                    bookshelfSyncTimeText(list.lastSyncedAt, nowMillis),
                     color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -239,7 +248,7 @@ internal fun BookshelfBangumiSummary(bangumi: BangumiSubjectBinding) {
             Box(Modifier.fillMaxWidth().heightIn(min = 20.dp).then(summaryModifier)) {
                 Text(
                     bangumi.summary,
-                    modifier = Modifier.fillMaxWidth().padding(end = if (canExpand) 24.dp else 0.dp),
+                    modifier = Modifier.fillMaxWidth().padding(end = 24.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                     maxLines = if (expanded) Int.MAX_VALUE else 3,
@@ -292,17 +301,14 @@ internal fun BookshelfBangumiSummary(bangumi: BangumiSubjectBinding) {
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     bangumi.tags.forEach { tag ->
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = colors.secondaryContainer,
-                            contentColor = colors.onSecondaryContainer,
-                        ) {
-                            Text(
-                                tag,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        }
+                        Text(
+                            tag,
+                            modifier = Modifier
+                                .background(colors.secondaryContainer, MaterialTheme.shapes.small)
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            color = colors.onSecondaryContainer,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
                     }
                 }
             }

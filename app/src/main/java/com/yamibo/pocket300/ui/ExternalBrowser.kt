@@ -48,9 +48,38 @@ internal fun userProfileWebUrl(uid: Int): String =
 
 internal fun isSafeExternalHttpUrl(url: String): Boolean {
     if (url.isBlank()) return false
+    if (isSimpleHttpUrl(url)) return true
     val uri = runCatching { URI(url) }.getOrNull() ?: return false
     val scheme = uri.scheme?.lowercase() ?: return false
     return (scheme == "https" || scheme == "http") && !uri.host.isNullOrBlank()
+}
+
+private fun isSimpleHttpUrl(url: String): Boolean {
+    var index = when {
+        url.startsWith("https://") -> 8
+        url.startsWith("http://") -> 7
+        else -> return false
+    }
+    var labelStart = index
+    while (index < url.length) {
+        val char = url[index]
+        if (char == '/' || char == '?') break
+        when {
+            char in 'a'..'z' || char in 'A'..'Z' -> Unit
+            index == labelStart -> return false
+            char == '.' && url[index - 1] != '-' -> labelStart = index + 1
+            char !in '0'..'9' && char != '-' -> return false
+        }
+        index++
+    }
+    if (index == labelStart || url[index - 1] == '-') return false
+    while (index < url.length) {
+        when (url[index++]) {
+            in 'a'..'z', in 'A'..'Z', in '0'..'9', '/', '-', '_', '.', '~', '?', '&', '=', '+' -> Unit
+            else -> return false
+        }
+    }
+    return true
 }
 
 internal fun openInExternalBrowser(context: Context, url: String): Boolean {
@@ -110,13 +139,13 @@ internal fun shareThreadLink(context: Context, title: String?, url: String): Boo
 
 @Composable
 internal fun ThreadExternalLinkMenuButton(
-    url: String,
+    url: String = "",
     modifier: Modifier = Modifier,
     shareTitle: String? = null,
     iconSize: Dp? = null,
     enabled: Boolean = true,
+    urlProvider: (() -> String)? = null,
 ) {
-    val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(
@@ -130,34 +159,38 @@ internal fun ThreadExternalLinkMenuButton(
                 modifier = if (iconSize != null) Modifier.size(iconSize) else Modifier,
             )
         }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-        ) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.action_open_in_browser)) },
-                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
-                onClick = {
-                    expanded = false
-                    openInExternalBrowser(context, url)
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.action_copy_link)) },
-                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
-                onClick = {
-                    expanded = false
-                    copyLinkToClipboard(context, url)
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.action_share)) },
-                leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
-                onClick = {
-                    expanded = false
-                    shareThreadLink(context, shareTitle, url)
-                },
-            )
+        if (expanded) {
+            val context = LocalContext.current
+            val resolvedUrl = urlProvider?.invoke() ?: url
+            DropdownMenu(
+                expanded = true,
+                onDismissRequest = { expanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.action_open_in_browser)) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        openInExternalBrowser(context, resolvedUrl)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.action_copy_link)) },
+                    leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        copyLinkToClipboard(context, resolvedUrl)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.action_share)) },
+                    leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        shareThreadLink(context, shareTitle, resolvedUrl)
+                    },
+                )
+            }
         }
     }
 }

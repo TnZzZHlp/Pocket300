@@ -11,6 +11,13 @@ import org.junit.Test
 
 class PostHtmlRendererTest {
     @Test
+    fun plainTextTrimsOnlyOuterWhitespaceForUnmarkedText() {
+        assertEquals("", plainText(""))
+        assertEquals("", plainText(" \n\t "))
+        assertEquals("甲  乙\n　丙", plainText(" \t甲  乙\n　丙\n"))
+    }
+
+    @Test
     fun splitsReaderParagraphsWithoutLosingLinks() {
         val link = LinkAnnotation.Url("https://bbs.yamibo.com/")
         val text = buildAnnotatedString {

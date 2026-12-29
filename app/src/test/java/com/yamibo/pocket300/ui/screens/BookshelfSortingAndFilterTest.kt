@@ -100,6 +100,44 @@ class BookshelfSortingAndFilterTest {
     }
 
     @Test
+    fun sparseIdsGiveTheSameResultsWithAndWithoutSharedUnreadCounts() {
+        val readIds = setOf(1, 1_000_000_000, Int.MAX_VALUE)
+        val empty = CustomListOverviewItem(unbound.copy(id = 4L), emptySet())
+        val allRead = CustomListOverviewItem(read.list, readIds)
+        val partial = CustomListOverviewItem(partiallyRead.list, setOf(1, 7, Int.MAX_VALUE))
+        val mostlyUnread = CustomListOverviewItem(unread.list, setOf(2, 4, 8, 1_000_000_000))
+        val shelves = listOf(empty, allRead, partial, mostlyUnread)
+        val counts = BookshelfUnreadCounts(readIds)
+
+        assertEquals(listOf(0, 0, 1, 3), shelves.map(counts::count))
+        assertEquals(listOf(false, false, true, true), shelves.map { it.threadIds.hasUnread(counts.readIds) })
+        for (cache in listOf(null, counts)) {
+            assertEquals(
+                listOf(partial, mostlyUnread),
+                filterBookshelfItems(shelves, readIds, emptySet(), BookshelfFilter.UNREAD, cache),
+            )
+            assertEquals(
+                listOf(mostlyUnread, partial, allRead, empty),
+                sortCustomListOverviewItems(shelves, readIds, CustomListOverviewSort.UNREAD_DESC, cache),
+            )
+        }
+    }
+
+    @Test
+    fun downloadedFilterAndBadgeAgreeForLargerAndSmallerSparseSets() {
+        val downloads = setOf(3, Int.MAX_VALUE)
+        val large = CustomListOverviewItem(unbound.copy(id = 4L), setOf(1, 3, 5, Int.MAX_VALUE))
+        val small = CustomListOverviewItem(unbound.copy(id = 5L), setOf(Int.MAX_VALUE))
+        val shelves = listOf(read, large, small)
+
+        assertEquals(listOf(0, 2, 1), shelves.map { it.threadIds.downloadedCount(downloads) })
+        assertEquals(
+            listOf(large, small),
+            filterBookshelfItems(shelves, emptySet(), downloads, BookshelfFilter.DOWNLOADED),
+        )
+    }
+
+    @Test
     fun sortsByUnreadCountRatherThanTotalThreadCount() {
         assertEquals(
             listOf(unread, partiallyRead, read),

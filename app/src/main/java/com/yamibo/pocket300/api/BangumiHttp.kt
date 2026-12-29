@@ -11,7 +11,10 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-internal class BangumiHttp(private val client: OkHttpClient = authenticatedClient) {
+internal class BangumiHttp(private val clientProvider: () -> OkHttpClient = { authenticatedClient }) {
+    constructor(client: OkHttpClient) : this({ client })
+
+    private val client: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { clientProvider() }
     fun requestBuilder() = Request.Builder()
         .header("User-Agent", "Pocket300/${BuildConfig.VERSION_NAME} (Android)")
         .header("Accept", "application/json")
@@ -46,11 +49,13 @@ internal class BangumiHttp(private val client: OkHttpClient = authenticatedClien
     }
 
     private companion object {
-        val authenticatedClient = OkHttpClient.Builder()
-            .callTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
+        val authenticatedClient: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            SharedHttpClients.base.newBuilder()
+                .callTimeout(30, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+        }
     }
 }
 

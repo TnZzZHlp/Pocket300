@@ -31,6 +31,14 @@ class BangumiSearchScreenTest {
             listOf("漫画", "日本", "连载", "百合", "校园", "恋爱"),
             bangumiSearchDisplayTags(item, maxCount = 6),
         )
+        val padded = item.copy(
+            platform = "  漫画  ",
+            metaTags = listOf(" ", "漫画", " 连载"),
+            tags = listOf("连载 ", " 百合 ", "校园"),
+        )
+        assertEquals(listOf("漫画", "连载", "百合"), bangumiSearchDisplayTags(padded, maxCount = 3))
+        assertEquals(listOf("漫画"), bangumiSearchDisplayTags(padded, maxCount = 1))
+        assertEquals(listOf("漫画", "连载", "百合", "校园"), bangumiSearchDisplayTags(padded))
     }
 
     @Test

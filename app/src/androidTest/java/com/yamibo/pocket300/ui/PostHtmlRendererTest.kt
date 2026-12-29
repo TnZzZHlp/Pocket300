@@ -10,6 +10,12 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PostHtmlRendererTest {
     @Test
+    fun plainTextStillParsesTagsAndStandaloneEntities() {
+        assertEquals("正文", plainText("<b>正文</b>"))
+        assertEquals("甲 & 乙", plainText("甲 &amp; 乙"))
+    }
+
+    @Test
     fun separatesQuotedTextFromSurroundingParagraphs() {
         val parts = parsePostHtml("<p>正文</p><blockquote>引用</blockquote><p>后文</p>")
             .filterIsInstance<PostHtmlPart.Text>()

@@ -16,7 +16,6 @@ import com.yamibo.pocket300.api.YamiboForumIndexResponse
 import com.yamibo.pocket300.data.DEFAULT_FORUM_INDEX
 import com.yamibo.pocket300.data.ForumIndexCacheCoordinator
 import com.yamibo.pocket300.data.ForumIndexCacheStore
-import com.yamibo.pocket300.data.normalizeForumIndex
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.api
 import kotlinx.coroutines.CoroutineScope
@@ -249,8 +248,14 @@ internal class ForumIndexViewModel(
                             )
                             return@launch
                         }
-                        val normalized = normalizeForumIndex(response.index)
-                        if (normalized == null) {
+                        // parseForumIndex already trims and deduplicates, but may retain empty categories.
+                        val parsed = response.index
+                        val normalized = if (parsed.categories.any { it.forums.isEmpty() }) {
+                            YamiboForumIndex(parsed.categories.filter { it.forums.isNotEmpty() })
+                        } else {
+                            parsed
+                        }
+                        if (normalized.categories.isEmpty()) {
                             loadError = ForumIndexError.EmptyResponse
                             return@launch
                         }
@@ -342,6 +347,7 @@ internal class ForumIndexViewModel(
         generation: Int,
         expectedScopeGeneration: Int,
     ) {
+        cacheWriteJob?.cancel()
         cacheWriteJob = scope.launch {
             if (generation < lastSucceededGeneration || expectedScopeGeneration != scopeGeneration) {
                 return@launch

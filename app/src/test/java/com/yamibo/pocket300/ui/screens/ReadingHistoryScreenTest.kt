@@ -3,6 +3,10 @@ package com.yamibo.pocket300.ui.screens
 import com.yamibo.pocket300.data.ReadingHistoryEntry
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 class ReadingHistoryScreenTest {
     private val entries = listOf(
@@ -29,6 +33,18 @@ class ReadingHistoryScreenTest {
     @Test
     fun blankHistoryQueryKeepsEveryEntry() {
         assertEquals(entries, filterReadingHistoryEntries(entries, "  "))
+    }
+
+    @Test
+    fun historyTimeMatchesLocalMonthDayAndMinuteAcrossYearAndDstBoundaries() {
+        val formatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+        val transition = Instant.parse("2024-03-10T07:00:00Z").toEpochMilli()
+        for (zone in listOf(ZoneOffset.UTC, ZoneId.of("America/New_York"))) {
+            for (millis in listOf(Long.MIN_VALUE, -1L, 0L, transition - 1, transition, Long.MAX_VALUE)) {
+                val expected = Instant.ofEpochMilli(millis).atZone(zone).format(formatter)
+                assertEquals(expected, formatHistoryTime(millis, zone))
+            }
+        }
     }
 
     private fun historyEntry(

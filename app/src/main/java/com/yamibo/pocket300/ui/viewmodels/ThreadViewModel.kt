@@ -1,6 +1,7 @@
 package com.yamibo.pocket300.ui.viewmodels
 
 import androidx.collection.MutableIntSet
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -20,9 +21,12 @@ import com.yamibo.pocket300.ui.firstPostIndex
 import com.yamibo.pocket300.ui.hasIncreasingPostIds
 import com.yamibo.pocket300.ui.lowerBoundPostId
 import com.yamibo.pocket300.ui.load
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+@Immutable
 internal data class ThreadContent(
     val page: YamiboThreadPostsPage,
     val posts: List<YamiboPost>,
@@ -110,17 +114,17 @@ internal class ThreadViewModel : ViewModel() {
                     }
                 ) {
                     is LoadState.Ready -> {
-                        val latest = (state as? LoadState.Ready)?.value
-                        val mergedPosts = mergeThreadPosts(
-                            existing = latest?.posts ?: previous?.posts.orEmpty(),
+                        val mergedPosts = mergeLoadedThreadPosts(
                             loaded = result.value.posts,
                             page = input.page,
                             replaceExisting = replaceExisting,
-                        )
+                        ) {
+                            (state as? LoadState.Ready)?.value?.posts ?: previous?.posts.orEmpty()
+                        }
                         LoadState.Ready(
                             ThreadContent(
                                 page = result.value,
-                                posts = applyPendingPostUpdates(mergedPosts),
+                                posts = applyPendingPostUpdates(mergedPosts, pendingPostUpdates),
                             ),
                         )
                     }
@@ -323,20 +327,6 @@ internal class ThreadViewModel : ViewModel() {
             pendingPostUpdates.remove(post.id)
         }
     }
-
-    private fun applyPendingPostUpdates(posts: List<YamiboPost>): List<YamiboPost> {
-        if (pendingPostUpdates.isEmpty()) return posts
-        val appliedIds = posts.mapNotNullTo(mutableSetOf()) { post ->
-            post.id.takeIf(pendingPostUpdates::containsKey)
-        }
-        if (appliedIds.isEmpty()) return posts
-        val updated = replacePosts(
-            posts = posts,
-            replacements = appliedIds.mapNotNull(pendingPostUpdates::get),
-        )
-        appliedIds.forEach(pendingPostUpdates::remove)
-        return updated
-    }
 }
 
 internal fun postRatingTarget(post: YamiboPost) = PostRatingTarget(
@@ -423,16 +413,24 @@ internal fun canSubmitPostRating(state: PostRatingDialogState): Boolean {
     }
     val form = (state.formState as? LoadState.Ready)?.value ?: return false
     if (form.threadId != state.target.threadId || form.postId != state.target.postId) return false
-    val knownCreditIds = form.options.mapTo(mutableSetOf()) { it.creditId }
-    if (state.scores.keys.any { it !in knownCreditIds }) return false
     if (form.sendReasonPmLocked && state.sendReasonPm != form.sendReasonPmByDefault) return false
-    val selectedScores = form.options.map { option ->
-        option to (state.scores[option.creditId] ?: 0)
+    return hasValidPostRatingScores(form, state.scores)
+}
+
+internal fun hasValidPostRatingScores(
+    form: YamiboPostRatingForm,
+    scores: Map<Int, Int>,
+): Boolean {
+    var matched = 0
+    var hasScore = false
+    for (i in form.options.indices) {
+        val option = form.options[i]
+        val score = scores[option.creditId] ?: continue
+        if (!isAllowedPostRatingScore(option, score)) return false
+        matched++
+        if (score != 0) hasScore = true
     }
-    return selectedScores.any { (_, score) -> score != 0 } &&
-        selectedScores.all { (option, score) ->
-            isAllowedPostRatingScore(option, score)
-        }
+    return hasScore && matched == scores.size
 }
 
 internal fun isAllowedPostRatingScore(
@@ -457,6 +455,26 @@ internal fun withSubmittedPostRating(
     } else {
         post.copy(ratingCount = correctedCount)
     }
+}
+
+internal suspend fun mergeLoadedThreadPosts(
+    loaded: List<YamiboPost>,
+    page: Int,
+    replaceExisting: Boolean,
+    currentPosts: () -> List<YamiboPost>,
+): List<YamiboPost> {
+    val existing = currentPosts()
+    if (existing.size + loaded.size < 100) {
+        return mergeThreadPosts(existing, loaded, page, replaceExisting)
+    }
+    val merged = withContext(Dispatchers.Default) {
+        mergeThreadPosts(existing, loaded, page, replaceExisting)
+    }
+    val latest = currentPosts()
+    if (latest === existing) return merged
+
+    val edits = latest.filterIndexed { index, post -> post !== existing.getOrNull(index) }
+    return replacePosts(merged, edits)
 }
 
 internal fun mergeThreadPosts(
@@ -529,11 +547,24 @@ internal fun replacePost(
     posts: List<YamiboPost>,
     post: YamiboPost,
 ): List<YamiboPost> {
-    val targetIndex = posts.indexOfFirst { it.id == post.id }
+    val targetIndex = posts.firstPostIndex(post.id)
     if (targetIndex < 0) return posts
-    return posts.toMutableList().apply {
+    return ArrayList(posts).apply {
         this[targetIndex] = post
     }
+}
+
+internal fun applyPendingPostUpdates(
+    posts: List<YamiboPost>,
+    pendingPostUpdates: MutableMap<Int, YamiboPost>,
+): List<YamiboPost> {
+    if (pendingPostUpdates.isEmpty()) return posts
+    val appliedIds = MutableIntSet()
+    val updated = replacePosts(posts) { post ->
+        pendingPostUpdates[post.id]?.also { appliedIds.add(post.id) }
+    }
+    appliedIds.forEach { pendingPostUpdates.remove(it) }
+    return updated
 }
 
 internal fun replacePosts(
@@ -541,12 +572,22 @@ internal fun replacePosts(
     replacements: List<YamiboPost>,
 ): List<YamiboPost> {
     if (replacements.isEmpty()) return posts
-    val replacementsById = replacements.associateBy(YamiboPost::id)
-    var changed = false
-    val updated = posts.map { post ->
-        replacementsById[post.id]?.also { changed = true } ?: post
+    val byId = replacements.associateBy(YamiboPost::id)
+    return replacePosts(posts) { byId[it.id] }
+}
+
+private inline fun replacePosts(
+    posts: List<YamiboPost>,
+    replacementFor: (YamiboPost) -> YamiboPost?,
+): List<YamiboPost> {
+    var updated: ArrayList<YamiboPost>? = null
+    for ((index, post) in posts.withIndex()) {
+        val replacement = replacementFor(post) ?: continue
+        if (replacement == post) continue
+        if (updated == null) updated = ArrayList(posts)
+        updated[index] = replacement
     }
-    return if (changed) updated else posts
+    return updated ?: posts
 }
 
 internal fun replacePostComments(

@@ -2,9 +2,9 @@ package com.yamibo.pocket300.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -18,24 +18,23 @@ import com.yamibo.pocket300.ui.icons.Link
 import com.yamibo.pocket300.ui.icons.OpenInNew
 import com.yamibo.pocket300.ui.icons.PushPin
 import com.yamibo.pocket300.ui.icons.Visibility
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -48,12 +47,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.YamiboPostAuthor
-import com.yamibo.pocket300.ui.LocalReadingHistory
 import com.yamibo.pocket300.ui.copyLinkToClipboard
-import com.yamibo.pocket300.ui.lastReadFloor
 import com.yamibo.pocket300.ui.openInExternalBrowser
 import com.yamibo.pocket300.ui.rememberThreadAuthor
+import com.yamibo.pocket300.ui.rememberThreadLastReadFloor
 import com.yamibo.pocket300.ui.theme.ThreadFeedTitleStyle
+
+private val EmptyAuthor = YamiboPostAuthor(null, null, "")
 
 @Composable
 internal fun threadCardColors(selected: Boolean = false, sticky: Boolean = false) = CardDefaults.cardColors(
@@ -74,70 +74,66 @@ internal fun ThreadCardSurface(
     modifier: Modifier = Modifier,
     colors: CardColors = threadCardColors(),
     browserUrl: String? = null,
+    browserUrlProvider: (() -> String)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (browserUrl == null) {
-        Card(
+    val hasMenu = browserUrl != null || browserUrlProvider != null
+    var menuExpanded by remember(hasMenu) { mutableStateOf(false) }
+    val background = modifier.fillMaxWidth().background(colors.containerColor)
+    val cardModifier = if (hasMenu) {
+        val haptic = LocalHapticFeedback.current
+        background.combinedClickable(
             onClick = onClick,
-            modifier = modifier.fillMaxWidth(),
-            shape = RectangleShape,
-            colors = colors,
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                content = content,
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        }
-        return
+            onLongClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                menuExpanded = true
+            },
+        )
+    } else {
+        background.clickable(onClick = onClick)
     }
-    val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
-    var menuExpanded by remember { mutableStateOf(false) }
-    Box(modifier = modifier.fillMaxWidth()) {
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        menuExpanded = true
-                    },
-                ),
-            shape = RectangleShape,
-            colors = colors,
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        ) {
+    Column(modifier = cardModifier) {
+        val currentContentColor = LocalContentColor.current
+        if (colors.contentColor != currentContentColor) {
+            CompositionLocalProvider(LocalContentColor provides colors.contentColor) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    content = content,
+                )
+            }
+        } else {
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 content = content,
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
-        DropdownMenu(
-            expanded = menuExpanded,
-            onDismissRequest = { menuExpanded = false },
-        ) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.action_open_in_browser)) },
-                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
-                onClick = {
-                    menuExpanded = false
-                    openInExternalBrowser(context, browserUrl)
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.action_copy_link)) },
-                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
-                onClick = {
-                    menuExpanded = false
-                    copyLinkToClipboard(context, browserUrl)
-                },
-            )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (menuExpanded) {
+            val context = LocalContext.current
+            val resolveUrl = browserUrlProvider ?: { requireNotNull(browserUrl) }
+            DropdownMenu(
+                expanded = true,
+                onDismissRequest = { menuExpanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.action_open_in_browser)) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
+                    onClick = {
+                        menuExpanded = false
+                        openInExternalBrowser(context, resolveUrl())
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.action_copy_link)) },
+                    leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+                    onClick = {
+                        menuExpanded = false
+                        copyLinkToClipboard(context, resolveUrl())
+                    },
+                )
+            }
         }
     }
 }
@@ -154,12 +150,12 @@ internal fun ThreadCardContent(
     replyCount: Int? = null,
     viewCount: Int? = null,
     supporting: String? = null,
-    readingFloor: Int? = lastReadFloor(threadId, LocalReadingHistory.current),
+    readingFloor: Int? = rememberThreadLastReadFloor(threadId),
     resolveMissingAuthor: Boolean = false,
+    resolvedAuthor: YamiboPostAuthor? = rememberThreadAuthor(threadId, author, resolveMissingAuthor),
     headerTrailing: (@Composable () -> Unit)? = null,
     footerTrailing: (@Composable () -> Unit)? = null,
 ) {
-    val resolvedAuthor = rememberThreadAuthor(threadId, author, resolveMissingAuthor)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -167,7 +163,7 @@ internal fun ThreadCardContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PostAuthorAvatar(
-                author = resolvedAuthor ?: YamiboPostAuthor(null, null, ""),
+                author = resolvedAuthor ?: EmptyAuthor,
                 size = 22.dp,
                 useInitials = false,
             )
@@ -194,26 +190,24 @@ internal fun ThreadCardContent(
                 }
             }
             if (isSticky) {
-                Surface(
-                    shape = MaterialTheme.shapes.extraSmall,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                Row(
+                    modifier = Modifier
+                        .background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.extraSmall)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.Rounded.PushPin,
-                            contentDescription = null,
-                            modifier = Modifier.size(12.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.thread_card_sticky),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
+                    Icon(
+                        Icons.Rounded.PushPin,
+                        contentDescription = null,
+                        modifier = Modifier.size(12.dp),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Text(
+                        text = stringResource(R.string.thread_card_sticky),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
                 }
             }
             category?.takeIf(String::isNotBlank)?.let {
