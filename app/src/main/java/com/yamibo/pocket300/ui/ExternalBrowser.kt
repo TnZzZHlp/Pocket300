@@ -139,11 +139,12 @@ internal fun shareThreadLink(context: Context, title: String?, url: String): Boo
 
 @Composable
 internal fun ThreadExternalLinkMenuButton(
-    url: String,
+    url: String = "",
     modifier: Modifier = Modifier,
     shareTitle: String? = null,
     iconSize: Dp? = null,
     enabled: Boolean = true,
+    urlProvider: (() -> String)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -160,6 +161,7 @@ internal fun ThreadExternalLinkMenuButton(
         }
         if (expanded) {
             val context = LocalContext.current
+            val resolvedUrl = urlProvider?.invoke() ?: url
             DropdownMenu(
                 expanded = true,
                 onDismissRequest = { expanded = false },
@@ -169,7 +171,7 @@ internal fun ThreadExternalLinkMenuButton(
                     leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
                     onClick = {
                         expanded = false
-                        openInExternalBrowser(context, url)
+                        openInExternalBrowser(context, resolvedUrl)
                     },
                 )
                 DropdownMenuItem(
@@ -177,7 +179,7 @@ internal fun ThreadExternalLinkMenuButton(
                     leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
                     onClick = {
                         expanded = false
-                        copyLinkToClipboard(context, url)
+                        copyLinkToClipboard(context, resolvedUrl)
                     },
                 )
                 DropdownMenuItem(
@@ -185,7 +187,7 @@ internal fun ThreadExternalLinkMenuButton(
                     leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
                     onClick = {
                         expanded = false
-                        shareThreadLink(context, shareTitle, url)
+                        shareThreadLink(context, shareTitle, resolvedUrl)
                     },
                 )
             }

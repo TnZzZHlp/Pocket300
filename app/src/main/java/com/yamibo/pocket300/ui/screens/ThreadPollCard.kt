@@ -2,20 +2,15 @@ package com.yamibo.pocket300.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,18 +36,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
@@ -67,9 +65,11 @@ import com.yamibo.pocket300.ui.theme.pocketCardColors
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlin.math.ceil
 
 private val pollSameYearDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 private val pollFullDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+private val pollChoiceLabelShape = RoundedCornerShape(6.dp)
 private val pollOptionProgressAnimation = PocketMotion.enterTween<Float>(PocketMotion.DurationDataReveal)
 
 @Composable
@@ -81,7 +81,20 @@ internal fun PollCard(
     modifier: Modifier = Modifier,
 ) {
     val optionIds = remember(poll.options) { poll.options.map { it.id } }
-    var selectedOptionIds by remember(poll.canVote, optionIds) { mutableStateOf(emptySet<Int>()) }
+    val selectedOptionIdsState = remember(poll.canVote, optionIds) { mutableStateOf(emptySet<Int>()) }
+    val selectedOptionIds by selectedOptionIdsState
+    val multiple = poll.multiple
+    val maxChoices = poll.maxChoices
+    val onToggle: (Int) -> Unit = remember(selectedOptionIdsState, multiple, maxChoices) {
+        { optionId ->
+            selectedOptionIdsState.value = togglePollOption(
+                selectedOptionIds = selectedOptionIdsState.value,
+                optionId = optionId,
+                multiple = multiple,
+                maxChoices = maxChoices,
+            )
+        }
+    }
     val showResults = shouldShowPollResults(poll.resultsHiddenUntilVote)
     val leadingOptionIds = remember(poll.options) { pollLeadingOptionIds(poll.options) }
     val nowMillis = remember(poll.expiresAt, poll.canVote, poll.voterCount) { System.currentTimeMillis() }
@@ -90,7 +103,7 @@ internal fun PollCard(
         if (expired) {
             stringResource(R.string.thread_poll_expired)
         } else {
-            val zoneId = ZoneId.systemDefault()
+            val zoneId = remember { ZoneId.systemDefault() }
             val formattedExpiration = remember(expiresAt, nowMillis, zoneId) {
                 formatPollExpirationTime(expiresAt, nowMillis, zoneId)
             }
@@ -120,27 +133,20 @@ internal fun PollCard(
                 poll.options.forEach { option ->
                     val selected = option.id in selectedOptionIds
                     val optionEnabled = poll.canVote && !submitting &&
-                        (selected || !poll.multiple || selectedOptionIds.size < poll.maxChoices)
+                        (selected || !multiple || selectedOptionIds.size < maxChoices)
                     val isLeading = showResults && option.id in leadingOptionIds
 
                     PollOptionRow(
                         option = option,
                         canVote = poll.canVote,
-                        multiple = poll.multiple,
+                        multiple = multiple,
                         selected = selected,
                         enabled = optionEnabled,
                         dimmed = poll.canVote && !optionEnabled && !submitting,
                         showResults = showResults,
                         isLeading = isLeading,
                         typography = typography,
-                        onToggle = {
-                            selectedOptionIds = togglePollOption(
-                                selectedOptionIds = selectedOptionIds,
-                                optionId = option.id,
-                                multiple = poll.multiple,
-                                maxChoices = poll.maxChoices,
-                            )
-                        },
+                        onToggle = onToggle,
                     )
                 }
             }
@@ -177,10 +183,10 @@ internal fun PollCard(
             if (poll.canVote) {
                 val buttonLabel = when {
                     submitting -> stringResource(R.string.thread_poll_submitting)
-                    poll.multiple && selectedOptionIds.isNotEmpty() -> stringResource(
+                    multiple && selectedOptionIds.isNotEmpty() -> stringResource(
                         R.string.thread_poll_submit_count,
                         selectedOptionIds.size,
-                        poll.maxChoices,
+                        maxChoices,
                     )
                     else -> stringResource(R.string.thread_poll_submit)
                 }
@@ -282,7 +288,7 @@ private fun PollHeader(
                 )
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(6.dp),
+                    shape = pollChoiceLabelShape,
                 ) {
                     Text(
                         text = if (poll.multiple) {
@@ -317,7 +323,7 @@ private fun PollHeader(
         if (poll.canVote && poll.multiple && selectedCount > 0) {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(999.dp),
+                shape = CircleShape,
             ) {
                 Text(
                     text = stringResource(R.string.thread_poll_selected_count, selectedCount, poll.maxChoices),
@@ -341,7 +347,7 @@ private fun PollOptionRow(
     showResults: Boolean,
     isLeading: Boolean,
     typography: ThreadTypography,
-    onToggle: () -> Unit,
+    onToggle: (Int) -> Unit,
 ) {
     val targetFraction = if (showResults) {
         (option.percentage / 100.0).toFloat().coerceIn(0f, 1f)
@@ -355,7 +361,7 @@ private fun PollOptionRow(
     )
 
     val colorScheme = MaterialTheme.colorScheme
-    val borderColor by animateColorAsState(
+    val borderColorState = animateColorAsState(
         targetValue = when {
             selected -> colorScheme.primary
             isLeading && !canVote -> colorScheme.primary.copy(alpha = 0.45f)
@@ -363,7 +369,7 @@ private fun PollOptionRow(
         },
         label = "pollOptionBorder",
     )
-    val containerColor by animateColorAsState(
+    val containerColorState = animateColorAsState(
         targetValue = if (selected) {
             colorScheme.primaryContainer.copy(alpha = 0.28f)
         } else {
@@ -380,109 +386,119 @@ private fun PollOptionRow(
         else -> colorScheme.secondary.copy(alpha = 0.45f)
     }
 
-    val shape = MaterialTheme.shapes.medium
+    val optionShape = MaterialTheme.shapes.medium
+    val borderStroke = rememberPollStroke(if (selected) 1.5.dp else 1.dp)
     val interactionModifier = when {
         !canVote -> Modifier
         multiple -> Modifier.toggleable(
             value = selected,
             enabled = enabled,
             role = Role.Checkbox,
-            onValueChange = { onToggle() },
+            onValueChange = { onToggle(option.id) },
         )
         else -> Modifier.selectable(
             selected = selected,
             enabled = enabled,
             role = Role.RadioButton,
-            onClick = onToggle,
+            onClick = { onToggle(option.id) },
         )
     }
 
-    Surface(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .alpha(if (dimmed) 0.55f else 1f)
-            .clip(shape)
-            .then(interactionModifier),
-        shape = shape,
-        color = containerColor,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp)
-                .height(IntrinsicSize.Min),
-        ) {
-            if (showResults) {
-                val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-                val barOrigin = TransformOrigin(if (isRtl) 1f else 0f, 0.5f)
-                val barScaleModifier = Modifier.graphicsLayer {
-                    scaleX = animatedFractionState.value
-                    transformOrigin = barOrigin
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(barScaleModifier)
-                        .background(progressFillColor),
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .then(barScaleModifier)
-                        .background(progressAccentColor),
-                )
+            .defaultMinSize(minHeight = 48.dp)
+            .graphicsLayer {
+                alpha = if (dimmed) 0.55f else 1f
+                shape = optionShape
+                clip = true
             }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (canVote) {
-                    PollSelectionIndicator(
-                        multiple = multiple,
-                        selected = selected,
-                        enabled = enabled,
+            .then(interactionModifier)
+            .drawBehind {
+                drawRect(containerColorState.value)
+                if (showResults) {
+                    val width = size.width * animatedFractionState.value
+                    val left = if (layoutDirection == LayoutDirection.Rtl) size.width - width else 0f
+                    drawRect(
+                        color = progressFillColor,
+                        topLeft = Offset(left, 0f),
+                        size = Size(width, size.height),
+                    )
+                    val accentHeight = 3.dp.roundToPx().toFloat()
+                    drawRect(
+                        color = progressAccentColor,
+                        topLeft = Offset(left, size.height - accentHeight),
+                        size = Size(width, accentHeight),
                     )
                 }
+                drawPollBorder(borderColorState.value, borderStroke, optionShape.topStart.toPx(size, this))
+            }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (canVote) {
+            PollSelectionIndicator(
+                multiple = multiple,
+                selected = selected,
+                enabled = enabled,
+            )
+        }
 
+        val emphasized = selected || isLeading
+        Text(
+            text = remember(option.text) { plainText(option.text) },
+            style = remember(typography.byline, emphasized) {
+                typography.byline.copy(fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal)
+            },
+            color = colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+
+        if (showResults) {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
                 Text(
-                    text = remember(option.text) { plainText(option.text) },
-                    style = typography.byline.copy(
-                        fontWeight = if (selected || isLeading) FontWeight.SemiBold else FontWeight.Normal,
-                    ),
-                    color = colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
+                    text = stringResource(R.string.thread_poll_percentage, option.percentage),
+                    style = remember(typography.action, isLeading) {
+                        typography.action.copy(
+                            fontWeight = if (isLeading) FontWeight.Bold else FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        )
+                    },
+                    color = if (isLeading) colorScheme.primary else colorScheme.onSurface,
                 )
-
-                if (showResults) {
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(1.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.thread_poll_percentage, option.percentage),
-                            style = typography.action.copy(
-                                fontWeight = if (isLeading) FontWeight.Bold else FontWeight.SemiBold,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            color = if (isLeading) colorScheme.primary else colorScheme.onSurface,
-                        )
-                        Text(
-                            text = stringResource(R.string.thread_poll_vote_count, option.voteCount),
-                            style = typography.supporting.copy(fontFeatureSettings = "tnum"),
-                            color = colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                Text(
+                    text = stringResource(R.string.thread_poll_vote_count, option.voteCount),
+                    style = remember(typography.supporting) {
+                        typography.supporting.copy(fontFeatureSettings = "tnum")
+                    },
+                    color = colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
+}
+
+@Composable
+private fun rememberPollStroke(width: Dp): Stroke {
+    val density = LocalDensity.current
+    return remember(width, density) {
+        Stroke(ceil(with(density) { width.toPx() }))
+    }
+}
+
+private fun DrawScope.drawPollBorder(color: Color, stroke: Stroke, radius: Float) {
+    val inset = stroke.width / 2f
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(inset, inset),
+        size = Size(size.width - stroke.width, size.height - stroke.width),
+        cornerRadius = CornerRadius((radius - inset).coerceAtLeast(0f)),
+        style = stroke,
+    )
 }
 
 @Composable
@@ -492,8 +508,8 @@ private fun PollSelectionIndicator(
     enabled: Boolean,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val indicatorShape = if (multiple) RoundedCornerShape(5.dp) else CircleShape
-    val strokeColor by animateColorAsState(
+    val borderStroke = rememberPollStroke(1.5.dp)
+    val strokeColorState = animateColorAsState(
         targetValue = when {
             selected -> colorScheme.primary
             enabled -> colorScheme.outline
@@ -502,7 +518,7 @@ private fun PollSelectionIndicator(
         animationSpec = PocketMotion.enterTween(PocketMotion.DurationFast),
         label = "pollIndicatorStroke",
     )
-    val fillColor by animateColorAsState(
+    val fillColorState = animateColorAsState(
         targetValue = if (selected && multiple) colorScheme.primary else Color.Transparent,
         animationSpec = PocketMotion.enterTween(PocketMotion.DurationFast),
         label = "pollIndicatorFill",
@@ -516,9 +532,11 @@ private fun PollSelectionIndicator(
     Box(
         modifier = Modifier
             .size(20.dp)
-            .clip(indicatorShape)
-            .background(fillColor)
-            .border(1.5.dp, strokeColor, indicatorShape),
+            .drawBehind {
+                val radius = if (multiple) 5.dp.toPx() else size.minDimension / 2f
+                drawRoundRect(fillColorState.value, cornerRadius = CornerRadius(radius))
+                drawPollBorder(strokeColorState.value, borderStroke, radius)
+            },
         contentAlignment = Alignment.Center,
     ) {
         val markModifier = Modifier.graphicsLayer {
@@ -540,8 +558,7 @@ private fun PollSelectionIndicator(
                 modifier = Modifier
                     .size(10.dp)
                     .then(markModifier)
-                    .clip(CircleShape)
-                    .background(colorScheme.primary),
+                    .background(colorScheme.primary, CircleShape),
             )
         }
     }

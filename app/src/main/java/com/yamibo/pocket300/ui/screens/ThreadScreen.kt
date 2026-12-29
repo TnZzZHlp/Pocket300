@@ -18,10 +18,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.animateColorAsState
-import androidx.collection.IntSet
+import androidx.compose.animation.core.Animatable
 import androidx.collection.MutableIntObjectMap
-import androidx.collection.MutableIntSet
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -114,10 +112,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -127,6 +128,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -142,6 +145,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -168,6 +172,7 @@ import com.yamibo.pocket300.api.YamiboPostAuthor
 import com.yamibo.pocket300.api.YamiboPostRatingForm
 import com.yamibo.pocket300.api.YamiboPostRatingOption
 import com.yamibo.pocket300.api.postRatingReasonLength
+import com.yamibo.pocket300.api.YamiboThreadDetails
 import com.yamibo.pocket300.api.YamiboThreadPostsPage
 import com.yamibo.pocket300.api.YamiboThreadPostsPagination
 import com.yamibo.pocket300.data.ReadingHistoryDatabase
@@ -180,7 +185,7 @@ import com.yamibo.pocket300.ui.hasIncreasingPostIds
 import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.ListScrollPosition
-import com.yamibo.pocket300.ui.rememberReadingHistoryEntries
+import com.yamibo.pocket300.ui.rememberIsThreadRead
 import com.yamibo.pocket300.ui.READING_HISTORY_RECORD_DEBOUNCE_MS
 import com.yamibo.pocket300.ui.RESUME_PROMPT_MIN_FLOOR
 import com.yamibo.pocket300.ui.ReadingEngagementState
@@ -221,16 +226,32 @@ import com.yamibo.pocket300.ui.theme.rememberThreadTypography
 import com.yamibo.pocket300.ui.viewmodels.PostRatingResult
 import com.yamibo.pocket300.ui.viewmodels.ThreadContent
 import com.yamibo.pocket300.ui.viewmodels.ThreadViewModel
-import kotlinx.coroutines.delay
+import com.yamibo.pocket300.ui.viewmodels.hasValidPostRatingScores
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
+
+private val ThreadPersistenceIo = Dispatchers.IO.limitedParallelism(1)
+
+private fun CoroutineScope.persistThreadChange(write: () -> Unit) {
+    launch(start = CoroutineStart.UNDISPATCHED) {
+        withContext(NonCancellable + ThreadPersistenceIo) { write() }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
@@ -250,17 +271,14 @@ internal fun ThreadScreen(
     onReader: (ReaderContent, Int) -> Unit,
     onThread: (PostLinkTarget.Thread) -> Unit,
     onUserProfile: (YamiboPostAuthor) -> Unit = {},
-) {
+) = Box(Modifier.fillMaxSize()) {
     val authActionsEnabled = shouldShowAuthenticatedThreadActions(offlineOnly, isAuthenticated)
     var inspectedAuthor by remember { mutableStateOf<YamiboPostAuthor?>(null) }
     val viewModel: ThreadViewModel = viewModel()
     val context = LocalContext.current
     val downloadRepository = remember(context) { ThreadDownloadManager.getInstance(context) }
-    val downloadStatuses by downloadRepository.statuses.collectAsState()
     val downloadKey = remember(threadId) { ThreadDownloadKey(threadId) }
-    val downloadStatus = downloadStatuses[downloadKey]
     val historyDatabase = remember(context) { ReadingHistoryDatabase.getInstance(context) }
-    val readingHistory = rememberReadingHistoryEntries()
     var reload by remember { mutableIntStateOf(0) }
     var pageNumber by rememberSaveable(threadId, initialPostId, initialPage) {
         mutableIntStateOf(if (initialPostId > 0) initialPage.coerceAtLeast(1) else 1)
@@ -287,15 +305,12 @@ internal fun ThreadScreen(
     val replyDraft = rememberSaveable(threadId, saver = VisualReplyDraft.Saver) { VisualReplyDraft() }
     var replySubmitting by remember(threadId) { mutableStateOf(false) }
     var replyEditorVisible by rememberSaveable(threadId) { mutableStateOf(false) }
-    val draftStore = remember(context) { EditorDraftStore(context) }
+    val draftStore by remember(context) { lazy { EditorDraftStore(context.applicationContext) } }
     var restoredDraftUid by rememberSaveable(threadId) { mutableIntStateOf(0) }
     var currentSessionUid by remember { mutableStateOf<Int?>(null) }
     var editPostForm by remember { mutableStateOf<EditablePostForm?>(null) }
     var editPostLoading by remember { mutableStateOf(false) }
-    var editPostSubject by remember { mutableStateOf("") }
-    var editPostDraft by remember { mutableStateOf(VisualReplyDraft()) }
     var editPostSubmitting by remember { mutableStateOf(false) }
-    val editSubmittedMessage = stringResource(R.string.thread_edit_submitted)
     var replyQuotePostId by rememberSaveable(threadId) { mutableIntStateOf(0) }
     var replyQuotePostNumber by rememberSaveable(threadId) { mutableIntStateOf(0) }
     var replyQuoteAuthorName by rememberSaveable(threadId) { mutableStateOf("") }
@@ -312,28 +327,28 @@ internal fun ThreadScreen(
     }
     LaunchedEffect(threadId, currentSessionUid) {
         val uid = currentSessionUid ?: return@LaunchedEffect
-        if (restoredDraftUid != uid) {
-            restoredDraftUid = uid
-            if (replyDraft.text.isBlank() && replyDraft.previews.isEmpty()) {
-                draftStore.loadReplyDraft(uid, threadId)?.let { persisted ->
-                    replyDraft.text = persisted.text
-                    replyDraft.previews = persisted.previews
-                    replyQuotePostId = persisted.quotePostId
-                    replyQuotePostNumber = persisted.quotePostNumber
-                    replyQuoteAuthorName = persisted.quoteAuthorName
-                    replyQuoteIsOriginalPost = persisted.quoteIsOriginalPost
-                }
+        if (restoredDraftUid == uid) return@LaunchedEffect
+        if (replyDraft.text.isBlank() && replyDraft.previews.isEmpty()) {
+            val quoteId = replyQuotePostId
+            val persisted = withContext(ThreadPersistenceIo) { draftStore.loadReplyDraft(uid, threadId) }
+            if (persisted != null && replyDraft.text.isBlank() && replyDraft.previews.isEmpty() &&
+                quoteId == replyQuotePostId && currentSessionUid == uid
+            ) {
+                replyDraft.text = persisted.text
+                replyDraft.previews = persisted.previews
+                replyQuotePostId = persisted.quotePostId
+                replyQuotePostNumber = persisted.quotePostNumber
+                replyQuoteAuthorName = persisted.quoteAuthorName
+                replyQuoteIsOriginalPost = persisted.quoteIsOriginalPost
             }
         }
+        restoredDraftUid = uid
     }
     var commentTargetPostId by rememberSaveable(threadId) { mutableIntStateOf(0) }
     var commentTargetPostNumber by rememberSaveable(threadId) { mutableIntStateOf(0) }
     var commentTargetAuthorName by rememberSaveable(threadId) { mutableStateOf("") }
     var commentTargetIsOriginalPost by rememberSaveable(threadId) { mutableStateOf(false) }
-    val commentDrafts = rememberSaveable(threadId, saver = PostCommentDrafts.Saver) {
-        PostCommentDrafts()
-    }
-    var commentSubmitting by remember(threadId) { mutableStateOf(false) }
+    val commentSubmitting = remember(threadId) { mutableStateOf(false) }
     var originalPosterOnly by rememberSaveable(threadId) { mutableStateOf(false) }
     var trackReadingProgress by rememberSaveable(threadId) { mutableStateOf(true) }
     var lastVisibleFloor by rememberSaveable(threadId) {
@@ -343,15 +358,15 @@ internal fun ThreadScreen(
         resolveResumePromptFloor(
             initialFloor = initialFloor,
             initialPostId = initialPostId,
-            lastReadFloor = readingHistory[threadId]?.lastReadFloor,
+            lastReadFloor = historyDatabase.entries.value[threadId]?.lastReadFloor,
         ) ?: 0
     }
     var resumePromptDismissed by rememberSaveable(threadId, initialFloor, initialPostId) {
         mutableStateOf(false)
     }
     val resumePromptActive = resumeCandidateFloor >= RESUME_PROMPT_MIN_FLOOR && !resumePromptDismissed
-    var engagementState by remember(threadId) {
-        mutableStateOf(ReadingEngagementState(trackingEnabled = trackReadingProgress))
+    val engagement = remember(threadId) {
+        MutableStateFlow(ReadingEngagementState(trackingEnabled = trackReadingProgress))
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsState()
@@ -361,25 +376,21 @@ internal fun ThreadScreen(
         with(density) { THREAD_READ_ENGAGEMENT_SCROLL_DP.dp.roundToPx() }
     }
     fun markReadEngaged() {
-        engagementState = engagementState.onExplicitInteraction()
+        engagement.value = engagement.value.onExplicitInteraction()
     }
     var jumpDialogVisible by rememberSaveable(threadId) { mutableStateOf(false) }
     var highlightedPostId by remember { mutableIntStateOf(0) }
     var highlightNextJump by rememberSaveable(threadId, initialFloor, initialPostId) {
         mutableStateOf(initialFloor > 1 || initialPostId > 0)
     }
-    val replyFabScrollState = rememberReplyFabScrollState(listState)
-    val fabExpanded = replyFabScrollState.expanded
-    val showThreadTitle by remember(listState) {
-        derivedStateOf(structuralEqualityPolicy()) {
-            shouldShowThreadTitle(listState.firstVisibleItemIndex)
-        }
-    }
+    val replyFabController = rememberReplyFabScrollController(listState)
     val coroutineScope = rememberCoroutineScope()
+    val downloadingUrls = remember(threadId) { mutableStateMapOf<Int, String>() }
+    val downloadAttachment = rememberAttachmentDownload(threadId, coroutineScope, downloadingUrls)
     LaunchedEffect(authActionsEnabled) {
         if (!authActionsEnabled) {
             replyEditorVisible = false
-            if (!commentSubmitting) {
+            if (!commentSubmitting.value) {
                 commentTargetPostId = 0
                 commentTargetPostNumber = 0
                 commentTargetAuthorName = ""
@@ -493,25 +504,11 @@ internal fun ThreadScreen(
     val loadedContent = (state as? LoadState.Ready)?.value
     val loadedThread = loadedContent?.page?.thread
     val maxFloor = remember(loadedContent) { loadedContent?.let(::maxFloorOf) ?: 1 }
-    val isRead = threadId in readingHistory
     val currentDisplayPage by remember(loadedContent, listState) {
         derivedStateOf(structuralEqualityPolicy()) {
-            val content = loadedContent ?: return@derivedStateOf 1
-            val pageSize = content.page.pagination.pageSize.coerceAtLeast(1)
-            val totalPages = content.page.pagination.totalPages.coerceAtLeast(1)
-            val visiblePostIds = visibleThreadPostIds(listState)
-            val firstVisiblePost = if (visiblePostIds.isEmpty()) null else {
-                content.posts.firstOrNull { it.id in visiblePostIds }
-            }
-            if (firstVisiblePost != null) {
-                (((firstVisiblePost.position - 1).coerceAtLeast(0) / pageSize) + 1).coerceIn(1, totalPages)
-            } else {
-                content.page.pagination.page.coerceIn(1, totalPages)
-            }
+            loadedContent?.displayPageAt(listState.firstVisibleItemIndex) ?: 1
         }
     }
-    val markedReadMessage = stringResource(R.string.thread_marked_read)
-    val markedUnreadMessage = stringResource(R.string.thread_marked_unread)
     val favoritedMessage = stringResource(R.string.thread_favorited_toast)
     val unfavoritedMessage = stringResource(R.string.thread_unfavorited_toast)
     val favoriteMissingErrorMessage = stringResource(R.string.thread_favorite_missing_error)
@@ -519,14 +516,9 @@ internal fun ThreadScreen(
     val replySubmittedMessage = stringResource(R.string.thread_reply_submitted)
     val replyPendingModerationMessage =
         stringResource(R.string.thread_reply_pending_moderation)
-    val commentSubmittedMessage = stringResource(R.string.thread_comment_submitted)
-    val commentSubmittedRefreshFailedMessage =
-        stringResource(R.string.thread_comment_submitted_refresh_failed)
     val ratingSubmittedMessage = stringResource(R.string.thread_rating_submitted)
     val ratingSubmittedRefreshFailedMessage =
         stringResource(R.string.thread_rating_submitted_refresh_failed)
-    val downloadStartedMessage = stringResource(R.string.reader_download_started)
-    val downloadFailedMessage = stringResource(R.string.reader_download_failed)
     val postRatingResult = viewModel.postRatingResult
     LaunchedEffect(postRatingResult) {
         when (val result = postRatingResult ?: return@LaunchedEffect) {
@@ -549,7 +541,7 @@ internal fun ThreadScreen(
     LaunchedEffect(loadedContent, targetFloor, targetPostId, restoredFloor) {
         val content = loadedContent ?: return@LaunchedEffect
         if (restoredFloor) return@LaunchedEffect
-        val headerCount = 1 + if (content.page.poll == null) 0 else 1
+        val headerCount = content.headerCount
         fun markLandedPost(postIndex: Int) {
             if (highlightNextJump) {
                 highlightedPostId = content.posts[postIndex].id
@@ -631,135 +623,90 @@ internal fun ThreadScreen(
     LaunchedEffect(jumpDialogVisible) {
         if (jumpDialogVisible) resumePromptDismissed = true
     }
-    LaunchedEffect(
-        lifecycleOwner,
-        loadedThread?.id,
-        engagementState.trackingEnabled,
-        engagementState.engaged,
-        restoredFloor,
-        resumePromptActive,
-    ) {
-        if (
-            loadedThread == null ||
-            !engagementState.trackingEnabled ||
-            engagementState.engaged ||
-            !restoredFloor ||
-            resumePromptActive
-        ) {
-            return@LaunchedEffect
-        }
-        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            delay(THREAD_READ_ENGAGEMENT_DWELL_MS)
-            engagementState = engagementState.onDwellElapsed()
-        }
-    }
-    LaunchedEffect(
-        listState,
-        loadedContent != null,
-        engagementState.trackingEnabled,
-        engagementState.engaged,
-        restoredFloor,
-        readScrollThresholdPx,
-    ) {
-        if (
-            loadedContent == null ||
-            !engagementState.trackingEnabled ||
-            engagementState.engaged ||
-            !restoredFloor
-        ) {
-            return@LaunchedEffect
-        }
-        var scrollBaseline: ListScrollPosition? = null
-        snapshotFlow {
-            Triple(
-                listState.isScrollInProgress,
-                listState.firstVisibleItemIndex,
-                listState.firstVisibleItemScrollOffset,
-            )
-        }.collect { (scrolling, index, offset) ->
-            if (!scrolling) return@collect
-            val current = ListScrollPosition(index, offset)
-            val baseline = scrollBaseline ?: current.also { scrollBaseline = it }
-            if (hasThreadScrollEngagement(baseline, current, readScrollThresholdPx)) {
-                resumePromptDismissed = true
-                engagementState = engagementState.onUserScrollEngaged()
+    LaunchedEffect(lifecycleOwner, loadedThread?.id, restoredFloor, resumePromptActive) {
+        if (loadedThread == null || !restoredFloor || resumePromptActive) return@LaunchedEffect
+        engagement.collectLatest { state ->
+            if (!state.trackingEnabled || state.engaged) return@collectLatest
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                delay(THREAD_READ_ENGAGEMENT_DWELL_MS)
+                engagement.value = engagement.value.onDwellElapsed()
             }
         }
     }
-    LaunchedEffect(
-        listState,
-        loadedContent,
-        restoredFloor,
-        resumePromptActive,
-        isForeground,
-        engagementState.trackingEnabled,
-        engagementState.engaged,
-        engagementState.allowProgressDowngrade,
-        engagementState.writeEpoch,
-    ) {
+    LaunchedEffect(listState, engagement, loadedContent != null, restoredFloor, readScrollThresholdPx) {
+        if (loadedContent == null || !restoredFloor) return@LaunchedEffect
+        engagement.collectLatest { state ->
+            if (!state.trackingEnabled || state.engaged) return@collectLatest
+            snapshotFlow { listState.isScrollInProgress }.first { it }
+            val baseline = ListScrollPosition(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+            snapshotFlow {
+                listState.isScrollInProgress && hasThreadScrollEngagement(
+                    baseline, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset,
+                    readScrollThresholdPx,
+                )
+            }.first { it }
+            resumePromptDismissed = true
+            engagement.value = engagement.value.onUserScrollEngaged()
+        }
+    }
+    LaunchedEffect(listState, loadedContent, restoredFloor, resumePromptActive, isForeground) {
         val content = loadedContent ?: return@LaunchedEffect
         if (!restoredFloor) return@LaunchedEffect
-        val expectedEpoch = engagementState.writeEpoch
+        val headerCount = content.headerCount
         snapshotFlow {
-            val visiblePostIds = visibleThreadPostIds(listState)
-            if (visiblePostIds.isEmpty()) return@snapshotFlow null
-            var found = false
-            var highestFloor = Int.MIN_VALUE
-            for (post in content.posts) {
-                if (post.id in visiblePostIds) {
-                    highestFloor = maxOf(highestFloor, post.number)
-                    found = true
+            val visibleItems = listState.layoutInfo.visibleItemsInfo
+            var highest: YamiboPost? = null
+            for (i in visibleItems.indices) {
+                val item = visibleItems[i]
+                val post = content.posts.getOrNull(item.index - headerCount) ?: continue
+                if (post.id == (item.key as? Int) && (highest == null || post.number > highest.number)) {
+                    highest = post
                 }
             }
-            if (found) highestFloor else null
+            highest
         }
+            .map { it?.number }
             .distinctUntilChanged()
+            .combine(engagement) { floor, _ -> floor }
             .collectLatest { floor ->
-                val thread = loadedThread ?: return@collectLatest
                 floor ?: return@collectLatest
                 lastVisibleFloor = floor
-                val existingFloor = historyDatabase.entries.value[threadId]?.lastReadFloor
-                if (
-                    !engagementState.canCommitFloor(
-                        floor = floor,
-                        expectedEpoch = expectedEpoch,
-                        isForeground = isForeground,
-                        existingLastReadFloor = existingFloor,
-                        restoredFloor = restoredFloor,
-                        resumePromptActive = resumePromptActive,
-                    )
-                ) {
-                    return@collectLatest
-                }
-                if (engagementState.lastCommittedFloor != null) {
+                val expectedEpoch = engagement.value.writeEpoch
+                fun canRecord() = engagement.value.canCommitFloor(
+                    floor = floor,
+                    expectedEpoch = expectedEpoch,
+                    isForeground = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+                    existingLastReadFloor = historyDatabase.entries.value[threadId]?.lastReadFloor,
+                    restoredFloor = restoredFloor,
+                    resumePromptActive = resumePromptActive,
+                )
+                if (!canRecord()) return@collectLatest
+                if (engagement.value.lastCommittedFloor != null) {
                     delay(READING_HISTORY_RECORD_DEBOUNCE_MS)
+                    if (!canRecord()) return@collectLatest
                 }
-                val stillForeground = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-                val latestExistingFloor = historyDatabase.entries.value[threadId]?.lastReadFloor
-                if (
-                    engagementState.canCommitFloor(
-                        floor = floor,
-                        expectedEpoch = expectedEpoch,
-                        isForeground = stillForeground,
-                        existingLastReadFloor = latestExistingFloor,
-                        restoredFloor = restoredFloor,
-                        resumePromptActive = resumePromptActive,
-                    )
-                ) {
-                    historyDatabase.record(thread, floor)
-                    engagementState = engagementState.markCommitted(floor)
+                withContext(NonCancellable) {
+                    withContext(ThreadPersistenceIo) { historyDatabase.record(content.page.thread, floor) }
+                    if (expectedEpoch == engagement.value.writeEpoch) {
+                        engagement.value = engagement.value.markCommitted(floor)
+                    }
                 }
             }
     }
     val showVisualReplyEditor = authActionsEnabled && replyEditorVisible
-    if (!showVisualReplyEditor) ScreenScaffold(
+    val editorOverlayVisible = showVisualReplyEditor || (authActionsEnabled && editPostForm != null)
+    ScreenScaffold(
         modifier = with(sharedTransitionScope) {
             Modifier.sharedBounds(
                 rememberSharedContentState(threadSharedContentKey(threadId)),
                 animatedVisibilityScope
             )
-        },
-        title = loadedThread?.subject.takeIf { showThreadTitle }.orEmpty(),
+        }.then(
+            if (editorOverlayVisible) Modifier.clearAndSetSemantics {}.focusProperties { canFocus = false }
+            else Modifier,
+        ),
+        title = loadedThread?.subject.orEmpty(),
+        titleProvider = { ThreadTopBarTitle(listState, loadedThread?.subject.orEmpty()) },
         onBack = onBack,
         onRefresh = if (offlineOnly) {
             null
@@ -770,41 +717,13 @@ internal fun ThreadScreen(
         onTopBarDoubleClick = { coroutineScope.launch { listState.animateScrollToItem(0) } },
         actions = {
             loadedContent?.let { content ->
-                val progress = resolveThreadProgressDisplay(
-                    currentDisplayPage = currentDisplayPage,
-                    totalPages = content.page.pagination.totalPages.coerceAtLeast(1),
-                    currentFloor = lastVisibleFloor,
+                ThreadFloorProgressChip(
+                    currentPage = { currentDisplayPage },
+                    totalPages = content.page.pagination.totalPages,
+                    currentFloor = { lastVisibleFloor },
                     maxFloor = maxFloor,
+                    onClick = { jumpDialogVisible = true },
                 )
-                if (progress != null) {
-                    Surface(
-                        onClick = { jumpDialogVisible = true },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    if (progress.isPageMode) R.string.thread_page_indicator
-                                    else R.string.thread_floor_indicator,
-                                    progress.current,
-                                    progress.total,
-                                ),
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                            Icon(
-                                Icons.Rounded.UnfoldMore,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                    }
-                }
             }
             loadedThread?.let { thread ->
                 if (offlineOnly) {
@@ -814,135 +733,36 @@ internal fun ThreadScreen(
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
                 } else {
-                    when (downloadStatus?.phase) {
-                        null,
-                        ThreadDownloadPhase.FAILED,
-                        -> IconButton(
-                            onClick = {
-                                coroutineScope.launch {
-                                    try {
-                                        val queued = if (
-                                            downloadStatus?.phase == ThreadDownloadPhase.FAILED
-                                        ) {
-                                            downloadRepository.retry(downloadKey)
-                                        } else {
-                                            false
-                                        }
-                                        if (!queued) {
-                                            downloadRepository.enqueue(
-                                                ThreadDownloadRequest.create(thread),
-                                            )
-                                        }
-                                        Toast.makeText(
-                                            context,
-                                            downloadStartedMessage,
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    } catch (error: CancellationException) {
-                                        throw error
-                                    } catch (_: Exception) {
-                                        Toast.makeText(
-                                            context,
-                                            downloadFailedMessage,
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    }
-                                }
-                            },
-                        ) {
-                            Icon(
-                                Icons.Rounded.Download,
-                                contentDescription = stringResource(
-                                    if (downloadStatus?.phase == ThreadDownloadPhase.FAILED) {
-                                        R.string.thread_download_retry
-                                    } else {
-                                        R.string.thread_download_thread
-                                    },
-                                ),
-                            )
-                        }
-
-                        ThreadDownloadPhase.QUEUED,
-                        ThreadDownloadPhase.FETCHING_PAGES,
-                        ThreadDownloadPhase.DOWNLOADING_IMAGES,
-                        -> {
-                            val progress = downloadStatus.progress
-                            val description = if (
-                                downloadStatus.phase == ThreadDownloadPhase.FETCHING_PAGES
-                            ) {
-                                stringResource(
-                                    R.string.thread_download_pages_progress,
-                                    progress.completedPages,
-                                    progress.totalPages,
-                                )
-                            } else {
-                                stringResource(
-                                    R.string.thread_download_images_progress,
-                                    progress.completedImages,
-                                    progress.totalImages,
-                                )
-                            }
-                            IconButton(
-                                onClick = {},
-                                enabled = false,
-                                modifier = Modifier.semantics {
-                                    contentDescription = description
-                                },
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                            }
-                        }
-
-                        ThreadDownloadPhase.COMPLETED -> IconButton(
-                            onClick = {},
-                            enabled = false,
-                        ) {
-                            Icon(
-                                Icons.Rounded.DownloadDone,
-                                contentDescription = stringResource(R.string.thread_downloaded),
-                            )
-                        }
-                    }
+                    ThreadDownloadActionButton(downloadRepository, downloadKey, thread)
                 }
-                IconButton(
-                    onClick = {
-                        if (isRead) {
-                            trackReadingProgress = false
-                            engagementState = engagementState.onManualMarkUnread()
-                            historyDatabase.remove(threadId)
-                            Toast.makeText(context, markedUnreadMessage, Toast.LENGTH_SHORT).show()
-                        } else {
-                            trackReadingProgress = true
-                            engagementState = engagementState.onManualMarkRead(lastVisibleFloor)
-                            historyDatabase.record(thread, lastVisibleFloor)
-                            Toast.makeText(context, markedReadMessage, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                ) {
-                    Icon(
-                        imageVector = if (isRead) Icons.Rounded.RemoveDone else Icons.Rounded.DoneAll,
-                        contentDescription = stringResource(
-                            if (isRead) R.string.thread_mark_unread else R.string.thread_mark_read,
-                        ),
-                    )
+                ThreadReadToggleActionButton(threadId) { isRead ->
+                    val floor = lastVisibleFloor
+                    trackReadingProgress = !isRead
+                    engagement.value = if (isRead) {
+                        engagement.value.onManualMarkUnread()
+                    } else {
+                        engagement.value.onManualMarkRead(floor)
+                    }
+                    coroutineScope.persistThreadChange {
+                        if (isRead) historyDatabase.remove(threadId) else historyDatabase.record(thread, floor)
+                    }
                 }
             }
             ThreadExternalLinkMenuButton(
-                url = threadWebUrl(
-                    threadId = threadId,
-                    page = currentDisplayPage,
-                    webUrl = loadedThread?.webUrl,
-                ),
+                urlProvider = {
+                    threadWebUrl(
+                        threadId = threadId,
+                        page = currentDisplayPage,
+                        webUrl = loadedThread?.webUrl,
+                    )
+                },
                 shareTitle = loadedThread?.subject,
             )
         },
         floatingActionButton = {
             loadedContent?.takeIf { authActionsEnabled }?.let {
                 ThreadReplyButton(
-                    expanded = fabExpanded,
+                    expanded = replyFabController.expanded,
                     onClick = {
                         markReadEngaged()
                         if (replyDraft.text.isBlank() && replyDraft.previews.isEmpty()) {
@@ -976,14 +796,14 @@ internal fun ThreadScreen(
                 }
                 LazyColumn(
                 state = listState,
-                modifier = Modifier.nestedScroll(replyFabScrollState.nestedScrollConnection),
+                modifier = Modifier.nestedScroll(replyFabController),
                 contentPadding = PaddingValues(
                     top = 4.dp,
                     bottom = navBarBottom + if (authActionsEnabled) 88.dp else 24.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
-                item {
+                item(key = "thread-hero", contentType = "thread-hero") {
                     ThreadHero(
                         page = page,
                         canJump = page.pagination.totalPages > 1 || content.posts.size > 5,
@@ -1130,6 +950,8 @@ internal fun ThreadScreen(
                         threadAuthorId = page.thread.author.id,
                         typography = threadTypography,
                         highlighted = post.id == highlightedPostId,
+                        downloadingUrl = if (post.attachments.isEmpty()) null else downloadingUrls[post.id],
+                        onDownloadAttachment = { attachment -> downloadAttachment(post.id, attachment) },
                         onForum = onForum,
                         onAuthorClick = { author -> if ((author.id ?: 0) > 0) inspectedAuthor = author },
                         onRatings = { onRatings(post.threadId, post.id) },
@@ -1157,8 +979,6 @@ internal fun ThreadScreen(
                                         if (authActionsEnabled) {
                                             replyEditorVisible = false
                                             editPostForm = loadedForm.value
-                                            editPostSubject = loadedForm.value.subject
-                                            editPostDraft = VisualReplyDraft(initialText = loadedForm.value.message)
                                         }
                                     }
                                     is LoadState.Failed -> {
@@ -1182,7 +1002,7 @@ internal fun ThreadScreen(
                         commentEnabled = authActionsEnabled &&
                             page.canComment &&
                             !page.thread.isClosed &&
-                            !commentSubmitting,
+                            !commentSubmitting.value,
                         onComment = {
                             markReadEngaged()
                             commentTargetPostId = post.id
@@ -1226,7 +1046,7 @@ internal fun ThreadScreen(
                         allowRemoteImages = !offlineOnly,
                     )
                 }
-                item {
+                item(key = "thread-footer", contentType = "thread-footer") {
                     ListFooter(
                         hasNextPage = !offlineOnly && page.pagination.hasNextPage,
                         isLoadingMore = content.isLoadingMore,
@@ -1311,16 +1131,16 @@ internal fun ThreadScreen(
         val pagination = loadedContent.page.pagination
         val totalPages = pagination.totalPages.coerceAtLeast(1)
         ThreadJumpDialog(
-            currentPage = currentDisplayPage,
+            pageProvider = { currentDisplayPage },
             totalPages = totalPages,
-            currentFloor = lastVisibleFloor.coerceIn(1, maxFloor),
+            floorProvider = { lastVisibleFloor.coerceIn(1, maxFloor) },
             maxFloor = maxFloor,
             allowPageJump = !offlineOnly && totalPages > 1,
             onDismiss = { jumpDialogVisible = false },
             onJumpToPage = { targetPage ->
                 jumpDialogVisible = false
                 markReadEngaged()
-                val headerCount = 1 + if (loadedContent.page.poll == null) 0 else 1
+                val headerCount = loadedContent.headerCount
                 val pageSize = pagination.pageSize.coerceAtLeast(1)
                 val loadedPostIndex = loadedContent.posts.indexOfFirst {
                     (((it.position - 1).coerceAtLeast(0) / pageSize) + 1) == targetPage
@@ -1396,18 +1216,15 @@ internal fun ThreadScreen(
             },
             onDismiss = {
                 currentSessionUid?.let { uid ->
-                    draftStore.saveReplyDraft(
-                        uid = uid,
-                        threadId = threadId,
-                        draft = PersistedReplyDraft(
-                            text = replyDraft.text,
-                            previews = replyDraft.previews,
-                            quotePostId = replyQuotePostId,
-                            quotePostNumber = replyQuotePostNumber,
-                            quoteAuthorName = replyQuoteAuthorName,
-                            quoteIsOriginalPost = replyQuoteIsOriginalPost,
-                        ),
+                    val draft = PersistedReplyDraft(
+                        text = replyDraft.text,
+                        previews = replyDraft.previews,
+                        quotePostId = replyQuotePostId,
+                        quotePostNumber = replyQuotePostNumber,
+                        quoteAuthorName = replyQuoteAuthorName,
+                        quoteIsOriginalPost = replyQuoteIsOriginalPost,
                     )
+                    coroutineScope.persistThreadChange { draftStore.saveReplyDraft(uid, threadId, draft) }
                 }
                 replyEditorVisible = false
             },
@@ -1438,7 +1255,9 @@ internal fun ThreadScreen(
                         when (result) {
                             is LoadState.Ready -> {
                                 replyDraft.clear()
-                                currentSessionUid?.let { uid -> draftStore.clearReplyDraft(uid, threadId) }
+                                currentSessionUid?.let { uid ->
+                                    coroutineScope.persistThreadChange { draftStore.clearReplyDraft(uid, threadId) }
+                                }
                                 replyQuotePostId = 0
                                 replyQuotePostNumber = 0
                                 replyQuoteAuthorName = ""
@@ -1484,170 +1303,220 @@ internal fun ThreadScreen(
             },
         )
     }
-    val editingForm = editPostForm
-    if (authActionsEnabled && editingForm != null) {
-        val editSubjectValid = !editingForm.isOriginalPost || editPostSubject.trim().isNotEmpty()
-        VisualReplyEditor(
-            posts = api.posts,
-            threadId = threadId,
-            forumId = editingForm.forumId,
-            subject = stringResource(R.string.thread_edit_title),
-            draft = editPostDraft,
-            submitting = editPostSubmitting,
-            threadClosed = false,
-            submitEnabledExtra = editSubjectValid,
-            headerContent = if (editingForm.isOriginalPost) {
-                {
-                    OutlinedTextField(
-                        value = editPostSubject,
-                        onValueChange = { if (it.length <= 80) editPostSubject = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        label = { Text(stringResource(R.string.forum_new_thread_subject_label)) },
-                        singleLine = true,
-                        enabled = !editPostSubmitting,
-                    )
-                }
-            } else {
-                null
-            },
-            onDismiss = { if (!editPostSubmitting) editPostForm = null },
-            onSubmit = { text, attachmentIds ->
-                val message = text.trim()
-                val subject = editPostSubject.trim()
-                if (!editPostSubmitting && editSubjectValid && message.isNotEmpty()) {
-                    editPostSubmitting = true
-                    coroutineScope.launch {
-                        val result = load {
-                            api.posts.editPost(
-                                EditPostInput(
-                                    forumId = editingForm.forumId,
-                                    threadId = threadId,
-                                    postId = editingForm.postId,
-                                    formHash = editingForm.formHash,
-                                    postTime = editingForm.postTime,
-                                    isOriginalPost = editingForm.isOriginalPost,
-                                    subject = subject,
-                                    message = message,
-                                    typeId = editingForm.typeId,
-                                    attachmentIds = attachmentIds,
-                                ),
-                            )
-                        }
-                        when (result) {
-                            is LoadState.Ready -> {
-                                editPostForm = null
-                                viewModel.invalidate()
-                                reload++
-                                Toast.makeText(
-                                    context,
-                                    editSubmittedMessage,
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                            is LoadState.Failed -> {
-                                Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
-                            }
-                            LoadState.Loading -> Unit
-                        }
-                        editPostSubmitting = false
-                    }
-                }
-            },
-        )
-    }
-    if (authActionsEnabled && commentTargetPostId > 0) {
-        ReplyComposerSheet(
-            title = stringResource(R.string.thread_comment_title),
-            target = if (commentTargetIsOriginalPost) {
-                stringResource(R.string.thread_comment_target_original, commentTargetAuthorName)
-            } else {
-                stringResource(
-                    R.string.thread_comment_target_floor,
-                    commentTargetAuthorName,
-                    commentTargetPostNumber,
-                )
-            },
-            hint = stringResource(R.string.thread_comment_hint),
-            submitLabel = stringResource(R.string.thread_comment_submit),
-            submittingLabel = stringResource(R.string.thread_comment_submitting),
-            draft = commentDrafts[commentTargetPostId],
-            submitting = commentSubmitting,
-            threadClosed = loadedThread?.isClosed == true,
-            maxLength = POST_COMMENT_MAX_LENGTH,
-            onDraftChange = { proposed -> commentDrafts.update(commentTargetPostId, proposed) },
-            onDismiss = {
-                if (!commentSubmitting) {
-                    commentTargetPostId = 0
-                    commentTargetPostNumber = 0
-                    commentTargetAuthorName = ""
-                    commentTargetIsOriginalPost = false
-                }
-            },
-            onSubmit = {
-                val draft = commentDrafts[commentTargetPostId]
-                if (canSubmitThreadReply(draft, commentSubmitting, loadedThread?.isClosed == true)) {
-                    val message = draft.trim()
-                    val forumId = loadedThread?.forumId
-                    if (forumId != null) {
-                        val postId = commentTargetPostId
-                        commentSubmitting = true
+    if (authActionsEnabled) {
+        editPostForm?.let { form ->
+            ThreadEditPostHost(
+                threadId = threadId,
+                editingForm = form,
+                editPostSubmitting = editPostSubmitting,
+                onDismiss = { editPostForm = null },
+                onSubmit = { input ->
+                    if (!editPostSubmitting) {
+                        editPostSubmitting = true
                         coroutineScope.launch {
-                            val result = load {
-                                api.posts.commentOnPost(
-                                    CommentOnPostInput(
-                                        forumId = forumId,
-                                        threadId = threadId,
-                                        postId = postId,
-                                        message = message,
-                                    ),
-                                )
-                            }
-                            when (result) {
+                            when (val result = load { api.posts.editPost(input) }) {
                                 is LoadState.Ready -> {
-                                    commentTargetPostId = 0
-                                    commentTargetPostNumber = 0
-                                    commentTargetAuthorName = ""
-                                    commentTargetIsOriginalPost = false
-                                    commentDrafts.clear(postId)
-                                    val refreshed = load {
-                                        api.posts.getPostComments(threadId, postId)
-                                    }
-                                    val refreshSucceeded =
-                                        refreshed is LoadState.Ready &&
-                                            viewModel.updatePostComments(
-                                                postId,
-                                                refreshed.value,
-                                            )
-                                    Toast.makeText(
-                                        context,
-                                        if (refreshSucceeded) {
-                                            commentSubmittedMessage
-                                        } else {
-                                            commentSubmittedRefreshFailedMessage
-                                        },
-                                        if (refreshSucceeded) Toast.LENGTH_SHORT
-                                        else Toast.LENGTH_LONG,
-                                    ).show()
+                                    editPostForm = null
+                                    viewModel.invalidate()
+                                    reload++
+                                    Toast.makeText(context, R.string.thread_edit_submitted, Toast.LENGTH_SHORT).show()
                                 }
-
-                                is LoadState.Failed -> Toast.makeText(
-                                    context,
-                                    result.message,
-                                    Toast.LENGTH_LONG,
-                                ).show()
-
+                                is LoadState.Failed -> {
+                                    Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                                }
                                 LoadState.Loading -> Unit
                             }
-                            commentSubmitting = false
+                            editPostSubmitting = false
                         }
                     }
-                }
-            },
-        )
+                },
+            )
+        }
+        ThreadPostRatingDialogHost(viewModel)
     }
-    viewModel.postRatingDialogState?.takeIf { authActionsEnabled }?.let { ratingState ->
+    ThreadCommentComposerHost(
+        threadId = threadId,
+        loadedThread = loadedThread,
+        viewModel = viewModel,
+        commentTargetPostId = if (authActionsEnabled) commentTargetPostId else 0,
+        commentTargetPostNumber = commentTargetPostNumber,
+        commentTargetAuthorName = commentTargetAuthorName,
+        commentTargetIsOriginalPost = commentTargetIsOriginalPost,
+        submitting = commentSubmitting,
+        onDismiss = {
+            commentTargetPostId = 0
+            commentTargetPostNumber = 0
+            commentTargetAuthorName = ""
+            commentTargetIsOriginalPost = false
+        },
+    )
+}
+
+@Composable
+private fun ThreadEditPostHost(
+    threadId: Int,
+    editingForm: EditablePostForm,
+    editPostSubmitting: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (EditPostInput) -> Unit,
+) {
+    var editPostSubject by remember(editingForm) { mutableStateOf(editingForm.subject) }
+    val editPostDraft = remember(editingForm) { VisualReplyDraft(initialText = editingForm.message) }
+    val editSubjectValid by remember(editingForm) {
+        derivedStateOf { !editingForm.isOriginalPost || editPostSubject.isNotBlank() }
+    }
+    VisualReplyEditor(
+        posts = api.posts,
+        threadId = threadId,
+        forumId = editingForm.forumId,
+        subject = stringResource(R.string.thread_edit_title),
+        draft = editPostDraft,
+        submitting = editPostSubmitting,
+        threadClosed = false,
+        submitEnabledExtra = editSubjectValid,
+        headerContent = if (editingForm.isOriginalPost) {
+            {
+                OutlinedTextField(
+                    value = editPostSubject,
+                    onValueChange = { if (it.length <= 80) editPostSubject = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    label = { Text(stringResource(R.string.forum_new_thread_subject_label)) },
+                    singleLine = true,
+                    enabled = !editPostSubmitting,
+                )
+            }
+        } else {
+            null
+        },
+        onDismiss = { if (!editPostSubmitting) onDismiss() },
+        onSubmit = { text, attachmentIds ->
+            val message = text.trim()
+            val subject = editPostSubject.trim()
+            if (!editPostSubmitting && editSubjectValid && message.isNotEmpty()) {
+                onSubmit(
+                    EditPostInput(
+                        forumId = editingForm.forumId,
+                        threadId = threadId,
+                        postId = editingForm.postId,
+                        formHash = editingForm.formHash,
+                        postTime = editingForm.postTime,
+                        isOriginalPost = editingForm.isOriginalPost,
+                        subject = subject,
+                        message = message,
+                        typeId = editingForm.typeId,
+                        attachmentIds = attachmentIds,
+                    ),
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun ThreadCommentComposerHost(
+    threadId: Int,
+    loadedThread: YamiboThreadDetails?,
+    viewModel: ThreadViewModel,
+    commentTargetPostId: Int,
+    commentTargetPostNumber: Int,
+    commentTargetAuthorName: String,
+    commentTargetIsOriginalPost: Boolean,
+    submitting: MutableState<Boolean>,
+    onDismiss: () -> Unit,
+) {
+    val commentDrafts = rememberSaveable(threadId, saver = PostCommentDrafts.Saver) {
+        PostCommentDrafts()
+    }
+    val coroutineScope = rememberCoroutineScope()
+    if (commentTargetPostId <= 0) return
+    val context = LocalContext.current
+    var commentSubmitting by submitting
+    val commentSubmittedMessage = stringResource(R.string.thread_comment_submitted)
+    val commentSubmittedRefreshFailedMessage =
+        stringResource(R.string.thread_comment_submitted_refresh_failed)
+    ReplyComposerSheet(
+        title = stringResource(R.string.thread_comment_title),
+        target = if (commentTargetIsOriginalPost) {
+            stringResource(R.string.thread_comment_target_original, commentTargetAuthorName)
+        } else {
+            stringResource(
+                R.string.thread_comment_target_floor,
+                commentTargetAuthorName,
+                commentTargetPostNumber,
+            )
+        },
+        hint = stringResource(R.string.thread_comment_hint),
+        submitLabel = stringResource(R.string.thread_comment_submit),
+        submittingLabel = stringResource(R.string.thread_comment_submitting),
+        draft = { commentDrafts[commentTargetPostId] },
+        submitting = commentSubmitting,
+        threadClosed = loadedThread?.isClosed == true,
+        maxLength = POST_COMMENT_MAX_LENGTH,
+        onDraftChange = { proposed -> commentDrafts.update(commentTargetPostId, proposed) },
+        onDismiss = { if (!commentSubmitting) onDismiss() },
+        onSubmit = {
+            val draft = commentDrafts[commentTargetPostId]
+            if (loadedThread != null && canSubmitThreadReply(draft, commentSubmitting, loadedThread.isClosed)) {
+                val message = draft.trim()
+                val forumId = loadedThread.forumId
+                val postId = commentTargetPostId
+                commentSubmitting = true
+                coroutineScope.launch {
+                    val result = load {
+                        api.posts.commentOnPost(
+                            CommentOnPostInput(
+                                forumId = forumId,
+                                threadId = threadId,
+                                postId = postId,
+                                message = message,
+                            ),
+                        )
+                    }
+                    when (result) {
+                        is LoadState.Ready -> {
+                            onDismiss()
+                            commentDrafts.clear(postId)
+                            val refreshed = load {
+                                api.posts.getPostComments(threadId, postId)
+                            }
+                            val refreshSucceeded =
+                                refreshed is LoadState.Ready &&
+                                    viewModel.updatePostComments(
+                                        postId,
+                                        refreshed.value,
+                                    )
+                            Toast.makeText(
+                                context,
+                                if (refreshSucceeded) {
+                                    commentSubmittedMessage
+                                } else {
+                                    commentSubmittedRefreshFailedMessage
+                                },
+                                if (refreshSucceeded) Toast.LENGTH_SHORT
+                                else Toast.LENGTH_LONG,
+                            ).show()
+                        }
+
+                        is LoadState.Failed -> Toast.makeText(
+                            context,
+                            result.message,
+                            Toast.LENGTH_LONG,
+                        ).show()
+
+                        LoadState.Loading -> Unit
+                    }
+                    commentSubmitting = false
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun ThreadPostRatingDialogHost(viewModel: ThreadViewModel) {
+    viewModel.postRatingDialogState?.let { ratingState ->
         PostRatingDialog(
             authorName = ratingState.target.authorName,
             formState = ratingState.formState,
@@ -1664,6 +1533,186 @@ internal fun ThreadScreen(
             onDismiss = viewModel::dismissPostRating,
             onSubmit = viewModel::submitPostRating,
         )
+    }
+}
+
+@Composable
+private fun ThreadTopBarTitle(listState: LazyListState, subject: String): String {
+    val showThreadTitle by remember(listState) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            shouldShowThreadTitle(listState.firstVisibleItemIndex)
+        }
+    }
+    return if (showThreadTitle) subject else ""
+}
+
+@Composable
+private fun ThreadFloorProgressChip(
+    currentPage: () -> Int,
+    totalPages: Int,
+    currentFloor: () -> Int,
+    maxFloor: Int,
+    onClick: () -> Unit,
+) {
+    val progress = resolveThreadProgressDisplay(
+        currentDisplayPage = if (totalPages > 1) currentPage() else 1,
+        totalPages = totalPages,
+        currentFloor = if (totalPages > 1) 1 else currentFloor(),
+        maxFloor = maxFloor,
+    ) ?: return
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = stringResource(
+                    if (progress.isPageMode) R.string.thread_page_indicator
+                    else R.string.thread_floor_indicator,
+                    progress.current,
+                    progress.total,
+                ),
+                style = MaterialTheme.typography.labelMedium,
+            )
+            Icon(
+                Icons.Rounded.UnfoldMore,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThreadReadToggleActionButton(threadId: Int, onToggle: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val isRead = rememberIsThreadRead(threadId)
+    IconButton(
+        onClick = {
+            onToggle(isRead)
+            val message = if (isRead) R.string.thread_marked_unread else R.string.thread_marked_read
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        },
+    ) {
+        Icon(
+            imageVector = if (isRead) Icons.Rounded.RemoveDone else Icons.Rounded.DoneAll,
+            contentDescription = stringResource(
+                if (isRead) R.string.thread_mark_unread else R.string.thread_mark_read,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun ThreadDownloadActionButton(
+    downloadRepository: ThreadDownloadManager,
+    downloadKey: ThreadDownloadKey,
+    thread: YamiboThreadDetails,
+) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val downloadStartedMessage = stringResource(R.string.reader_download_started)
+    val downloadFailedMessage = stringResource(R.string.reader_download_failed)
+    val downloadStatus = remember(downloadRepository, downloadKey) {
+        downloadRepository.statuses.map { it[downloadKey] }.distinctUntilChanged()
+    }.collectAsState(initial = downloadRepository.statuses.value[downloadKey]).value
+    when (downloadStatus?.phase) {
+        null,
+        ThreadDownloadPhase.FAILED,
+        -> IconButton(
+            onClick = {
+                coroutineScope.launch {
+                    try {
+                        val queued = if (
+                            downloadStatus?.phase == ThreadDownloadPhase.FAILED
+                        ) {
+                            downloadRepository.retry(downloadKey)
+                        } else {
+                            false
+                        }
+                        if (!queued) {
+                            downloadRepository.enqueue(
+                                ThreadDownloadRequest.create(thread),
+                            )
+                        }
+                        Toast.makeText(
+                            context,
+                            downloadStartedMessage,
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                            context,
+                            downloadFailedMessage,
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            },
+        ) {
+            Icon(
+                Icons.Rounded.Download,
+                contentDescription = stringResource(
+                    if (downloadStatus?.phase == ThreadDownloadPhase.FAILED) {
+                        R.string.thread_download_retry
+                    } else {
+                        R.string.thread_download_thread
+                    },
+                ),
+            )
+        }
+
+        ThreadDownloadPhase.QUEUED,
+        ThreadDownloadPhase.FETCHING_PAGES,
+        ThreadDownloadPhase.DOWNLOADING_IMAGES,
+        -> {
+            val progress = downloadStatus.progress
+            val description = if (
+                downloadStatus.phase == ThreadDownloadPhase.FETCHING_PAGES
+            ) {
+                stringResource(
+                    R.string.thread_download_pages_progress,
+                    progress.completedPages,
+                    progress.totalPages,
+                )
+            } else {
+                stringResource(
+                    R.string.thread_download_images_progress,
+                    progress.completedImages,
+                    progress.totalImages,
+                )
+            }
+            IconButton(
+                onClick = {},
+                enabled = false,
+                modifier = Modifier.semantics {
+                    contentDescription = description
+                },
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                )
+            }
+        }
+
+        ThreadDownloadPhase.COMPLETED -> IconButton(
+            onClick = {},
+            enabled = false,
+        ) {
+            Icon(
+                Icons.Rounded.DownloadDone,
+                contentDescription = stringResource(R.string.thread_downloaded),
+            )
+        }
     }
 }
 
@@ -1702,29 +1751,25 @@ private fun maxFloorOf(content: ThreadContent): Int = maxOf(
     content.posts.maxOfOrNull { it.number } ?: 1,
 )
 
-private fun visibleThreadPostIds(listState: LazyListState): IntSet {
-    val visibleItems = listState.layoutInfo.visibleItemsInfo
-    val postIds = MutableIntSet(visibleItems.size)
-    for (item in visibleItems) {
-        val postId = item.key as? Int ?: continue
-        postIds.add(postId)
-    }
-    return postIds
+private val ThreadContent.headerCount: Int
+    get() = if (page.poll == null) 1 else 2
+
+internal fun ThreadContent.displayPageAt(firstVisibleItemIndex: Int): Int {
+    val pagination = page.pagination
+    val totalPages = pagination.totalPages.coerceAtLeast(1)
+    val post = posts.getOrNull((firstVisibleItemIndex - headerCount).coerceAtLeast(0))
+        ?: return pagination.page.coerceIn(1, totalPages)
+    return targetPageForFloor(post.position, pagination.pageSize, totalPages)
 }
 
 private val REPLY_FAB_TOP_EXPAND_THRESHOLD = 24.dp
 private val REPLY_FAB_EXPAND_SCROLL_UP_THRESHOLD = 120.dp
 private val REPLY_FAB_COLLAPSE_SCROLL_DOWN_THRESHOLD = 16.dp
 
-private data class ReplyFabScrollState(
-    val expanded: Boolean,
-    val nestedScrollConnection: NestedScrollConnection,
-)
-
-internal data class FabScrollExpansionState(
-    val expanded: Boolean = true,
-    val accumulatedScrollUpPx: Float = 0f,
-    val accumulatedScrollDownPx: Float = 0f,
+internal class FabScrollExpansionState(
+    var expanded: Boolean = true,
+    var accumulatedScrollUpPx: Float = 0f,
+    var accumulatedScrollDownPx: Float = 0f,
 )
 
 internal fun updateFabScrollExpansion(
@@ -1733,86 +1778,79 @@ internal fun updateFabScrollExpansion(
     atTop: Boolean,
     expandScrollUpThresholdPx: Float,
     collapseScrollDownThresholdPx: Float,
-): FabScrollExpansionState = when {
-    atTop -> FabScrollExpansionState(expanded = true)
-    consumedDeltaY < 0f -> {
-        val down = state.accumulatedScrollDownPx + (-consumedDeltaY)
-        if (state.expanded && down >= collapseScrollDownThresholdPx) {
-            FabScrollExpansionState(expanded = false)
-        } else {
-            state.copy(
-                accumulatedScrollUpPx = 0f,
-                accumulatedScrollDownPx = if (state.expanded) down else 0f,
-            )
+): FabScrollExpansionState = state.apply {
+    when {
+        atTop -> {
+            expanded = true
+            accumulatedScrollUpPx = 0f
+            accumulatedScrollDownPx = 0f
+        }
+        consumedDeltaY < 0f -> {
+            accumulatedScrollUpPx = 0f
+            if (expanded) {
+                accumulatedScrollDownPx -= consumedDeltaY
+                if (accumulatedScrollDownPx >= collapseScrollDownThresholdPx) {
+                    expanded = false
+                    accumulatedScrollDownPx = 0f
+                }
+            }
+        }
+        consumedDeltaY > 0f -> {
+            accumulatedScrollDownPx = 0f
+            if (!expanded) {
+                accumulatedScrollUpPx += consumedDeltaY
+                if (accumulatedScrollUpPx >= expandScrollUpThresholdPx) {
+                    expanded = true
+                    accumulatedScrollUpPx = 0f
+                }
+            }
         }
     }
-    consumedDeltaY > 0f -> {
-        val up = state.accumulatedScrollUpPx + consumedDeltaY
-        if (!state.expanded && up >= expandScrollUpThresholdPx) {
-            FabScrollExpansionState(expanded = true)
-        } else {
-            state.copy(
-                accumulatedScrollUpPx = if (!state.expanded) up else 0f,
-                accumulatedScrollDownPx = 0f,
-            )
-        }
+}
+
+@Stable
+private class ReplyFabScrollController(
+    private val listState: LazyListState,
+    private val topThresholdPx: Float,
+    private val expandThresholdPx: Float,
+    private val collapseThresholdPx: Float,
+) : NestedScrollConnection {
+    private val scroll = FabScrollExpansionState()
+    var expanded by mutableStateOf(true)
+        private set
+
+    val atTop: Boolean
+        get() = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < topThresholdPx
+
+    fun update(delta: Float) {
+        val wasExpanded = scroll.expanded
+        updateFabScrollExpansion(scroll, delta, atTop, expandThresholdPx, collapseThresholdPx)
+        if (wasExpanded != scroll.expanded) expanded = scroll.expanded
     }
-    else -> state
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (consumed.y != 0f) update(consumed.y)
+        return Offset.Zero
+    }
 }
 
 @Composable
-private fun rememberReplyFabScrollState(listState: LazyListState): ReplyFabScrollState {
+private fun rememberReplyFabScrollController(listState: LazyListState): ReplyFabScrollController {
     val density = LocalDensity.current
-    val topExpandThresholdPx = with(density) { REPLY_FAB_TOP_EXPAND_THRESHOLD.toPx() }
-    val expandScrollUpThresholdPx = with(density) { REPLY_FAB_EXPAND_SCROLL_UP_THRESHOLD.toPx() }
-    val collapseScrollDownThresholdPx = with(density) { REPLY_FAB_COLLAPSE_SCROLL_DOWN_THRESHOLD.toPx() }
-    var scrollState by remember(listState) { mutableStateOf(FabScrollExpansionState()) }
-
-    LaunchedEffect(listState, topExpandThresholdPx) {
-        snapshotFlow {
-            listState.firstVisibleItemIndex == 0 &&
-                listState.firstVisibleItemScrollOffset < topExpandThresholdPx
-        }.collect { atTop ->
-            if (atTop) {
-                scrollState = FabScrollExpansionState(expanded = true)
-            }
+    val controller = remember(listState, density) {
+        with(density) {
+            ReplyFabScrollController(
+                listState,
+                REPLY_FAB_TOP_EXPAND_THRESHOLD.toPx(),
+                REPLY_FAB_EXPAND_SCROLL_UP_THRESHOLD.toPx(),
+                REPLY_FAB_COLLAPSE_SCROLL_DOWN_THRESHOLD.toPx(),
+            )
         }
     }
-
-    val nestedScrollConnection = remember(
-        listState,
-        topExpandThresholdPx,
-        expandScrollUpThresholdPx,
-        collapseScrollDownThresholdPx,
-    ) {
-        object : NestedScrollConnection {
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource,
-            ): Offset {
-                if (consumed.y != 0f) {
-                    val atTop = listState.firstVisibleItemIndex == 0 &&
-                        listState.firstVisibleItemScrollOffset < topExpandThresholdPx
-                    scrollState = updateFabScrollExpansion(
-                        state = scrollState,
-                        consumedDeltaY = consumed.y,
-                        atTop = atTop,
-                        expandScrollUpThresholdPx = expandScrollUpThresholdPx,
-                        collapseScrollDownThresholdPx = collapseScrollDownThresholdPx,
-                    )
-                }
-                return Offset.Zero
-            }
-        }
+    LaunchedEffect(controller) {
+        snapshotFlow { controller.atTop }.collect { if (it) controller.update(0f) }
     }
-
-    val expanded by remember(listState) {
-        derivedStateOf(structuralEqualityPolicy()) { scrollState.expanded }
-    }
-    return remember(expanded, nestedScrollConnection) {
-        ReplyFabScrollState(expanded, nestedScrollConnection)
-    }
+    return controller
 }
 
 internal fun shouldShowThreadTitle(firstVisibleItemIndex: Int): Boolean =
@@ -1845,15 +1883,17 @@ private enum class ThreadJumpMode { PAGE, FLOOR }
 
 @Composable
 private fun ThreadJumpDialog(
-    currentPage: Int,
+    pageProvider: () -> Int,
     totalPages: Int,
-    currentFloor: Int,
+    floorProvider: () -> Int,
     maxFloor: Int,
     allowPageJump: Boolean,
     onDismiss: () -> Unit,
     onJumpToPage: (Int) -> Unit,
     onJumpToFloor: (Int) -> Unit,
 ) {
+    val currentPage = pageProvider()
+    val currentFloor = floorProvider()
     var mode by remember(allowPageJump) {
         mutableStateOf(if (allowPageJump) ThreadJumpMode.PAGE else ThreadJumpMode.FLOOR)
     }
@@ -2024,27 +2064,23 @@ internal fun adjacentPostRatingScore(
     direction: Int,
 ): Int {
     require(direction == -1 || direction == 1) { "direction must be -1 or 1" }
-    val choices = (postRatingScoreChoices(option) + 0).distinct().sorted()
-    val currentIndex = choices.indexOf(current).takeIf { it >= 0 }
-        ?: choices.indexOf(0)
-    val nextIndex = (currentIndex + direction).coerceIn(0, choices.lastIndex)
-    return choices[nextIndex]
+    if (option.remainingToday <= 0) return 0
+    val minimum = maxOf(option.minScore, -option.remainingToday)
+    val maximum = minOf(option.maxScore, option.remainingToday)
+    if (minimum > maximum) return 0
+    val score = if (current in minimum..maximum) current else 0
+    return when {
+        direction > 0 && score < maximum -> maxOf(score + 1, minimum)
+        direction < 0 && score > minimum -> minOf(score - 1, maximum)
+        direction > 0 -> maxOf(score, 0)
+        else -> minOf(score, 0)
+    }
 }
 
 internal fun canSubmitPostRating(
     form: YamiboPostRatingForm,
     scores: Map<Int, Int>,
-): Boolean {
-    val knownCreditIds = form.options.mapTo(mutableSetOf()) { it.creditId }
-    if (scores.keys.any { it !in knownCreditIds }) return false
-    val selectedScores = form.options.map { option ->
-        option to (scores[option.creditId] ?: 0)
-    }
-    return selectedScores.any { (_, score) -> score != 0 } &&
-        selectedScores.all { (option, score) ->
-            score == 0 || score in postRatingScoreChoices(option)
-        }
-}
+): Boolean = hasValidPostRatingScores(form, scores)
 
 internal fun pageForNewReply(totalPosts: Int, pageSize: Int): Int {
     require(totalPosts >= 0) { "totalPosts must not be negative" }
@@ -2076,6 +2112,9 @@ private fun PostRatingDialog(
     onDismiss: () -> Unit,
     onSubmit: () -> Unit,
 ) {
+    val canSubmit = remember(formState, scores) {
+        formState is LoadState.Ready && canSubmitPostRating(formState.value, scores)
+    }
     AlertDialog(
         onDismissRequest = { if (!submitting) onDismiss() },
         title = { Text(stringResource(R.string.thread_rating_title)) },
@@ -2188,12 +2227,13 @@ private fun PostRatingDialog(
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
-                        if (!canSubmitPostRating(formState.value, scores)) {
+                        if (!canSubmit) {
                             Text(
                                 stringResource(
                                     if (
                                         formState.value.options.all {
-                                            postRatingScoreChoices(it).isEmpty()
+                                            adjacentPostRatingScore(it, 0, 1) == 0 &&
+                                                adjacentPostRatingScore(it, 0, -1) == 0
                                         }
                                     ) {
                                         R.string.thread_rating_no_remaining
@@ -2224,7 +2264,7 @@ private fun PostRatingDialog(
 
                 is LoadState.Ready -> TextButton(
                     onClick = onSubmit,
-                    enabled = canSubmitPostRating(formState.value, scores) && !submitting,
+                    enabled = canSubmit && !submitting,
                 ) {
                     if (submitting) {
                         CircularProgressIndicator(
@@ -2733,11 +2773,99 @@ internal fun ReaderTheme(tone: ReaderTone, content: @Composable () -> Unit) {
 }
 
 @Composable
+private fun rememberAttachmentDownload(
+    threadId: Int,
+    scope: CoroutineScope,
+    downloadingUrls: MutableMap<Int, String>,
+): (Int, YamiboPostAttachment) -> Unit {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    var pendingAttachmentAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val action = pendingAttachmentAction
+        pendingAttachmentAction = null
+        if (granted) {
+            action?.invoke()
+        } else {
+            Toast.makeText(
+                context,
+                resources.getString(R.string.reader_save_image_permission_denied),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+    return remember(context, resources, scope, downloadingUrls, storagePermissionLauncher, threadId) {
+        { postId, attachment ->
+            val performDownload: () -> Unit = {
+                if (downloadingUrls[postId] == null) {
+                    downloadingUrls[postId] = attachment.url
+                    val displayName = attachment.filename
+                    Toast.makeText(
+                        context,
+                        resources.getString(
+                            R.string.thread_attachment_downloading,
+                            displayName,
+                        ),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    scope.launch {
+                        try {
+                            val saved = AttachmentDownloader.downloadToDownloads(
+                                context = context,
+                                url = attachment.url,
+                                filename = displayName,
+                                threadId = threadId,
+                            )
+                            Toast.makeText(
+                                context,
+                                resources.getString(
+                                    R.string.thread_attachment_downloaded,
+                                    saved.displayName,
+                                ),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            Toast.makeText(
+                                context,
+                                resources.getString(
+                                    R.string.thread_attachment_download_failed,
+                                    error.message ?: error::class.java.simpleName,
+                                ),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        } finally {
+                            downloadingUrls.remove(postId)
+                        }
+                    }
+                }
+            }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                pendingAttachmentAction = performDownload
+                storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            } else {
+                performDownload()
+            }
+        }
+    }
+}
+
+@Composable
 private fun PostCard(
     post: YamiboPost,
     threadAuthorId: Int?,
     typography: ThreadTypography,
     highlighted: Boolean,
+    downloadingUrl: String?,
+    onDownloadAttachment: (YamiboPostAttachment) -> Unit,
     onForum: (Int) -> Unit,
     onAuthorClick: (YamiboPostAuthor) -> Unit,
     onRatings: () -> Unit,
@@ -2757,11 +2885,13 @@ private fun PostCard(
     allowRemoteImages: Boolean,
 ) {
     val uriHandler = LocalUriHandler.current
-    val openLink: (String) -> Unit = { url ->
-        when (val target = resolvePostLink(url)) {
-            is PostLinkTarget.Forum -> onForum(target.id)
-            is PostLinkTarget.Thread -> onThread(target)
-            is PostLinkTarget.External -> uriHandler.openUri(target.url)
+    val openLink = remember(uriHandler, onForum, onThread) {
+        { url: String ->
+            when (val target = resolvePostLink(url)) {
+                is PostLinkTarget.Forum -> onForum(target.id)
+                is PostLinkTarget.Thread -> onThread(target)
+                is PostLinkTarget.External -> uriHandler.openUri(target.url)
+            }
         }
     }
     val otherAttachments = remember(post.attachments) { nonImagePostAttachments(post.attachments) }
@@ -2772,16 +2902,22 @@ private fun PostCard(
             }
         }
     }
-    val containerColor by animateColorAsState(
-        targetValue = if (highlighted) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        label = "postHighlightColor",
-    )
-    Surface(color = containerColor) {
-        Column(Modifier.fillMaxWidth()) {
+    val surface = MaterialTheme.colorScheme.surface
+    val highlightTint = MaterialTheme.colorScheme.primaryContainer
+    val highlight = remember(post.id) { lazy(LazyThreadSafetyMode.NONE) { Animatable(0f) } }
+    val highlightModifier = if (highlighted || highlight.isInitialized()) {
+        val animatedAlpha = highlight.value
+        val targetAlpha = if (highlighted) 1f else 0f
+        LaunchedEffect(targetAlpha) { animatedAlpha.animateTo(targetAlpha) }
+        Modifier.drawBehind {
+            val alpha = animatedAlpha.value
+            if (alpha > 0f) drawRect(highlightTint.copy(alpha = 0.28f * alpha))
+        }
+    } else {
+        Modifier
+    }
+    Surface(color = surface) {
+        Column(Modifier.fillMaxWidth().then(highlightModifier)) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             Column(
                 Modifier.padding(horizontal = PocketSpacing.screen, vertical = 16.dp),
@@ -2812,14 +2948,13 @@ private fun PostCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                SelectionContainer(modifier = Modifier.weight(1f, fill = false)) {
-                                    Text(
-                                        text = post.author.name,
-                                        style = typography.byline,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                                Text(
+                                    text = post.author.name,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    style = typography.byline,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                                 if (shouldShowOriginalPosterBadge(post, threadAuthorId)) {
                                     Surface(
                                         shape = CircleShape,
@@ -2870,105 +3005,107 @@ private fun PostCard(
                                 } else {
                                     stringResource(R.string.thread_post_more_actions, post.number)
                                 }
-                                val commentDescription = if (post.isOriginalPost) {
-                                    stringResource(R.string.thread_comment_original_post_action)
-                                } else {
-                                    stringResource(R.string.thread_comment_post_action, post.number)
-                                }
-                                val rateDescription = if (post.isOriginalPost) {
-                                    stringResource(R.string.thread_rating_original_post_action)
-                                } else {
-                                    stringResource(R.string.thread_rating_post_action, post.number)
-                                }
-                                val replyDescription = if (post.isOriginalPost) {
-                                    stringResource(R.string.thread_reply_quote_original_post_action)
-                                } else {
-                                    stringResource(R.string.thread_reply_quote_post_action, post.number)
-                                }
                                 Box {
                                     PostHeaderActionIconButton(
                                         icon = Icons.Rounded.MoreVert,
                                         contentDescription = moreActionsDescription,
                                         onClick = { actionsMenuExpanded = true },
                                     )
-                                    DropdownMenu(
-                                        expanded = actionsMenuExpanded,
-                                        onDismissRequest = { actionsMenuExpanded = false },
-                                    ) {
-                                        if (showEdit) {
-                                            val editDescription = if (post.isOriginalPost) {
-                                                stringResource(R.string.thread_edit_original_post_action)
-                                            } else {
-                                                stringResource(R.string.thread_edit_post_action, post.number)
+                                    if (actionsMenuExpanded) {
+                                        val commentDescription = if (post.isOriginalPost) {
+                                            stringResource(R.string.thread_comment_original_post_action)
+                                        } else {
+                                            stringResource(R.string.thread_comment_post_action, post.number)
+                                        }
+                                        val rateDescription = if (post.isOriginalPost) {
+                                            stringResource(R.string.thread_rating_original_post_action)
+                                        } else {
+                                            stringResource(R.string.thread_rating_post_action, post.number)
+                                        }
+                                        val replyDescription = if (post.isOriginalPost) {
+                                            stringResource(R.string.thread_reply_quote_original_post_action)
+                                        } else {
+                                            stringResource(R.string.thread_reply_quote_post_action, post.number)
+                                        }
+                                        DropdownMenu(
+                                            expanded = true,
+                                            onDismissRequest = { actionsMenuExpanded = false },
+                                        ) {
+                                            if (showEdit) {
+                                                val editDescription = if (post.isOriginalPost) {
+                                                    stringResource(R.string.thread_edit_original_post_action)
+                                                } else {
+                                                    stringResource(R.string.thread_edit_post_action, post.number)
+                                                }
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.thread_action_edit)) },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Rounded.EditNote,
+                                                            contentDescription = null,
+                                                        )
+                                                    },
+                                                    enabled = editEnabled,
+                                                    modifier = Modifier.semantics {
+                                                        contentDescription = editDescription
+                                                    },
+                                                    onClick = {
+                                                        actionsMenuExpanded = false
+                                                        onEdit()
+                                                    },
+                                                )
                                             }
                                             DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.thread_action_edit)) },
+                                                text = { Text(stringResource(R.string.thread_action_reply)) },
                                                 leadingIcon = {
                                                     Icon(
-                                                        Icons.Rounded.EditNote,
+                                                        Icons.Rounded.FormatQuote,
                                                         contentDescription = null,
                                                     )
                                                 },
-                                                enabled = editEnabled,
+                                                enabled = replyEnabled,
                                                 modifier = Modifier.semantics {
-                                                    contentDescription = editDescription
+                                                    contentDescription = replyDescription
                                                 },
                                                 onClick = {
                                                     actionsMenuExpanded = false
-                                                    onEdit()
+                                                    onQuoteReply()
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.thread_action_comment)) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.AutoMirrored.Rounded.Comment,
+                                                        contentDescription = null,
+                                                    )
+                                                },
+                                                enabled = commentEnabled,
+                                                modifier = Modifier.semantics {
+                                                    contentDescription = commentDescription
+                                                },
+                                                onClick = {
+                                                    actionsMenuExpanded = false
+                                                    onComment()
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.thread_action_rate)) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.Rounded.Star,
+                                                        contentDescription = null,
+                                                    )
+                                                },
+                                                modifier = Modifier.semantics {
+                                                    contentDescription = rateDescription
+                                                },
+                                                onClick = {
+                                                    actionsMenuExpanded = false
+                                                    onRate()
                                                 },
                                             )
                                         }
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.thread_action_reply)) },
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.Rounded.FormatQuote,
-                                                    contentDescription = null,
-                                                )
-                                            },
-                                            enabled = replyEnabled,
-                                            modifier = Modifier.semantics {
-                                                contentDescription = replyDescription
-                                            },
-                                            onClick = {
-                                                actionsMenuExpanded = false
-                                                onQuoteReply()
-                                            },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.thread_action_comment)) },
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.AutoMirrored.Rounded.Comment,
-                                                    contentDescription = null,
-                                                )
-                                            },
-                                            enabled = commentEnabled,
-                                            modifier = Modifier.semantics {
-                                                contentDescription = commentDescription
-                                            },
-                                            onClick = {
-                                                actionsMenuExpanded = false
-                                                onComment()
-                                            },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.thread_action_rate)) },
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.Rounded.Star,
-                                                    contentDescription = null,
-                                                )
-                                            },
-                                            modifier = Modifier.semantics {
-                                                contentDescription = rateDescription
-                                            },
-                                            onClick = {
-                                                actionsMenuExpanded = false
-                                                onRate()
-                                            },
-                                        )
                                     }
                                 }
                             }
@@ -2994,26 +3131,6 @@ private fun PostCard(
                     onUnlockReply = if (replyEnabled) onQuoteReply else null,
                 )
                 if (otherAttachments.isNotEmpty()) {
-                    val context = LocalContext.current
-                    val resources = LocalResources.current
-                    val attachScope = rememberCoroutineScope()
-                    var downloadingUrl by remember { mutableStateOf<String?>(null) }
-                    var pendingAttachmentAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-                    val storagePermissionLauncher = rememberLauncherForActivityResult(
-                        contract = ActivityResultContracts.RequestPermission(),
-                    ) { granted ->
-                        val action = pendingAttachmentAction
-                        pendingAttachmentAction = null
-                        if (granted) {
-                            action?.invoke()
-                        } else {
-                            Toast.makeText(
-                                context,
-                                resources.getString(R.string.reader_save_image_permission_denied),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -3038,61 +3155,13 @@ private fun PostCard(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable(enabled = allowRemoteImages && downloadingUrl == null) {
-                                            val performDownload: () -> Unit = {
-                                                if (downloadingUrl == null) {
-                                                    downloadingUrl = attachment.url
-                                                    Toast.makeText(
-                                                        context,
-                                                        resources.getString(
-                                                            R.string.thread_attachment_downloading,
-                                                            displayName,
-                                                        ),
-                                                        Toast.LENGTH_SHORT,
-                                                    ).show()
-                                                    attachScope.launch {
-                                                        try {
-                                                            val saved = AttachmentDownloader.downloadToDownloads(
-                                                                context = context,
-                                                                url = attachment.url,
-                                                                filename = displayName,
-                                                                threadId = post.threadId,
-                                                            )
-                                                            Toast.makeText(
-                                                                context,
-                                                                resources.getString(
-                                                                    R.string.thread_attachment_downloaded,
-                                                                    saved.displayName,
-                                                                ),
-                                                                Toast.LENGTH_SHORT,
-                                                            ).show()
-                                                        } catch (error: CancellationException) {
-                                                            throw error
-                                                        } catch (error: Exception) {
-                                                            Toast.makeText(
-                                                                context,
-                                                                resources.getString(
-                                                                    R.string.thread_attachment_download_failed,
-                                                                    error.message ?: error::class.java.simpleName,
-                                                                ),
-                                                                Toast.LENGTH_LONG,
-                                                            ).show()
-                                                        } finally {
-                                                            downloadingUrl = null
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-                                                ContextCompat.checkSelfPermission(
-                                                    context,
-                                                    Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                                                ) != PackageManager.PERMISSION_GRANTED
-                                            ) {
-                                                pendingAttachmentAction = performDownload
-                                                storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                                            } else {
-                                                performDownload()
-                                            }
+                                            onDownloadAttachment(
+                                                if (attachment.filename.isBlank()) {
+                                                    attachment.copy(filename = displayName)
+                                                } else {
+                                                    attachment
+                                                },
+                                            )
                                         }
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -3386,7 +3455,7 @@ internal fun mergeLocalFirstThreadContent(
 
 internal fun DownloadedThread.toThreadContent(authorId: Int? = null): ThreadContent {
     val snapshot = snapshot
-    val posts = snapshot.posts.filter { authorId == null || it.author.id == authorId }
+    val posts = if (authorId == null) snapshot.posts else snapshot.posts.filter { it.author.id == authorId }
     return ThreadContent(
         page = YamiboThreadPostsPage(
             canComment = false,

@@ -110,6 +110,7 @@ internal fun ScreenScaffold(
     actions: @Composable RowScope.() -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
     floatingActionButton: @Composable () -> Unit = {},
+    titleProvider: (@Composable () -> String)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val scrollBehavior = if (collapseTopBarOnScroll) {
@@ -169,7 +170,7 @@ internal fun ScreenScaffold(
                     },
                     title = {
                         Text(
-                            title,
+                            titleProvider?.invoke() ?: title,
                             modifier = Modifier.graphicsLayer { alpha = topBarTitleAlpha.value },
                             style = MaterialTheme.typography.titleLarge,
                             maxLines = 1,

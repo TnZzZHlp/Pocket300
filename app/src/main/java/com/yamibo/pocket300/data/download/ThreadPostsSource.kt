@@ -58,22 +58,23 @@ internal fun downloadablePostImageUrls(
 }
 
 private val IMAGE_TAG_PATTERN = Regex("""<img\b[^>]*>""", RegexOption.IGNORE_CASE)
-private val IMAGE_SOURCE_ATTRIBUTES =
-    listOf("zoomfile", "file", "data-src", "data-original", "src")
+private val IMAGE_SOURCE_ATTRIBUTE_PATTERNS = listOf("zoomfile", "file", "data-src", "data-original", "src").map { name ->
+    Regex(
+        """(?:^|\s)${Regex.escape(name)}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
+        RegexOption.IGNORE_CASE,
+    )
+}
 
 private fun String.imageTagSources(): List<String> = IMAGE_TAG_PATTERN.findAll(this)
     .mapNotNull { match ->
-        IMAGE_SOURCE_ATTRIBUTES.firstNotNullOfOrNull { name ->
-            readHtmlAttribute(match.value, name)?.takeIf(String::isNotBlank)
+        val tag = match.value
+        IMAGE_SOURCE_ATTRIBUTE_PATTERNS.firstNotNullOfOrNull { pattern ->
+            readHtmlAttribute(tag, pattern)?.takeIf(String::isNotBlank)
         }
     }
     .toList()
 
-private fun readHtmlAttribute(tag: String, name: String): String? {
-    val pattern = Regex(
-        """(?:^|\s)${Regex.escape(name)}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
-        RegexOption.IGNORE_CASE,
-    )
+private fun readHtmlAttribute(tag: String, pattern: Regex): String? {
     val match = pattern.find(tag) ?: return null
     return match.groupValues.drop(1).firstOrNull(String::isNotEmpty)
 }

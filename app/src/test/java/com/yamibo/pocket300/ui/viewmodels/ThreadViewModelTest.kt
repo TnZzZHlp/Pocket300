@@ -9,6 +9,7 @@ import com.yamibo.pocket300.api.YamiboPostRatingOption
 import com.yamibo.pocket300.data.download.testPage as downloadTestPage
 import com.yamibo.pocket300.data.download.testThread as downloadTestThread
 import com.yamibo.pocket300.ui.LoadState
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -115,6 +116,30 @@ class ThreadViewModelTest {
     }
 
     @Test
+    fun consumesUnchangedPendingPostsWithoutCopyingTheList() {
+        val posts = listOf(testPost(9))
+        val pending = mutableMapOf(9 to posts.single().copy(), 10 to testPost(10))
+
+        assertSame(posts, applyPendingPostUpdates(posts, pending))
+        assertEquals(setOf(10), pending.keys)
+        assertSame(posts, applyPendingPostUpdates(posts, pending))
+        assertEquals(setOf(10), pending.keys)
+    }
+
+    @Test
+    fun appliesPendingUpdateToEveryOccurrenceOfThePost() {
+        val posts = listOf(testPost(9), testPost(10), testPost(9))
+        val replacement = posts.first().copy(ratingCount = 2)
+        val pending = mutableMapOf(9 to replacement)
+
+        val updated = applyPendingPostUpdates(posts, pending)
+
+        assertSame(replacement, updated.first())
+        assertSame(replacement, updated.last())
+        assertTrue(pending.isEmpty())
+    }
+
+    @Test
     fun returnsFalseWhenUpdatingPostBeforeContentLoads() {
         assertFalse(ThreadViewModel().updatePost(testPost(9)))
     }
@@ -158,6 +183,48 @@ class ThreadViewModelTest {
 
         assertEquals(listOf(9, 10), merged.map { it.id })
         assertEquals(listOf(comment), merged.first().comments)
+    }
+
+    @Test
+    fun keepsEditsMadeDuringBackgroundPageMerge() = runBlocking {
+        val existing = (9..106).map(::testPost)
+        val rated = existing.first().copy(ratingCount = 2)
+        val comment = YamiboPostComment(author = testAuthor, message = "新点评")
+        val edited = replacePostComments(replacePost(existing, rated), 10, listOf(comment))
+        val caller = Thread.currentThread()
+        var current = existing
+
+        val merged = mergeLoadedThreadPosts(
+            loaded = listOf(testPost(9), testPost(107)),
+            page = 2,
+            replaceExisting = false,
+        ) {
+            assertSame(caller, Thread.currentThread())
+            current.also { current = edited }
+        }
+
+        assertSame(rated, merged.first())
+        assertSame(edited[1], merged[1])
+        assertEquals(107, merged.last().id)
+        assertEquals(99, merged.size)
+    }
+
+    @Test
+    fun backgroundRefreshPreservesOnlyEditsMadeDuringMerge() = runBlocking {
+        val existing = (9..106).map(::testPost)
+        val edited = existing.first().copy(ratingCount = 2)
+        val refreshed = testPost(10).copy(ratingCount = 4)
+        var current = existing
+
+        val merged = mergeLoadedThreadPosts(
+            loaded = listOf(refreshed, testPost(9)),
+            page = 1,
+            replaceExisting = false,
+        ) {
+            current.also { current = replacePost(existing, edited) }
+        }
+
+        assertEquals(listOf(refreshed, edited), merged)
     }
 
     @Test

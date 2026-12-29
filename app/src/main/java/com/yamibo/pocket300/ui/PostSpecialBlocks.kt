@@ -46,6 +46,9 @@ internal sealed interface PostContentSegment {
 
 internal fun parsePostContentSegments(html: String): List<PostContentSegment> {
     if (html.isBlank()) return emptyList()
+    if ('<' !in html || (!html.contains("<div", ignoreCase = true) && !html.contains("<details", ignoreCase = true))) {
+        return listOf(PostContentSegment.Html(html))
+    }
     val segments = mutableListOf<PostContentSegment>()
     var cursor = 0
     while (cursor < html.length) {
@@ -118,7 +121,7 @@ private fun classifySpecialOpenTag(tagName: String, openTag: String): String? = 
 }
 
 private fun findBalancedCloseTag(html: String, searchFrom: Int, tagName: String): IntRange? {
-    val pattern = Regex("""<(/?)$tagName(?:\s[^>]*)?>""", RegexOption.IGNORE_CASE)
+    val pattern = if (tagName == "div") divTagPattern else detailsTagPattern
     var depth = 1
     var index = searchFrom
     while (index < html.length) {
@@ -172,7 +175,7 @@ internal fun PostRichContent(
         else attachmentUrls.filterNot { url -> spoilerHtml.contains(url, ignoreCase = true) }
     }
 
-    val lastHtmlIndex = segments.indexOfLast { it is PostContentSegment.Html }
+    val lastHtmlIndex = remember(segments) { segments.indexOfLast { it is PostContentSegment.Html } }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         segments.forEachIndexed { index, segment ->
             when (segment) {
@@ -338,16 +341,20 @@ private fun PostLockedBlock(
 }
 
 private fun stripSpecialBlockHtml(raw: String): String = raw
-    .replace(Regex("<[^>]+>"), " ")
+    .replace(specialBlockTagPattern, " ")
     .replace("&nbsp;", " ")
     .replace("&amp;", "&")
     .replace("&lt;", "<")
     .replace("&gt;", ">")
     .replace("&quot;", "\"")
     .replace("&#39;", "'")
-    .replace(Regex("\\s+"), " ")
+    .replace(specialBlockWhitespacePattern, " ")
     .trim()
 
+private val divTagPattern = Regex("""<(/?)div(?:\s[^>]*)?>""", RegexOption.IGNORE_CASE)
+private val detailsTagPattern = Regex("""<(/?)details(?:\s[^>]*)?>""", RegexOption.IGNORE_CASE)
+private val specialBlockTagPattern = Regex("<[^>]+>")
+private val specialBlockWhitespacePattern = Regex("\\s+")
 private val specialBlockOpenPattern = Regex("""<(div|details)(?:\s[^>]*)?>""", RegexOption.IGNORE_CASE)
 private val lockedClassPattern = Regex("""class=["'][^"']*\blocked\b[^"']*["']""", RegexOption.IGNORE_CASE)
 private val spoilerClassPattern = Regex(
