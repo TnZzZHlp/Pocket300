@@ -73,7 +73,8 @@ import com.yamibo.pocket300.ui.BookshelfPreferences
 import com.yamibo.pocket300.ui.CustomListOverviewSort
 import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.LoadState
-import com.yamibo.pocket300.ui.LocalReadingHistory
+import com.yamibo.pocket300.ui.rememberDownloadedThreadIds
+import com.yamibo.pocket300.ui.rememberReadingHistoryEntries
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.ScrollableEmptyState
 import com.yamibo.pocket300.ui.api
@@ -145,10 +146,9 @@ internal fun ListScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
-    val readThreadIds = LocalReadingHistory.current.keys
+    val readThreadIds = rememberReadingHistoryEntries().keys
     val activeRefreshListId by CustomListRefreshEvents.activeListId.collectAsState()
-    val downloads by downloadManager.downloads.collectAsState()
-    val downloadedThreadIds = remember(downloads) { downloads.mapTo(HashSet()) { it.key.threadId } }
+    val downloadedThreadIds = rememberDownloadedThreadIds()
     var reload by remember { mutableIntStateOf(0) }
     var refreshingLists by remember { mutableStateOf(false) }
     var bulkRefreshProgress by remember { mutableStateOf<BulkRefreshProgress?>(null) }

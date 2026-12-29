@@ -2,16 +2,28 @@ package com.yamibo.pocket300.ui
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 internal val LocalBottomBarPadding = compositionLocalOf { 0.dp }
 
+@Stable
+internal class BottomBarPaddingState(initial: Dp = 0.dp) {
+    var padding by mutableStateOf(initial)
+}
+
+internal val LocalBottomBarPaddingState = staticCompositionLocalOf<BottomBarPaddingState?> { null }
+
 @Composable
 internal fun tabContentPadding(screenPadding: PaddingValues): PaddingValues {
-    val bottomBarPadding = LocalBottomBarPadding.current
+    val bottomBarPadding = LocalBottomBarPaddingState.current?.padding ?: LocalBottomBarPadding.current
     return remember(screenPadding, bottomBarPadding) {
         screenPadding.withBottomBarPadding(bottomBarPadding)
     }

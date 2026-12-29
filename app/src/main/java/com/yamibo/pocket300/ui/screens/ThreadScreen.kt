@@ -180,7 +180,7 @@ import com.yamibo.pocket300.ui.hasIncreasingPostIds
 import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.ListScrollPosition
-import com.yamibo.pocket300.ui.LocalReadingHistory
+import com.yamibo.pocket300.ui.rememberReadingHistoryEntries
 import com.yamibo.pocket300.ui.READING_HISTORY_RECORD_DEBOUNCE_MS
 import com.yamibo.pocket300.ui.RESUME_PROMPT_MIN_FLOOR
 import com.yamibo.pocket300.ui.ReadingEngagementState
@@ -260,7 +260,7 @@ internal fun ThreadScreen(
     val downloadKey = remember(threadId) { ThreadDownloadKey(threadId) }
     val downloadStatus = downloadStatuses[downloadKey]
     val historyDatabase = remember(context) { ReadingHistoryDatabase.getInstance(context) }
-    val readingHistory = LocalReadingHistory.current
+    val readingHistory = rememberReadingHistoryEntries()
     var reload by remember { mutableIntStateOf(0) }
     var pageNumber by rememberSaveable(threadId, initialPostId, initialPage) {
         mutableIntStateOf(if (initialPostId > 0) initialPage.coerceAtLeast(1) else 1)

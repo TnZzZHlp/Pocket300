@@ -111,8 +111,8 @@ import com.yamibo.pocket300.ui.ContentFadeOutDurationMillis
 import com.yamibo.pocket300.ui.EmptyState
 import com.yamibo.pocket300.ui.LoadState
 import com.yamibo.pocket300.ui.Loading
-import com.yamibo.pocket300.ui.LocalDownloadedThreadIds
-import com.yamibo.pocket300.ui.LocalReadingHistory
+import com.yamibo.pocket300.ui.rememberDownloadedThreadCount
+import com.yamibo.pocket300.ui.rememberReadingHistoryCount
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.tabContentPadding
 import com.yamibo.pocket300.ui.api
@@ -326,8 +326,8 @@ internal fun ProfileScreen(
     var isRefreshing by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
-    val downloadCount = LocalDownloadedThreadIds.current.size
-    val historyCount = LocalReadingHistory.current.size
+    val downloadCount = rememberDownloadedThreadCount()
+    val historyCount = rememberReadingHistoryCount()
     val isLoggedIn = (sessionState as? LoadState.Ready)?.value != null
 
     LaunchedEffect(authScopeKey) {

@@ -42,8 +42,8 @@ import com.yamibo.pocket300.api.YamiboUserReply
 import com.yamibo.pocket300.api.userReplyDedupKey
 import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.LoadState
-import com.yamibo.pocket300.ui.LocalDownloadedThreadIds
-import com.yamibo.pocket300.ui.LocalReadingHistory
+import com.yamibo.pocket300.ui.rememberIsThreadDownloaded
+import com.yamibo.pocket300.ui.rememberThreadLastReadFloor
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.ScrollableEmptyState
 import com.yamibo.pocket300.ui.api
@@ -339,8 +339,8 @@ private fun MyReplyCard(
                 )
             }
         }
-        val readingFloor = lastReadFloor(reply.threadId, LocalReadingHistory.current)
-        val showDownloaded = shouldShowDownloadedIndicator(reply.threadId, LocalDownloadedThreadIds.current)
+        val readingFloor = rememberThreadLastReadFloor(reply.threadId)
+        val showDownloaded = rememberIsThreadDownloaded(reply.threadId)
         if (showDownloaded || readingFloor != null) {
             ThreadCardMetadata(
                 modifier = Modifier.fillMaxWidth(),

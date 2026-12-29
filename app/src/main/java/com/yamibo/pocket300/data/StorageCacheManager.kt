@@ -11,10 +11,16 @@ import com.yamibo.pocket300.ui.ReaderFontManager
 import com.yamibo.pocket300.ui.ReaderPreferencesStore
 import com.yamibo.pocket300.ui.evictAllBookshelfCoverMemory
 import java.io.File
+import java.io.IOException
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
-import java.util.Locale
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -65,31 +71,46 @@ internal class StorageCacheManager(
     private val clearMutex: Mutex = sharedClearMutex,
 ) {
     suspend fun measureUsage(): AppStorageUsage = withContext(ioDispatcher) {
-        val downloadedFonts = listDownloadedFonts()
-        val offlineThreadCount = countOfflineThreads()
-        AppStorageUsage(
-            imageAndTempCacheBytes = calculateDirectoryBytes(cacheDirectory),
-            bookshelfCoverBytes = calculateDirectoryBytes(bookshelfCoverDirectory),
-            readerFontsBytes = calculateDirectoryBytes(readerFontsDirectory),
-            downloadedFonts = downloadedFonts,
-            offlineDownloadsBytes = calculateDirectoryBytes(offlineDownloadsDirectory),
-            offlineThreadCount = offlineThreadCount,
-        )
+        coroutineScope {
+            val imageBytes = async { calculateDirectoryBytes(cacheDirectory) }
+            val coverBytes = async { calculateDirectoryBytes(bookshelfCoverDirectory) }
+            val fontBytes = async { calculateDirectoryBytes(readerFontsDirectory) }
+            val offlineBytes = async { calculateDirectoryBytes(offlineDownloadsDirectory) }
+            val downloadedFonts = async { listDownloadedFonts() }
+            val offlineThreadCount = async { countOfflineThreads() }
+            AppStorageUsage(
+                imageAndTempCacheBytes = imageBytes.await(),
+                bookshelfCoverBytes = coverBytes.await(),
+                readerFontsBytes = fontBytes.await(),
+                downloadedFonts = downloadedFonts.await(),
+                offlineDownloadsBytes = offlineBytes.await(),
+                offlineThreadCount = offlineThreadCount.await(),
+            )
+        }
     }
 
     suspend fun clearImageAndTempCache(): StorageClearResult = measureTargetDelta(
+        measureBeforeTarget = { calculateDirectoryBytes(cacheDirectory) },
         targetBytes = { it.imageAndTempCacheBytes },
     ) {
         clearImageCacheAction()
     }
 
     suspend fun clearBookshelfCovers(): StorageClearResult = measureTargetDelta(
+        measureBeforeTarget = { calculateDirectoryBytes(bookshelfCoverDirectory) },
         targetBytes = { it.bookshelfCoverBytes },
     ) {
         clearBookshelfCoversAction()
     }
 
     suspend fun clearAllSafeCaches(): StorageClearResult = measureTargetDelta(
+        measureBeforeTarget = {
+            coroutineScope {
+                val img = async { calculateDirectoryBytes(cacheDirectory) }
+                val cov = async { calculateDirectoryBytes(bookshelfCoverDirectory) }
+                img.await() + cov.await()
+            }
+        },
         targetBytes = { it.safeCacheBytes },
     ) {
         val imageOk = clearImageCacheAction()
@@ -98,33 +119,37 @@ internal class StorageCacheManager(
     }
 
     suspend fun deleteReaderFont(font: ReaderFont): StorageClearResult = measureTargetDelta(
+        measureBeforeTarget = { calculateDirectoryBytes(readerFontsDirectory) },
         targetBytes = { it.readerFontsBytes },
     ) {
         deleteReaderFontAction(font)
     }
 
     suspend fun clearDownloadedFonts(): StorageClearResult = measureTargetDelta(
+        measureBeforeTarget = { calculateDirectoryBytes(readerFontsDirectory) },
         targetBytes = { it.readerFontsBytes },
     ) {
         clearReaderFontsAction()
     }
 
     suspend fun clearOfflineDownloads(): StorageClearResult = measureTargetDelta(
+        measureBeforeTarget = { calculateDirectoryBytes(offlineDownloadsDirectory) },
         targetBytes = { it.offlineDownloadsBytes },
     ) {
         clearOfflineDownloadsAction()
     }
 
     private suspend fun measureTargetDelta(
+        measureBeforeTarget: suspend () -> Long,
         targetBytes: (AppStorageUsage) -> Long,
         action: suspend () -> Boolean,
     ): StorageClearResult = withContext(ioDispatcher) {
         clearMutex.withLock {
-            val before = measureUsage()
+            val beforeBytes = measureBeforeTarget()
             val succeeded = action()
             val after = measureUsage()
             StorageClearResult(
-                freedBytes = (targetBytes(before) - targetBytes(after)).coerceAtLeast(0L),
+                freedBytes = (beforeBytes - targetBytes(after)).coerceAtLeast(0L),
                 usage = after,
                 partialFailure = !succeeded,
             )
@@ -209,7 +234,7 @@ internal class StorageCacheManager(
                 clearOfflineDownloadsAction = {
                     downloadManager.awaitInitialized()
                     downloadManager.deleteAll()
-                    CustomListDatabase(appContext).clearAutoDownloadRecords()
+                    CustomListDatabase.getInstance(appContext).clearAutoDownloadRecords()
                     true
                 },
             )
@@ -218,21 +243,34 @@ internal class StorageCacheManager(
 }
 
 internal fun calculateDirectoryBytes(root: File, excludeDirectory: File? = null): Long {
-    if (!root.exists()) return 0L
+    val rootPath = root.toPath()
+    if (!Files.exists(rootPath)) return 0L
     val excludedCanonical = excludeDirectory?.canonicalOrAbsolutePath()
     var total = 0L
-    val stack = ArrayDeque<File>()
-    stack.add(root)
-    while (stack.isNotEmpty()) {
-        val current = stack.removeLast()
-        if (Files.isSymbolicLink(current.toPath())) continue
-        if (excludedCanonical != null && current.canonicalOrAbsolutePath() == excludedCanonical) continue
-        if (current.isFile) {
-            val length = current.length()
-            if (length > 0L) total += length
-        } else if (current.isDirectory) {
-            current.listFiles().orEmpty().forEach(stack::add)
-        }
+    runCatching {
+        Files.walkFileTree(
+            rootPath,
+            object : SimpleFileVisitor<Path>() {
+                override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    if (attrs.isSymbolicLink) return FileVisitResult.SKIP_SUBTREE
+                    if (excludedCanonical != null && dir.toFile().canonicalOrAbsolutePath() == excludedCanonical) {
+                        return FileVisitResult.SKIP_SUBTREE
+                    }
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    if (!attrs.isSymbolicLink && attrs.isRegularFile) {
+                        val size = attrs.size()
+                        if (size > 0L) total += size
+                    }
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult =
+                    FileVisitResult.CONTINUE
+            },
+        )
     }
     return total
 }
@@ -289,10 +327,20 @@ private fun File.canonicalOrAbsolutePath(): String =
 internal fun formatStorageBytes(bytes: Long): String {
     val safeBytes = bytes.coerceAtLeast(0L)
     if (safeBytes < 1024L) return "$safeBytes B"
-    val kib = safeBytes / 1024.0
-    if (kib < 1024.0) return String.format(Locale.US, "%.1f KB", kib)
-    val mib = kib / 1024.0
-    if (mib < 1024.0) return String.format(Locale.US, "%.1f MB", mib)
-    val gib = mib / 1024.0
-    return String.format(Locale.US, "%.2f GB", gib)
+    val kibTenths = ((safeBytes * 10.0) / 1024.0 + 0.5).toLong()
+    if (safeBytes < 1024L * 1024L) return formatTenths(kibTenths, " KB")
+    val mibTenths = ((safeBytes * 10.0) / (1024.0 * 1024.0) + 0.5).toLong()
+    if (safeBytes < 1024L * 1024L * 1024L) return formatTenths(mibTenths, " MB")
+    val gibHundredths = ((safeBytes * 100.0) / (1024.0 * 1024.0 * 1024.0) + 0.5).toLong()
+    val whole = gibHundredths / 100L
+    val frac = (gibHundredths % 100L).toInt()
+    return buildString(12) {
+        append(whole).append('.')
+        if (frac < 10) append('0')
+        append(frac).append(" GB")
+    }
+}
+
+private fun formatTenths(tenths: Long, suffix: String): String = buildString(10) {
+    append(tenths / 10L).append('.').append(tenths % 10L).append(suffix)
 }

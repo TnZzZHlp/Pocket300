@@ -42,6 +42,8 @@ internal class CustomListAutoRefreshScheduler(
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val betweenListDelayMillis: Long = CUSTOM_LIST_AUTO_REFRESH_BETWEEN_LISTS_MILLIS,
     private val waitForNextRefresh: suspend (Long) -> Unit = ::delay,
+    private val loadSchedules: (suspend () -> List<CustomListAutoRefreshSchedule>)? = null,
+    private val loadListById: (suspend (Long) -> CustomThreadList?)? = null,
 ) {
     suspend fun refreshContinuously() {
         while (currentCoroutineContext().isActive) {
@@ -56,7 +58,30 @@ internal class CustomListAutoRefreshScheduler(
     ): List<CustomThreadList> = refreshLists(lists, onProgress)
 
     suspend fun refreshDueLists() {
-        val dueLists = loadListsOrEmpty().filter { it.isAutoRefreshDue(nowMillis()) }
+        val now = nowMillis()
+        val schedulesLoader = loadSchedules
+        val listByIdLoader = loadListById
+        val dueLists = if (schedulesLoader != null && listByIdLoader != null) {
+            val dueIds = loadSchedulesOrEmpty(schedulesLoader)
+                .filter { millisUntilAutoRefresh(it.lastSyncedAt, it.autoRefreshIntervalHours, now) == 0L }
+                .map { it.id }
+            if (dueIds.isEmpty()) {
+                emptyList()
+            } else {
+                dueIds.mapNotNull { id ->
+                    try {
+                        listByIdLoader(id)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        AppLogger.error(TAG, error) { "Could not load custom list $id for automatic refresh" }
+                        null
+                    }
+                }
+            }
+        } else {
+            loadListsOrEmpty().filter { it.isAutoRefreshDue(now) }
+        }
         AppLogger.debug(TAG) { "Found ${dueLists.size} custom lists due for automatic refresh" }
         refreshLists(dueLists)
     }
@@ -89,13 +114,31 @@ internal class CustomListAutoRefreshScheduler(
 
     private suspend fun nextRefreshCheckDelay(): Long {
         val now = nowMillis()
-        val nextDueIn = loadListsOrEmpty()
-            .minOfOrNull { it.millisUntilAutoRefresh(now) }
-            ?: MAX_FOREGROUND_AUTO_REFRESH_CHECK_DELAY_MILLIS
+        val schedulesLoader = loadSchedules
+        val nextDueIn = if (schedulesLoader != null) {
+            loadSchedulesOrEmpty(schedulesLoader)
+                .minOfOrNull { millisUntilAutoRefresh(it.lastSyncedAt, it.autoRefreshIntervalHours, now) }
+                ?: MAX_FOREGROUND_AUTO_REFRESH_CHECK_DELAY_MILLIS
+        } else {
+            loadListsOrEmpty()
+                .minOfOrNull { it.millisUntilAutoRefresh(now) }
+                ?: MAX_FOREGROUND_AUTO_REFRESH_CHECK_DELAY_MILLIS
+        }
         return nextDueIn.coerceIn(
             betweenListDelayMillis,
             MAX_FOREGROUND_AUTO_REFRESH_CHECK_DELAY_MILLIS,
         )
+    }
+
+    private suspend fun loadSchedulesOrEmpty(
+        loader: suspend () -> List<CustomListAutoRefreshSchedule>,
+    ): List<CustomListAutoRefreshSchedule> = try {
+        loader()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        AppLogger.error(TAG, error) { "Could not load custom list schedules for automatic refresh" }
+        emptyList()
     }
 
     private suspend fun loadListsOrEmpty(): List<CustomThreadList> = try {
@@ -115,7 +158,14 @@ internal class CustomListAutoRefreshScheduler(
 internal fun CustomThreadList.isAutoRefreshDue(now: Long): Boolean =
     millisUntilAutoRefresh(now) == 0L
 
-internal fun CustomThreadList.millisUntilAutoRefresh(now: Long): Long {
+internal fun CustomThreadList.millisUntilAutoRefresh(now: Long): Long =
+    millisUntilAutoRefresh(lastSyncedAt, autoRefreshIntervalHours, now)
+
+internal fun millisUntilAutoRefresh(
+    lastSyncedAt: Long?,
+    autoRefreshIntervalHours: Int,
+    now: Long,
+): Long {
     val lastSynced = lastSyncedAt ?: return 0
     val intervalMillis = autoRefreshIntervalHours.coerceAtLeast(1).toLong() * MILLIS_PER_HOUR
     return (lastSynced + intervalMillis - now).coerceAtLeast(0)

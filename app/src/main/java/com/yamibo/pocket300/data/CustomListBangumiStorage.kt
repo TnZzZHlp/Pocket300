@@ -71,7 +71,30 @@ internal fun bangumiCollectionValues(
     put("collection_synced_at", collectionSyncedAt)
 }
 
-internal fun Cursor.toBangumiBinding(): BangumiSubjectBinding? {
+internal fun Cursor.toBangumiBinding(startColumn: Int = -1): BangumiSubjectBinding? {
+    if (startColumn >= 0) {
+        val subjectId = getIntOrNull(startColumn + 1) ?: return null
+        return BangumiSubjectBinding(
+            subjectId = subjectId,
+            subjectType = getInt(startColumn + 2),
+            name = getString(startColumn),
+            nameCn = getString(startColumn + 3),
+            coverUrl = getStringOrNull(startColumn + 4),
+            summary = getStringOrNull(startColumn + 5).orEmpty(),
+            score = getDoubleOrNull(startColumn + 6),
+            rank = getIntOrNull(startColumn + 7),
+            totalEps = getInt(startColumn + 8),
+            totalVolumes = getInt(startColumn + 9),
+            tags = parseJsonStringList(getString(startColumn + 10)),
+            aliases = parseJsonStringList(getString(startColumn + 11)),
+            collectionType = getIntOrNull(startColumn + 12),
+            epStatus = getIntOrNull(startColumn + 13),
+            volStatus = getIntOrNull(startColumn + 14),
+            userRate = getIntOrNull(startColumn + 15),
+            metadataUpdatedAt = getLong(startColumn + 16),
+            collectionSyncedAt = getLongOrNull(startColumn + 17),
+        )
+    }
     val subjectId = getIntOrNull(getColumnIndexOrThrow("subject_id")) ?: return null
     return BangumiSubjectBinding(
         subjectId = subjectId,
@@ -84,8 +107,8 @@ internal fun Cursor.toBangumiBinding(): BangumiSubjectBinding? {
         rank = getIntOrNull(getColumnIndexOrThrow("rank")),
         totalEps = getInt(getColumnIndexOrThrow("total_eps")),
         totalVolumes = getInt(getColumnIndexOrThrow("total_volumes")),
-        tags = getStringList("tags_json"),
-        aliases = getStringList("aliases_json"),
+        tags = parseJsonStringList(getString(getColumnIndexOrThrow("tags_json"))),
+        aliases = parseJsonStringList(getString(getColumnIndexOrThrow("aliases_json"))),
         collectionType = getIntOrNull(getColumnIndexOrThrow("collection_type")),
         epStatus = getIntOrNull(getColumnIndexOrThrow("ep_status")),
         volStatus = getIntOrNull(getColumnIndexOrThrow("vol_status")),
@@ -95,7 +118,10 @@ internal fun Cursor.toBangumiBinding(): BangumiSubjectBinding? {
     )
 }
 
-private fun Cursor.getStringList(column: String): List<String> {
-    val json = JSONArray(getString(getColumnIndexOrThrow(column)))
-    return List(json.length()) { json.getString(it) }
+private fun parseJsonStringList(raw: String?): List<String> {
+    if (raw.isNullOrEmpty() || raw == "[]") return emptyList()
+    val json = JSONArray(raw)
+    val len = json.length()
+    if (len == 0) return emptyList()
+    return List(len) { json.getString(it) }
 }

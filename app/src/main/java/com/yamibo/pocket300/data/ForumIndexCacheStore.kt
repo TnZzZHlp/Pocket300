@@ -58,23 +58,21 @@ internal val DEFAULT_FORUM_INDEX = YamiboForumIndex(
 )
 
 internal fun normalizeForumIndex(index: YamiboForumIndex): YamiboForumIndex? {
-    val seenCategoryIds = HashSet<Int>()
-    val seenForumIds = HashSet<Int>()
-    val normalizedCategories = buildList {
+    val seenCategoryIds = HashSet<Int>(index.categories.size * 2)
+    val seenForumIds = HashSet<Int>(32)
+    val normalizedCategories = buildList(index.categories.size) {
         for (category in index.categories) {
             val categoryName = category.name.trim()
             if (category.id <= 0 || categoryName.isEmpty() || category.id in seenCategoryIds) {
                 continue
             }
-            val categorySeenForumIds = HashSet<Int>()
-            val normalizedForums = buildList {
+            val normalizedForums = buildList(category.forums.size) {
                 for (forum in category.forums) {
                     val forumName = forum.name.trim()
                     if (
                         forum.id <= 0 ||
                         forumName.isEmpty() ||
-                        forum.id in seenForumIds ||
-                        !categorySeenForumIds.add(forum.id)
+                        !seenForumIds.add(forum.id)
                     ) {
                         continue
                     }
@@ -85,7 +83,6 @@ internal fun normalizeForumIndex(index: YamiboForumIndex): YamiboForumIndex? {
             }
             if (normalizedForums.isNotEmpty()) {
                 seenCategoryIds.add(category.id)
-                normalizedForums.forEach { seenForumIds.add(it.id) }
                 add(
                     YamiboForumCategory(
                         id = category.id,
@@ -104,28 +101,53 @@ internal data class ForumIndexCacheLoadResult(
     val resolvedScopeKey: String?,
 )
 
-internal class ForumIndexCacheStore(
+internal class ForumIndexCacheStore private constructor(
     private val read: (String) -> String?,
     private val write: (String, String) -> Unit,
-    private val removeKeysMatching: ((String) -> Boolean) -> Unit = {},
+    private val removeKeysMatching: ((String) -> Boolean) -> Unit,
+    private val atomicSave: ((removePredicate: ((String) -> Boolean)?, entries: List<Pair<String, String>>) -> Unit)?,
 ) {
+    constructor(
+        read: (String) -> String?,
+        write: (String, String) -> Unit,
+        removeKeysMatching: ((String) -> Boolean) -> Unit = {},
+    ) : this(read = read, write = write, removeKeysMatching = removeKeysMatching, atomicSave = null)
+
     constructor(context: Context) : this(
-        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE),
+        preferencesProvider = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+        },
     )
 
-    private constructor(preferences: SharedPreferences) : this(
-        read = { key -> preferences.getString(key, null) },
+    private constructor(preferencesProvider: Lazy<SharedPreferences>) : this(
+        read = { key -> preferencesProvider.value.getString(key, null) },
         write = { key, value ->
-            preferences.edit {
+            preferencesProvider.value.edit {
                 putString(key, value)
                 remove(LEGACY_KEY_CACHED_INDEX)
             }
         },
         removeKeysMatching = { predicate ->
-            val keysToRemove = preferences.all.keys.filter(predicate)
+            val prefs = preferencesProvider.value
+            val keysToRemove = prefs.all.keys.filter(predicate)
             if (keysToRemove.isNotEmpty()) {
-                preferences.edit {
+                prefs.edit {
                     keysToRemove.forEach(::remove)
+                }
+            }
+        },
+        atomicSave = { removePredicate, entries ->
+            val prefs = preferencesProvider.value
+            val keysToRemove = if (removePredicate != null) {
+                prefs.all.keys.filter(removePredicate)
+            } else {
+                emptyList()
+            }
+            prefs.edit {
+                keysToRemove.forEach(::remove)
+                remove(LEGACY_KEY_CACHED_INDEX)
+                for ((key, value) in entries) {
+                    putString(key, value)
                 }
             }
         },
@@ -155,19 +177,34 @@ internal class ForumIndexCacheStore(
                 ?.takeIf { it.startsWith(COOKIE_SCOPE_PREFIX) && scopeKey != GUEST_AUTH_SCOPE_KEY }
                 ?.let(::aliasPreferenceKey)
 
-            // Cap authenticated caches to the latest authenticated user to avoid stale accumulation.
-            if (scopeKey != GUEST_AUTH_SCOPE_KEY) {
+            val removePredicate: ((String) -> Boolean)? = if (scopeKey != GUEST_AUTH_SCOPE_KEY) {
                 val guestKey = preferenceKey(GUEST_AUTH_SCOPE_KEY)
-                removeKeysMatching { existingKey ->
+                val predicate: (String) -> Boolean = { existingKey ->
                     existingKey == LEGACY_KEY_CACHED_INDEX ||
                         (existingKey.startsWith(KEY_PREFIX) && existingKey != guestKey && existingKey != dataKey) ||
                         (existingKey.startsWith(ALIAS_PREFIX) && existingKey != aliasKey)
                 }
+                predicate
+            } else {
+                null
             }
-
-            write(dataKey, encodeForumIndex(normalized))
-            if (aliasKey != null) {
-                write(aliasKey, scopeKey)
+            val encoded = encodeForumIndex(normalized)
+            val batch = atomicSave
+            if (batch != null) {
+                val entries = if (aliasKey != null) {
+                    listOf(dataKey to encoded, aliasKey to scopeKey)
+                } else {
+                    listOf(dataKey to encoded)
+                }
+                batch(removePredicate, entries)
+            } else {
+                if (removePredicate != null) {
+                    removeKeysMatching(removePredicate)
+                }
+                write(dataKey, encoded)
+                if (aliasKey != null) {
+                    write(aliasKey, scopeKey)
+                }
             }
         }.onFailure { error ->
             AppLogger.warn(TAG, error) { "Failed to persist cached forum index for scope=$scopeKey" }
@@ -279,20 +316,24 @@ private fun encodeForumIndex(index: YamiboForumIndex): String {
 private fun decodeForumIndex(raw: String): YamiboForumIndex? {
     val root = JSONObject(raw)
     val categoriesArray = root.opt("categories") as? JSONArray ?: return null
-    val categories = buildList {
+    val seenCategoryIds = HashSet<Int>(categoriesArray.length() * 2)
+    val seenForumIds = HashSet<Int>(32)
+    val categories = buildList(categoriesArray.length()) {
         for (i in 0 until categoriesArray.length()) {
             val categoryObj = categoriesArray.opt(i) as? JSONObject ?: continue
             val categoryId = categoryObj.strictPositiveInt("id") ?: continue
+            if (categoryId in seenCategoryIds) continue
             val categoryName = categoryObj.strictString("name")?.trim().orEmpty()
             if (categoryName.isEmpty()) continue
             val forumsArray = categoryObj.opt("forums") as? JSONArray ?: continue
-            val forums = buildList {
+            val forums = buildList(forumsArray.length()) {
                 for (j in 0 until forumsArray.length()) {
                     val forumObj = forumsArray.opt(j) as? JSONObject ?: continue
                     val forumId = forumObj.strictPositiveInt("id") ?: continue
                     val forumName = forumObj.strictString("name")?.trim().orEmpty()
                     if (forumName.isEmpty()) continue
                     val description = forumObj.strictOptionalString("description") ?: continue
+                    if (!seenForumIds.add(forumId)) continue
                     add(
                         YamiboForum(
                             id = forumId,
@@ -306,11 +347,12 @@ private fun decodeForumIndex(raw: String): YamiboForumIndex? {
                 }
             }
             if (forums.isNotEmpty()) {
+                seenCategoryIds.add(categoryId)
                 add(YamiboForumCategory(id = categoryId, name = categoryName, forums = forums))
             }
         }
     }
-    return normalizeForumIndex(YamiboForumIndex(categories))
+    return categories.takeIf(List<YamiboForumCategory>::isNotEmpty)?.let(::YamiboForumIndex)
 }
 
 private fun JSONObject.strictPositiveInt(key: String): Int? = when (val value = opt(key)) {

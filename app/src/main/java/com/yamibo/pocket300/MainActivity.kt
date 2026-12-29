@@ -25,6 +25,9 @@ import com.yamibo.pocket300.ui.Pocket300App
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var rootLayout: FrameLayout? = null
+    private var composeView: ComposeView? = null
+    private var verificationContainer: LinearLayout? = null
     private var wafWebView: WebView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -32,6 +35,64 @@ class MainActivity : ComponentActivity() {
         AppLogger.debug(TAG) { "Main activity created" }
         enableEdgeToEdge()
 
+        val root = FrameLayout(this)
+        val compose = ComposeView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+            setContent { Pocket300App() }
+        }
+        root.addView(compose)
+        setContentView(root)
+        rootLayout = root
+        composeView = compose
+
+        val backCallback = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                Pocket300Application.wafGate.cancelVerification()
+            }
+        }
+        onBackPressedDispatcher.addCallback(this, backCallback)
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                Pocket300Application.wafGate.interactiveVerificationVisible.collect { visible ->
+                    if (visible) {
+                        val container = ensureVerificationContainer()
+                        container.visibility = View.VISIBLE
+                        container.alpha = 1f
+                        container.translationZ = 16f
+                        container.importantForAccessibility =
+                            View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                        container.bringToFront()
+                        backCallback.isEnabled = true
+                    } else {
+                        verificationContainer?.let { container ->
+                            container.alpha = 0f
+                            container.translationZ = -1f
+                            container.visibility = View.INVISIBLE
+                            container.importantForAccessibility =
+                                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                        }
+                        composeView?.bringToFront()
+                        backCallback.isEnabled = false
+                    }
+                }
+            }
+        }
+
+        Pocket300Application.wafGate.attachLazy(this) { ensureWafWebView() }
+        if (handleBangumiCallback(intent, fromNewIntent = false)) setIntent(Intent(intent).setData(null))
+    }
+
+    private fun ensureWafWebView(): WebView {
+        ensureVerificationContainer()
+        return checkNotNull(wafWebView)
+    }
+
+    private fun ensureVerificationContainer(): LinearLayout {
+        verificationContainer?.let { return it }
         val nightMode =
             (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
@@ -41,7 +102,6 @@ class MainActivity : ComponentActivity() {
         val subtitleColor = if (nightMode) 0xFFB8AFA2.toInt() else 0xFF6B655B.toInt()
         val actionColor = if (nightMode) 0xFFD9B58B.toInt() else 0xFF755338.toInt()
 
-        val root = FrameLayout(this)
         val webView = WebView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -102,11 +162,12 @@ class MainActivity : ComponentActivity() {
                 dp(1).coerceAtLeast(1),
             )
         }
-        val verificationContainer = LinearLayout(this).apply {
+        val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(surfaceColor)
             alpha = 0f
             translationZ = -1f
+            visibility = View.INVISIBLE
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -116,55 +177,16 @@ class MainActivity : ComponentActivity() {
             addView(divider)
             addView(webView)
         }
-        ViewCompat.setOnApplyWindowInsetsListener(verificationContainer) { view, windowInsets ->
+        ViewCompat.setOnApplyWindowInsetsListener(container) { view, windowInsets ->
             val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
             view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
             windowInsets
         }
-
-        val composeView = ComposeView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-            )
-            setContent { Pocket300App() }
-        }
-        root.addView(verificationContainer)
-        root.addView(composeView)
-        setContentView(root)
-
-        val backCallback = object : OnBackPressedCallback(false) {
-            override fun handleOnBackPressed() {
-                Pocket300Application.wafGate.cancelVerification()
-            }
-        }
-        onBackPressedDispatcher.addCallback(this, backCallback)
-
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                Pocket300Application.wafGate.interactiveVerificationVisible.collect { visible ->
-                    if (visible) {
-                        verificationContainer.alpha = 1f
-                        verificationContainer.translationZ = 16f
-                        verificationContainer.importantForAccessibility =
-                            View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                        verificationContainer.bringToFront()
-                        backCallback.isEnabled = true
-                    } else {
-                        verificationContainer.alpha = 0f
-                        verificationContainer.translationZ = -1f
-                        verificationContainer.importantForAccessibility =
-                            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                        composeView.bringToFront()
-                        backCallback.isEnabled = false
-                    }
-                }
-            }
-        }
-
+        rootLayout?.addView(container, 0)
+        ViewCompat.requestApplyInsets(container)
         wafWebView = webView
-        Pocket300Application.wafGate.attach(webView)
-        if (handleBangumiCallback(intent, fromNewIntent = false)) setIntent(Intent(intent).setData(null))
+        verificationContainer = container
+        return container
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -192,11 +214,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        Pocket300Application.wafGate.detachHost(this)
         wafWebView?.let { webView ->
-            Pocket300Application.wafGate.detach(webView)
             webView.destroy()
         }
         wafWebView = null
+        verificationContainer = null
+        composeView = null
+        rootLayout = null
         super.onDestroy()
     }
 

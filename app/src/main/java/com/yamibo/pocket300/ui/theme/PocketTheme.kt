@@ -9,7 +9,9 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import com.yamibo.pocket300.ui.AppColorTheme
 
@@ -77,71 +79,83 @@ internal val DarkColors = darkColorScheme(
     surfaceContainerHighest = Color(0xFF3B352D),
 )
 
-private val VioletLightColors = LightColors.copy(
-    primary = Color(0xFF6750A4),
-    surfaceTint = Color(0xFF6750A4),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFE9DDFF),
-    onPrimaryContainer = Color(0xFF22005D),
-    secondary = Color(0xFF625B71),
-    secondaryContainer = Color(0xFFE8DEF8),
-    tertiary = Color(0xFF7D5260),
-)
+private val VioletLightColors by lazy(LazyThreadSafetyMode.NONE) {
+    LightColors.copy(
+        primary = Color(0xFF6750A4),
+        surfaceTint = Color(0xFF6750A4),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFE9DDFF),
+        onPrimaryContainer = Color(0xFF22005D),
+        secondary = Color(0xFF625B71),
+        secondaryContainer = Color(0xFFE8DEF8),
+        tertiary = Color(0xFF7D5260),
+    )
+}
 
-private val VioletDarkColors = DarkColors.copy(
-    primary = Color(0xFFCFBCFF),
-    surfaceTint = Color(0xFFCFBCFF),
-    onPrimary = Color(0xFF381E72),
-    primaryContainer = Color(0xFF4F378B),
-    onPrimaryContainer = Color(0xFFE9DDFF),
-    secondary = Color(0xFFCBC2DB),
-    secondaryContainer = Color(0xFF4A4458),
-    tertiary = Color(0xFFEFB8C8),
-)
+private val VioletDarkColors by lazy(LazyThreadSafetyMode.NONE) {
+    DarkColors.copy(
+        primary = Color(0xFFCFBCFF),
+        surfaceTint = Color(0xFFCFBCFF),
+        onPrimary = Color(0xFF381E72),
+        primaryContainer = Color(0xFF4F378B),
+        onPrimaryContainer = Color(0xFFE9DDFF),
+        secondary = Color(0xFFCBC2DB),
+        secondaryContainer = Color(0xFF4A4458),
+        tertiary = Color(0xFFEFB8C8),
+    )
+}
 
-private val BlueLightColors = LightColors.copy(
-    primary = Color(0xFF0061A4),
-    surfaceTint = Color(0xFF0061A4),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFD1E4FF),
-    onPrimaryContainer = Color(0xFF001D36),
-    secondary = Color(0xFF535F70),
-    secondaryContainer = Color(0xFFD7E3F7),
-    tertiary = Color(0xFF6B5778),
-)
+private val BlueLightColors by lazy(LazyThreadSafetyMode.NONE) {
+    LightColors.copy(
+        primary = Color(0xFF0061A4),
+        surfaceTint = Color(0xFF0061A4),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFD1E4FF),
+        onPrimaryContainer = Color(0xFF001D36),
+        secondary = Color(0xFF535F70),
+        secondaryContainer = Color(0xFFD7E3F7),
+        tertiary = Color(0xFF6B5778),
+    )
+}
 
-private val BlueDarkColors = DarkColors.copy(
-    primary = Color(0xFF9ECAFF),
-    surfaceTint = Color(0xFF9ECAFF),
-    onPrimary = Color(0xFF003258),
-    primaryContainer = Color(0xFF00497D),
-    onPrimaryContainer = Color(0xFFD1E4FF),
-    secondary = Color(0xFFBBC7DB),
-    secondaryContainer = Color(0xFF3B4858),
-    tertiary = Color(0xFFD7BDE4),
-)
+private val BlueDarkColors by lazy(LazyThreadSafetyMode.NONE) {
+    DarkColors.copy(
+        primary = Color(0xFF9ECAFF),
+        surfaceTint = Color(0xFF9ECAFF),
+        onPrimary = Color(0xFF003258),
+        primaryContainer = Color(0xFF00497D),
+        onPrimaryContainer = Color(0xFFD1E4FF),
+        secondary = Color(0xFFBBC7DB),
+        secondaryContainer = Color(0xFF3B4858),
+        tertiary = Color(0xFFD7BDE4),
+    )
+}
 
-private val GreenLightColors = LightColors.copy(
-    primary = Color(0xFF006C4C),
-    surfaceTint = Color(0xFF006C4C),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF89F8C7),
-    onPrimaryContainer = Color(0xFF002116),
-    secondary = Color(0xFF4D6358),
-    secondaryContainer = Color(0xFFCFE9DA),
-    tertiary = Color(0xFF3D6373),
-)
+private val GreenLightColors by lazy(LazyThreadSafetyMode.NONE) {
+    LightColors.copy(
+        primary = Color(0xFF006C4C),
+        surfaceTint = Color(0xFF006C4C),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFF89F8C7),
+        onPrimaryContainer = Color(0xFF002116),
+        secondary = Color(0xFF4D6358),
+        secondaryContainer = Color(0xFFCFE9DA),
+        tertiary = Color(0xFF3D6373),
+    )
+}
 
-private val GreenDarkColors = DarkColors.copy(
-    primary = Color(0xFF6DDBAC),
-    surfaceTint = Color(0xFF6DDBAC),
-    onPrimary = Color(0xFF003827),
-    primaryContainer = Color(0xFF005139),
-    onPrimaryContainer = Color(0xFF89F8C7),
-    secondary = Color(0xFFB3CCBE),
-    secondaryContainer = Color(0xFF354B40),
-    tertiary = Color(0xFFA5CDDF),
-)
+private val GreenDarkColors by lazy(LazyThreadSafetyMode.NONE) {
+    DarkColors.copy(
+        primary = Color(0xFF6DDBAC),
+        surfaceTint = Color(0xFF6DDBAC),
+        onPrimary = Color(0xFF003827),
+        primaryContainer = Color(0xFF005139),
+        onPrimaryContainer = Color(0xFF89F8C7),
+        secondary = Color(0xFFB3CCBE),
+        secondaryContainer = Color(0xFF354B40),
+        tertiary = Color(0xFFA5CDDF),
+    )
+}
 
 internal fun threadTitleColor(colors: ColorScheme, isRead: Boolean): Color =
     if (isRead) colors.onSurfaceVariant else colors.onSurface
@@ -156,14 +170,17 @@ internal fun staticColorScheme(colorTheme: AppColorTheme, dark: Boolean): ColorS
 @Composable
 internal fun PocketTheme(colorTheme: AppColorTheme = AppColorTheme.BEIGE, content: @Composable () -> Unit) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
     val dark = isSystemInDarkTheme()
-    val colors = when (colorTheme) {
-        AppColorTheme.SYSTEM -> when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dark -> dynamicDarkColorScheme(context)
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> dynamicLightColorScheme(context)
+    val colors = remember(context, configuration, dark, colorTheme) {
+        when (colorTheme) {
+            AppColorTheme.SYSTEM -> when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dark -> dynamicDarkColorScheme(context)
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> dynamicLightColorScheme(context)
+                else -> staticColorScheme(colorTheme, dark)
+            }
             else -> staticColorScheme(colorTheme, dark)
         }
-        else -> staticColorScheme(colorTheme, dark)
     }
     MaterialTheme(
         colorScheme = colors,

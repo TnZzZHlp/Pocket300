@@ -48,11 +48,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
 import com.yamibo.pocket300.api.YamiboPostAuthor
-import com.yamibo.pocket300.ui.LocalReadingHistory
 import com.yamibo.pocket300.ui.copyLinkToClipboard
-import com.yamibo.pocket300.ui.lastReadFloor
 import com.yamibo.pocket300.ui.openInExternalBrowser
 import com.yamibo.pocket300.ui.rememberThreadAuthor
+import com.yamibo.pocket300.ui.rememberThreadLastReadFloor
 import com.yamibo.pocket300.ui.theme.ThreadFeedTitleStyle
 
 @Composable
@@ -154,7 +153,7 @@ internal fun ThreadCardContent(
     replyCount: Int? = null,
     viewCount: Int? = null,
     supporting: String? = null,
-    readingFloor: Int? = lastReadFloor(threadId, LocalReadingHistory.current),
+    readingFloor: Int? = rememberThreadLastReadFloor(threadId),
     resolveMissingAuthor: Boolean = false,
     headerTrailing: (@Composable () -> Unit)? = null,
     footerTrailing: (@Composable () -> Unit)? = null,

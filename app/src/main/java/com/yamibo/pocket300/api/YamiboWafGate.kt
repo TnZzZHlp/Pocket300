@@ -31,15 +31,26 @@ class YamiboWafException(message: String, cause: Throwable? = null) : Exception(
  */
 class YamiboWafGate(
     private val timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
-    private val cookieManager: CookieManager = CookieManager.getInstance(),
+    private val cookieManagerProvider: () -> CookieManager = { CookieManager.getInstance() },
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
 ) : YamiboRequestGate {
+    constructor(
+        timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
+        cookieManager: CookieManager,
+        mainHandler: Handler = Handler(Looper.getMainLooper()),
+    ) : this(timeoutMillis, { cookieManager }, mainHandler)
+
+    private val cookieManager: CookieManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        cookieManagerProvider()
+    }
     private val lock = Any()
     private val _interactiveVerificationVisible = MutableStateFlow(false)
     val interactiveVerificationVisible: StateFlow<Boolean> =
         _interactiveVerificationVisible.asStateFlow()
 
     private var attachedWebView: WebView? = null
+    private var attachedHostToken: Any? = null
+    private var lazyWebViewFactory: (() -> WebView)? = null
     private var activeSession: VerificationSession? = null
     private var lastVerifiedAtMillis = 0L
     private var lastVerifiedTargetUrl: String? = null
@@ -67,6 +78,42 @@ class YamiboWafGate(
         session.deferred.await()
     }
 
+    /** Registers a lazy host factory so no [WebView] is inflated until a WAF challenge occurs. */
+    fun attachLazy(hostToken: Any, createWebView: () -> WebView) {
+        checkMainThread()
+        attachedHostToken = hostToken
+        lazyWebViewFactory = createWebView
+
+        val waitingSession = synchronized(lock) { activeSession }
+        if (waitingSession != null && !waitingSession.deferred.isCompleted && !waitingSession.startedLoading) {
+            val webView = ensureAttachedWebViewOnMainThread()
+            if (webView != null) {
+                startSessionLoading(webView, waitingSession)
+            }
+        }
+    }
+
+    /** Detaches a lazy host token and any [WebView] it created without clearing cookies. */
+    fun detachHost(hostToken: Any) {
+        checkMainThread()
+        if (attachedHostToken !== hostToken) return
+        attachedHostToken = null
+        lazyWebViewFactory = null
+        val webView = attachedWebView
+        if (webView != null) {
+            detach(webView)
+            return
+        }
+        cancelMainThreadCallbacks()
+        _interactiveVerificationVisible.value = false
+        val pending = synchronized(lock) {
+            activeSession?.also { activeSession = null }
+        }
+        pending?.deferred?.completeExceptionally(
+            YamiboWafException("需要打开应用完成百合会浏览器验证"),
+        )
+    }
+
     /** Attaches the host verification WebView without eagerly loading until challenged. */
     fun attach(webView: WebView) {
         checkMainThread()
@@ -80,6 +127,15 @@ class YamiboWafGate(
         if (waitingSession != null && !waitingSession.deferred.isCompleted && !waitingSession.startedLoading) {
             startSessionLoading(webView, waitingSession)
         }
+    }
+
+    private fun ensureAttachedWebViewOnMainThread(): WebView? {
+        attachedWebView?.let { return it }
+        val factory = lazyWebViewFactory ?: return null
+        val created = factory()
+        attachedWebView = created
+        configureWebView(created)
+        return created
     }
 
     /** Detaches a host WebView without clearing cookies. */
@@ -164,7 +220,7 @@ class YamiboWafGate(
             activeSession === session && !session.deferred.isCompleted
         }
         if (!isStillActive) return
-        val webView = attachedWebView
+        val webView = ensureAttachedWebViewOnMainThread()
         if (webView == null) {
             scheduleAttachTimeout(session)
             return

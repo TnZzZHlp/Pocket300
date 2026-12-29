@@ -47,7 +47,7 @@ import com.yamibo.pocket300.ui.LoadContent
 import com.yamibo.pocket300.ui.ScrollableEmptyState
 import com.yamibo.pocket300.ui.tabContentPadding
 import com.yamibo.pocket300.ui.LoadState
-import com.yamibo.pocket300.ui.LocalReadingHistory
+import com.yamibo.pocket300.ui.rememberReadingHistoryEntry
 import com.yamibo.pocket300.ui.favoriteThreadAuthor
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.api
@@ -190,7 +190,7 @@ internal fun FavoritesScreen(
                                             )
                                         },
                                     ) {
-                                        val history = LocalReadingHistory.current[favorite.threadId]
+                                        val history = rememberReadingHistoryEntry(favorite.threadId)
                                         val isRemoving = removingFavoriteId == favorite.favoriteId
                                         ThreadCardContent(
                                             subject = favorite.title,
@@ -201,6 +201,7 @@ internal fun FavoritesScreen(
                                                 stringResource(R.string.favorite_saved_at, it)
                                             }.orEmpty(),
                                             replyCount = favorite.replyCount,
+                                            readingFloor = history?.lastReadFloor,
                                             resolveMissingAuthor = true,
                                             headerTrailing = {
                                                 IconButton(

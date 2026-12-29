@@ -22,9 +22,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yamibo.pocket300.R
-import com.yamibo.pocket300.ui.LocalDownloadedThreadIds
-import com.yamibo.pocket300.ui.LocalReadingHistory
-import com.yamibo.pocket300.ui.shouldShowDownloadedIndicator
+import com.yamibo.pocket300.ui.rememberIsThreadDownloaded
+import com.yamibo.pocket300.ui.rememberIsThreadRead
 import com.yamibo.pocket300.ui.theme.threadTitleColor
 
 @Composable
@@ -45,7 +44,7 @@ internal fun ThreadCardTitle(
             subject,
             modifier = Modifier.weight(1f),
             style = textStyle,
-            color = threadTitleColor(MaterialTheme.colorScheme, threadId in LocalReadingHistory.current),
+            color = threadTitleColor(MaterialTheme.colorScheme, rememberIsThreadRead(threadId)),
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
         )
@@ -55,7 +54,7 @@ internal fun ThreadCardTitle(
 
 @Composable
 internal fun ThreadDownloadedIndicator(threadId: Int) {
-    if (!shouldShowDownloadedIndicator(threadId, LocalDownloadedThreadIds.current)) return
+    if (!rememberIsThreadDownloaded(threadId)) return
 
     val description = stringResource(R.string.thread_downloaded)
     Surface(

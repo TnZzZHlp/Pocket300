@@ -18,9 +18,12 @@ import com.yamibo.pocket300.api.GetForumThreadsInput
 import com.yamibo.pocket300.api.GetThreadPostsInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val STARTUP_AUTO_REFRESH_DELAY_MS = 5_000L
 
 @Composable
 internal fun CustomListAutoRefreshEffect(enabled: Boolean = true) {
@@ -55,16 +58,24 @@ internal fun CustomListAutoRefreshEffect(enabled: Boolean = true) {
         CustomListAutoRefreshScheduler(
             loadLists = { withContext(Dispatchers.IO) { database.getLists() } },
             refresh = { list -> repository.refresh(list, CustomListRefreshMode.REGULAR) },
+            loadSchedules = { withContext(Dispatchers.IO) { database.getAutoRefreshSchedules() } },
+            loadListById = { id -> withContext(Dispatchers.IO) { database.getList(id) } },
         )
     }
     val scope = rememberCoroutineScope()
 
     DisposableEffect(lifecycleOwner, scheduler) {
         var refreshJob: Job? = null
+        var hasStartedOnce = false
 
         fun startRefreshing() {
             if (refreshJob?.isActive != true) {
-                refreshJob = scope.launch { scheduler.refreshContinuously() }
+                val initialDelay = if (hasStartedOnce) 0L else STARTUP_AUTO_REFRESH_DELAY_MS
+                hasStartedOnce = true
+                refreshJob = scope.launch(Dispatchers.Default) {
+                    if (initialDelay > 0L) delay(initialDelay)
+                    scheduler.refreshContinuously()
+                }
             }
         }
 

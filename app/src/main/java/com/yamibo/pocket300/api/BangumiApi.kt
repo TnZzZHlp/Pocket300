@@ -8,8 +8,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 
-class BangumiApi(client: OkHttpClient = defaultClient) {
-    private val http = BangumiHttp(client)
+class BangumiApi(client: OkHttpClient? = null) {
+    private val http: BangumiHttp by lazy(LazyThreadSafetyMode.NONE) {
+        if (client != null) BangumiHttp(client) else BangumiHttp(defaultClient)
+    }
 
     suspend fun searchSubjects(
         keyword: String,
@@ -52,7 +54,9 @@ class BangumiApi(client: OkHttpClient = defaultClient) {
 
     private companion object {
         val baseUrl = "https://api.bgm.tv/v0/".toHttpUrl()
-        val defaultClient = OkHttpClient()
+        val defaultClient: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            SharedHttpClients.base
+        }
         val jsonMediaType = "application/json".toMediaType()
     }
 }

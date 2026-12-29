@@ -96,7 +96,11 @@ private sealed interface PostRenderPart {
     data class Image(val url: String, override val quoted: Boolean) : PostRenderPart
 }
 
-private val postHtmlCache = LruCache<String, List<PostHtmlPart>>(64)
+private val postHtmlCache = LruCache<String, List<PostHtmlPart>>(256)
+
+internal fun trimPostHtmlCache() {
+    postHtmlCache.evictAll()
+}
 
 @Composable
 internal fun PostHtml(
@@ -446,28 +450,25 @@ internal fun rememberPostImageRequest(
     url: String,
     threadId: Int? = null,
     retryKey: Int = 0,
+    sizePx: Int = 0,
 ): ImageRequest {
     val context = LocalContext.current
-    val userAgent = POCKET300_USER_AGENT
-    return remember(url, threadId, userAgent, retryKey) {
+    return remember(context, url, threadId, retryKey, sizePx) {
         ImageRequest.Builder(context)
             .data(url)
             .crossfade(false)
             .apply {
+                if (sizePx > 0) size(sizePx)
                 if (retryKey > 0) setParameter("retry", retryKey, memoryCacheKey = null)
                 if (url.startsWith("http://") || url.startsWith("https://")) {
-                    val cookie = CookieManager.getInstance().getCookie(url)
-                    if (!cookie.isNullOrBlank()) addHeader("Cookie", cookie)
-                    addHeader("Referer", threadId?.let { "$YAMIBO_ORIGIN/forum.php?mod=viewthread&tid=$it" } ?: "$YAMIBO_ORIGIN/")
-                    addHeader("User-Agent", userAgent)
+                    addHeader(
+                        "Referer",
+                        threadId?.let { "$YAMIBO_ORIGIN/forum.php?mod=viewthread&tid=$it" } ?: "$YAMIBO_ORIGIN/",
+                    )
+                    addHeader("User-Agent", POCKET300_USER_AGENT)
                 }
             }
             .build()
-            .also {
-                AppLogger.verbose("PostImage") {
-                    "Prepared image request with User-Agent: $userAgent"
-                }
-            }
     }
 }
 

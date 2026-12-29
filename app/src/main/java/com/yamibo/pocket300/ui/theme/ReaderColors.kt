@@ -4,9 +4,8 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import com.yamibo.pocket300.ui.ReaderTone
 
-internal fun readerColorScheme(tone: ReaderTone, base: ColorScheme): ColorScheme = when (tone) {
-    ReaderTone.SYSTEM -> base
-    ReaderTone.PAPER -> LightColors.copy(
+private val PaperReaderColors by lazy(LazyThreadSafetyMode.NONE) {
+    LightColors.copy(
         primary = Color(0xFF795548),
         surfaceTint = Color(0xFF795548),
         onPrimary = Color.White,
@@ -24,7 +23,10 @@ internal fun readerColorScheme(tone: ReaderTone, base: ColorScheme): ColorScheme
         surfaceContainerHighest = Color(0xFFE5DCCD),
         outlineVariant = Color(0xFFDACFBE),
     )
-    ReaderTone.MINT -> LightColors.copy(
+}
+
+private val MintReaderColors by lazy(LazyThreadSafetyMode.NONE) {
+    LightColors.copy(
         primary = Color(0xFF3F6655),
         surfaceTint = Color(0xFF3F6655),
         onPrimary = Color.White,
@@ -42,12 +44,10 @@ internal fun readerColorScheme(tone: ReaderTone, base: ColorScheme): ColorScheme
         surfaceContainerHighest = Color(0xFFD6E3D6),
         outlineVariant = Color(0xFFC8D6C8),
     )
-    ReaderTone.OLED -> readerColorScheme(ReaderTone.NIGHT, base).copy(
-        background = Color.Black,
-        surface = Color.Black,
-        surfaceContainerLow = Color(0xFF101010),
-    )
-    ReaderTone.NIGHT -> DarkColors.copy(
+}
+
+private val NightReaderColors by lazy(LazyThreadSafetyMode.NONE) {
+    DarkColors.copy(
         primary = Color(0xFFD6B98C),
         surfaceTint = Color(0xFFD6B98C),
         onPrimary = Color(0xFF402D10),
@@ -65,4 +65,20 @@ internal fun readerColorScheme(tone: ReaderTone, base: ColorScheme): ColorScheme
         surfaceContainerHighest = Color(0xFF37393B),
         outlineVariant = Color(0xFF46484A),
     )
+}
+
+private val OledReaderColors by lazy(LazyThreadSafetyMode.NONE) {
+    NightReaderColors.copy(
+        background = Color.Black,
+        surface = Color.Black,
+        surfaceContainerLow = Color(0xFF101010),
+    )
+}
+
+internal fun readerColorScheme(tone: ReaderTone, base: ColorScheme): ColorScheme = when (tone) {
+    ReaderTone.SYSTEM -> base
+    ReaderTone.PAPER -> PaperReaderColors
+    ReaderTone.MINT -> MintReaderColors
+    ReaderTone.OLED -> OledReaderColors
+    ReaderTone.NIGHT -> NightReaderColors
 }

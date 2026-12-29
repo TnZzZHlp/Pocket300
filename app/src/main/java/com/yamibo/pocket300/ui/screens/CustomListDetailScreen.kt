@@ -100,7 +100,7 @@ import com.yamibo.pocket300.logging.AppLogger
 import com.yamibo.pocket300.ui.ContentFadeInDurationMillis
 import com.yamibo.pocket300.ui.ContentFadeOutDurationMillis
 import com.yamibo.pocket300.ui.EmptyState
-import com.yamibo.pocket300.ui.LocalReadingHistory
+import com.yamibo.pocket300.ui.rememberReadingHistoryEntries
 import com.yamibo.pocket300.ui.ReaderMode
 import com.yamibo.pocket300.ui.ScreenScaffold
 import com.yamibo.pocket300.ui.ThreadExternalLinkMenuButton
@@ -189,7 +189,7 @@ internal fun CustomListDetailScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val entranceFinished by rememberBookshelfEntranceFinished(listId, sharedTransitionScope, animatedVisibilityScope)
-    val histories = LocalReadingHistory.current
+    val histories = rememberReadingHistoryEntries()
     val readThreadIds = histories.keys
     val syncFailedMessage = stringResource(R.string.custom_list_sync_failed)
     val bulkActionFailedMessage = stringResource(R.string.custom_list_bulk_action_failed)

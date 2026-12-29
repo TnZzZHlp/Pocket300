@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
@@ -371,20 +370,17 @@ internal fun ScrollableEmptyState(
     onRetry: (() -> Unit)? = null,
     actionLabel: String = stringResource(R.string.action_retry),
     secondaryAction: @Composable () -> Unit = {},
-) = BoxWithConstraints(modifier.fillMaxSize()) {
-    val minimumHeight = maxHeight
-    LazyColumn(Modifier.fillMaxSize()) {
-        item {
-            EmptyState(
-                title = title,
-                message = message,
-                modifier = Modifier.fillMaxWidth().heightIn(min = minimumHeight),
-                icon = icon,
-                onRetry = onRetry,
-                actionLabel = actionLabel,
-                secondaryAction = secondaryAction,
-            )
-        }
+) = LazyColumn(modifier.fillMaxSize()) {
+    item(key = "empty-state", contentType = "empty-state") {
+        EmptyState(
+            title = title,
+            message = message,
+            modifier = Modifier.fillParentMaxSize(),
+            icon = icon,
+            onRetry = onRetry,
+            actionLabel = actionLabel,
+            secondaryAction = secondaryAction,
+        )
     }
 }
 
